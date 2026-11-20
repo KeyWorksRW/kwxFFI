@@ -2458,6 +2458,20 @@ extern "C"
         return self->GetParser();
     }
 
+    EXPORT void wxHtmlWindow_AddTagHandler(wxHtmlWindow* self, void* handler)
+    {
+        if (!self || !handler)
+        {
+            return;
+        }
+        wxHtmlWinParser* parser = self->GetParser();
+        // AddTagHandler() takes ownership and calls GetSupportedTags() immediately.
+        if (parser)
+        {
+            parser->AddTagHandler((wxHtmlTagHandler*) handler);
+        }
+    }
+
     EXPORT int wxHtmlWindow_LoadFile(wxHtmlWindow* self, wxFileName* filename)
     {
         return self->LoadFile(*filename);

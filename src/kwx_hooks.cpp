@@ -416,6 +416,9 @@ kwxPanel::kwxPanel(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint
     m_transfer_data_to_window_func = nullptr;
     m_do_get_best_client_size_func = nullptr;
     m_scroll_window_func = nullptr;
+    m_last_dx = 0;
+    m_last_dy = 0;
+    m_has_last_rect = false;
 }
 
 bool kwxPanel::TransferDataFromWindow()
@@ -451,12 +454,96 @@ wxSize kwxPanel::DoGetBestClientSize() const
 
 void kwxPanel::ScrollWindow(int dx, int dy, const wxRect* rect)
 {
+    m_last_dx = dx;
+    m_last_dy = dy;
+    m_has_last_rect = (rect != nullptr);
+    if (rect != nullptr)
+    {
+        m_last_rect = *rect;
+    }
+
     if (!m_scroll_window_func)
     {
         wxPanel::ScrollWindow(dx, dy, rect);
         return;
     }
     m_scroll_window_func(m_object, dx, dy, (void*) rect);
+}
+
+void kwxPanel::ScrollWindowBase()
+{
+    wxPanel::ScrollWindow(m_last_dx, m_last_dy, m_has_last_rect ? &m_last_rect : nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// kwxScrolledWindow
+// ---------------------------------------------------------------------------
+
+kwxScrolledWindow::kwxScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                     const wxPoint& pos, const wxSize& size, long style) :
+    wxScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_draw_func = nullptr;
+    m_get_size_available_func = nullptr;
+    m_should_scroll_to_child_func = nullptr;
+    m_scroll_window_func = nullptr;
+    m_last_dx = 0;
+    m_last_dy = 0;
+    m_has_last_rect = false;
+}
+
+void kwxScrolledWindow::OnDraw(wxDC& dc)
+{
+    if (!m_on_draw_func)
+    {
+        wxScrolledWindow::OnDraw(dc);
+        return;
+    }
+    m_on_draw_func(m_object, (void*) &dc);
+}
+
+wxSize kwxScrolledWindow::GetSizeAvailableForScrollTarget(const wxSize& size)
+{
+    wxSize available = wxScrolledWindow::GetSizeAvailableForScrollTarget(size);
+    if (!m_get_size_available_func)
+    {
+        return available;
+    }
+    m_get_size_available_func(m_object, &available.x, &available.y);
+    return available;
+}
+
+bool kwxScrolledWindow::ShouldScrollToChildOnFocus(wxWindow* child)
+{
+    if (!m_should_scroll_to_child_func)
+    {
+        return wxScrolledWindow::ShouldScrollToChildOnFocus(child);
+    }
+    return m_should_scroll_to_child_func(m_object, (void*) child) != 0;
+}
+
+void kwxScrolledWindow::ScrollWindow(int dx, int dy, const wxRect* rect)
+{
+    m_last_dx = dx;
+    m_last_dy = dy;
+    m_has_last_rect = (rect != nullptr);
+    if (rect != nullptr)
+    {
+        m_last_rect = *rect;
+    }
+
+    if (!m_scroll_window_func)
+    {
+        wxScrolledWindow::ScrollWindow(dx, dy, rect);
+        return;
+    }
+    m_scroll_window_func(m_object, dx, dy);
+}
+
+void kwxScrolledWindow::ScrollWindowBase()
+{
+    wxScrolledWindow::ScrollWindow(m_last_dx, m_last_dy, m_has_last_rect ? &m_last_rect : nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -647,15 +734,26 @@ kwxVarHScrollHelper::kwxVarHScrollHelper(wxWindow* winToScroll, void* pObject) :
 {
     m_object = pObject;
     m_on_get_column_width_func = nullptr;
+    m_on_get_column_width_data_func = nullptr;
+    m_on_get_column_width_data = nullptr;
+    m_pending_column = 0;
+    m_result = 0;
 }
 
 wxCoord kwxVarHScrollHelper::OnGetColumnWidth(size_t n) const
 {
-    if (!m_on_get_column_width_func)
+    m_pending_column = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_column_width_data_func)
     {
-        return 0;
+        m_on_get_column_width_data_func(m_on_get_column_width_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
     }
-    return m_on_get_column_width_func(m_object, n);
+    if (m_on_get_column_width_func)
+    {
+        return (wxCoord) m_on_get_column_width_func(m_object, n);
+    }
+    return 0;
 }
 
 kwxVarVScrollHelper::kwxVarVScrollHelper(wxWindow* winToScroll, void* pObject) :
@@ -663,15 +761,138 @@ kwxVarVScrollHelper::kwxVarVScrollHelper(wxWindow* winToScroll, void* pObject) :
 {
     m_object = pObject;
     m_on_get_row_height_func = nullptr;
+    m_on_get_row_height_data_func = nullptr;
+    m_on_get_row_height_data = nullptr;
+    m_pending_row = 0;
+    m_result = 0;
 }
 
 wxCoord kwxVarVScrollHelper::OnGetRowHeight(size_t n) const
 {
-    if (!m_on_get_row_height_func)
+    m_pending_row = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_row_height_data_func)
     {
-        return 0;
+        m_on_get_row_height_data_func(m_on_get_row_height_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
     }
-    return m_on_get_row_height_func(m_object, n);
+    if (m_on_get_row_height_func)
+    {
+        return (wxCoord) m_on_get_row_height_func(m_object, n);
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// wxVScrolledWindow / wxHScrolledWindow / wxHVScrolledWindow
+//
+// The wx classes are abstract only because of the pure size virtual(s) a
+// foreign language cannot implement (include/kwx_helper_hooks.h).
+// ---------------------------------------------------------------------------
+
+kwxVScrolledWindow::kwxVScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                       const wxPoint& pos, const wxSize& size, long style) :
+    wxVScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_get_row_height_func = nullptr;
+    m_on_get_row_height_data_func = nullptr;
+    m_on_get_row_height_data = nullptr;
+    m_pending_row = 0;
+    m_result = 0;
+}
+
+wxCoord kwxVScrolledWindow::OnGetRowHeight(size_t n) const
+{
+    m_pending_row = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_row_height_data_func)
+    {
+        m_on_get_row_height_data_func(m_on_get_row_height_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
+    }
+    if (m_on_get_row_height_func)
+    {
+        return (wxCoord) m_on_get_row_height_func(m_object, n);
+    }
+    return 0;
+}
+
+kwxHScrolledWindow::kwxHScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                       const wxPoint& pos, const wxSize& size, long style) :
+    wxHScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_get_column_width_func = nullptr;
+    m_on_get_column_width_data_func = nullptr;
+    m_on_get_column_width_data = nullptr;
+    m_pending_column = 0;
+    m_result = 0;
+}
+
+wxCoord kwxHScrolledWindow::OnGetColumnWidth(size_t n) const
+{
+    m_pending_column = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_column_width_data_func)
+    {
+        m_on_get_column_width_data_func(m_on_get_column_width_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
+    }
+    if (m_on_get_column_width_func)
+    {
+        return (wxCoord) m_on_get_column_width_func(m_object, n);
+    }
+    return 0;
+}
+
+kwxHVScrolledWindow::kwxHVScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                         const wxPoint& pos, const wxSize& size, long style) :
+    wxHVScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_get_row_height_func = nullptr;
+    m_on_get_row_height_data_func = nullptr;
+    m_on_get_row_height_data = nullptr;
+    m_on_get_column_width_func = nullptr;
+    m_on_get_column_width_data_func = nullptr;
+    m_on_get_column_width_data = nullptr;
+    m_pending_row = 0;
+    m_pending_column = 0;
+    m_row_result = 0;
+    m_column_result = 0;
+}
+
+wxCoord kwxHVScrolledWindow::OnGetRowHeight(size_t n) const
+{
+    m_pending_row = (unsigned int) n;
+    m_row_result = 0;
+    if (m_on_get_row_height_data_func)
+    {
+        m_on_get_row_height_data_func(m_on_get_row_height_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_row_result;
+    }
+    if (m_on_get_row_height_func)
+    {
+        return (wxCoord) m_on_get_row_height_func(m_object, n);
+    }
+    return 0;
+}
+
+wxCoord kwxHVScrolledWindow::OnGetColumnWidth(size_t n) const
+{
+    m_pending_column = (unsigned int) n;
+    m_column_result = 0;
+    if (m_on_get_column_width_data_func)
+    {
+        m_on_get_column_width_data_func(m_on_get_column_width_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_column_result;
+    }
+    if (m_on_get_column_width_func)
+    {
+        return (wxCoord) m_on_get_column_width_func(m_object, n);
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1802,10 +2023,17 @@ kwxHtmlTagHandler::kwxHtmlTagHandler(void* pObject) : wxHtmlTagHandler()
     m_object = pObject;
     m_get_supported_tags_func = nullptr;
     m_handle_tag_func = nullptr;
+    m_handle_tag_data = nullptr;
+    m_handle_tag_with_data_func = nullptr;
+    m_handle_tag_result = 0;
 }
 
 wxString kwxHtmlTagHandler::GetSupportedTags()
 {
+    if (!m_supported_tags.empty())
+    {
+        return m_supported_tags;
+    }
     if (!m_get_supported_tags_func)
     {
         // GetSupportedTags() is pure virtual, so there is no base value to
@@ -1819,6 +2047,14 @@ wxString kwxHtmlTagHandler::GetSupportedTags()
 
 bool kwxHtmlTagHandler::HandleTag(const wxHtmlTag& tag)
 {
+    if (m_handle_tag_with_data_func)
+    {
+        // The thunk cannot return a value: the callback publishes through
+        // SetHandleTagResult, and the result is per-call, so it is cleared first.
+        m_handle_tag_result = 0;
+        m_handle_tag_with_data_func(m_handle_tag_data, (void*) &tag, nullptr);
+        return m_handle_tag_result != 0;
+    }
     if (!m_handle_tag_func)
     {
         // HandleTag() is pure virtual as well; not handling the tag is what
@@ -2884,6 +3120,62 @@ extern "C"
         static_cast<kwxPanel*>(self)->SetOnScrollWindow(pFunction);
     }
 
+    EXPORT void kwxPanelScrollWindowBase(kwxPanel* self)
+    {
+        if (!self)
+            return;
+        self->ScrollWindowBase();
+    }
+
+    // kwxScrolledWindow ------------------------------------------------------
+
+    EXPORT void* kwxScrolledWindow_Create(void* pObject, wxWindow* parent, int id, int x, int y,
+                                          int width, int height, long style)
+    {
+        return (void*) new kwxScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                             wxSize(width, height), style);
+    }
+
+    EXPORT void* kwxScrolledWindow_CreateDefault(void* pObject, wxWindow* parent, int id)
+    {
+        return (void*) new kwxScrolledWindow(pObject, parent, id, wxDefaultPosition, wxDefaultSize,
+                                             wxScrolledWindowStyle);
+    }
+
+    EXPORT void kwxScrolledWindow_Delete(kwxScrolledWindow* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnOnDraw(kwxScrolledWindow* self, void* pFunction)
+    {
+        self->SetOnOnDraw(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnGetSizeAvailableForScrollTarget(kwxScrolledWindow* self,
+                                                                       void* pFunction)
+    {
+        self->SetOnGetSizeAvailableForScrollTarget(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnShouldScrollToChildOnFocus(kwxScrolledWindow* self,
+                                                                  void* pFunction)
+    {
+        self->SetOnShouldScrollToChildOnFocus(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnScrollWindow(kwxScrolledWindow* self, void* pFunction)
+    {
+        self->SetOnScrollWindow(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindowScrollWindowBase(kwxScrolledWindow* self)
+    {
+        if (!self)
+            return;
+        self->ScrollWindowBase();
+    }
+
     // kwxDialog ---------------------------------------------------------------
 
     EXPORT wxDialog* kwxDialog_Create(void* pObject, wxWindow* parent, int id, wxString* title,
@@ -2996,6 +3288,144 @@ extern "C"
         static_cast<kwxVarHScrollHelper*>(self)->SetOnOnGetColumnWidth(pFunction);
     }
 
+    // wxVarHScrollHelper storage / single-thunk hook accessors ---------------
+
+    EXPORT void wxVarHScrollHelper_SetOnOnGetColumnWidthWithData(wxVarHScrollHelper* self,
+                                                                 void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarHScrollHelper*>(self)->SetOnOnGetColumnWidthWithData(pFunction, data);
+    }
+
+    EXPORT void wxVarHScrollHelper_SetOnGetColumnWidthResult(wxVarHScrollHelper* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarHScrollHelper*>(self)->SetOnGetColumnWidthResult(result);
+    }
+
+    EXPORT unsigned int wxVarHScrollHelper_GetPendingColumn(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxVarHScrollHelper*>(self)->GetPendingColumn();
+    }
+
+    EXPORT void wxVarHScrollHelper_SetColumnCount(wxVarHScrollHelper* self, size_t columnCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetColumnCount(columnCount);
+    }
+
+    EXPORT size_t wxVarHScrollHelper_GetColumnCount(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetColumnCount();
+    }
+
+    EXPORT size_t wxVarHScrollHelper_GetVisibleBegin(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxVarHScrollHelper_GetVisibleEnd(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    EXPORT int wxVarHScrollHelper_IsColumnVisible(wxVarHScrollHelper* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsColumnVisible(column);
+    }
+
+    EXPORT void wxVarHScrollHelper_RefreshColumn(wxVarHScrollHelper* self, size_t column)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshColumn(column);
+    }
+
+    EXPORT void wxVarHScrollHelper_RefreshColumns(wxVarHScrollHelper* self, size_t from, size_t to)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshColumns(from, to);
+    }
+
+    EXPORT int wxVarHScrollHelper_ScrollColumns(wxVarHScrollHelper* self, int columns)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollColumns(columns);
+    }
+
+    EXPORT int wxVarHScrollHelper_ScrollColumnPages(wxVarHScrollHelper* self, int pages)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollColumnPages(pages);
+    }
+
+    EXPORT int wxVarHScrollHelper_ScrollToColumn(wxVarHScrollHelper* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToColumn(column);
+    }
+
+    EXPORT void wxVarHScrollHelper_RefreshAll(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshAll();
+    }
+
+    EXPORT void wxVarHScrollHelper_EnablePhysicalScrolling(wxVarHScrollHelper* self, int scrolling)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->EnablePhysicalScrolling(scrolling != 0);
+    }
+
     // kwxVarVScrollHelper -----------------------------------------------------
 
     EXPORT void* kwxVarVScrollHelper_Create(wxWindow* winToScroll, void* pObject)
@@ -3016,6 +3446,523 @@ extern "C"
     EXPORT void wxVarVScrollHelper_SetOnOnGetRowHeight(wxVarVScrollHelper* self, void* pFunction)
     {
         static_cast<kwxVarVScrollHelper*>(self)->SetOnOnGetRowHeight(pFunction);
+    }
+
+    // wxVarVScrollHelper storage / single-thunk hook accessors ---------------
+
+    EXPORT void wxVarVScrollHelper_SetOnOnGetRowHeightWithData(wxVarVScrollHelper* self,
+                                                               void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarVScrollHelper*>(self)->SetOnOnGetRowHeightWithData(pFunction, data);
+    }
+
+    EXPORT void wxVarVScrollHelper_SetOnGetRowHeightResult(wxVarVScrollHelper* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarVScrollHelper*>(self)->SetOnGetRowHeightResult(result);
+    }
+
+    EXPORT unsigned int wxVarVScrollHelper_GetPendingRow(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxVarVScrollHelper*>(self)->GetPendingRow();
+    }
+
+    EXPORT void wxVarVScrollHelper_SetRowCount(wxVarVScrollHelper* self, size_t rowCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetRowCount(rowCount);
+    }
+
+    EXPORT size_t wxVarVScrollHelper_GetRowCount(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetRowCount();
+    }
+
+    EXPORT size_t wxVarVScrollHelper_GetVisibleBegin(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxVarVScrollHelper_GetVisibleEnd(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    EXPORT int wxVarVScrollHelper_IsRowVisible(wxVarVScrollHelper* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsRowVisible(row);
+    }
+
+    EXPORT void wxVarVScrollHelper_RefreshRow(wxVarVScrollHelper* self, size_t row)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshRow(row);
+    }
+
+    EXPORT void wxVarVScrollHelper_RefreshRows(wxVarVScrollHelper* self, size_t from, size_t to)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshRows(from, to);
+    }
+
+    EXPORT int wxVarVScrollHelper_ScrollRows(wxVarVScrollHelper* self, int rows)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollRows(rows);
+    }
+
+    EXPORT int wxVarVScrollHelper_ScrollRowPages(wxVarVScrollHelper* self, int pages)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollRowPages(pages);
+    }
+
+    EXPORT int wxVarVScrollHelper_ScrollToRow(wxVarVScrollHelper* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToRow(row);
+    }
+
+    EXPORT void wxVarVScrollHelper_RefreshAll(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshAll();
+    }
+
+    EXPORT void wxVarVScrollHelper_EnablePhysicalScrolling(wxVarVScrollHelper* self, int scrolling)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->EnablePhysicalScrolling(scrolling != 0);
+    }
+
+    // wxVScrolledWindow with hooks -------------------------------------------
+
+    EXPORT void* wxVScrolledWindow_CreateWithHooks(void* pObject, wxWindow* parent, int id, int x,
+                                                   int y, int width, int height, long style)
+    {
+        if (!parent)
+        {
+            return nullptr;
+        }
+        return (void*) new kwxVScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                              wxSize(width, height), style);
+    }
+
+    EXPORT void wxVScrolledWindow_SetOnOnGetRowHeight(wxVScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVScrolledWindow*>(self)->SetOnOnGetRowHeight(pFunction);
+    }
+
+    EXPORT void wxVScrolledWindow_SetOnOnGetRowHeightWithData(wxVScrolledWindow* self,
+                                                              void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVScrolledWindow*>(self)->SetOnOnGetRowHeightWithData(pFunction, data);
+    }
+
+    EXPORT void wxVScrolledWindow_SetOnGetRowHeightResult(wxVScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVScrolledWindow*>(self)->SetOnGetRowHeightResult(result);
+    }
+
+    EXPORT unsigned int wxVScrolledWindow_GetPendingRow(wxVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxVScrolledWindow*>(self)->GetPendingRow();
+    }
+
+    EXPORT size_t wxVScrolledWindow_GetVisibleBegin(wxVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxVScrolledWindow_GetVisibleEnd(wxVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    // wxHScrolledWindow with hooks -------------------------------------------
+
+    EXPORT void* wxHScrolledWindow_CreateWithHooks(void* pObject, wxWindow* parent, int id, int x,
+                                                   int y, int width, int height, long style)
+    {
+        if (!parent)
+        {
+            return nullptr;
+        }
+        return (void*) new kwxHScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                              wxSize(width, height), style);
+    }
+
+    EXPORT void wxHScrolledWindow_SetOnOnGetColumnWidth(wxHScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHScrolledWindow*>(self)->SetOnOnGetColumnWidth(pFunction);
+    }
+
+    EXPORT void wxHScrolledWindow_SetOnOnGetColumnWidthWithData(wxHScrolledWindow* self,
+                                                                void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHScrolledWindow*>(self)->SetOnOnGetColumnWidthWithData(pFunction, data);
+    }
+
+    EXPORT void wxHScrolledWindow_SetOnGetColumnWidthResult(wxHScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHScrolledWindow*>(self)->SetOnGetColumnWidthResult(result);
+    }
+
+    EXPORT unsigned int wxHScrolledWindow_GetPendingColumn(wxHScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxHScrolledWindow*>(self)->GetPendingColumn();
+    }
+
+    EXPORT size_t wxHScrolledWindow_GetVisibleBegin(wxHScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxHScrolledWindow_GetVisibleEnd(wxHScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    // wxHVScrolledWindow with hooks ------------------------------------------
+
+    EXPORT void* wxHVScrolledWindow_CreateWithHooks(void* pObject, wxWindow* parent, int id, int x,
+                                                    int y, int width, int height, long style)
+    {
+        if (!parent)
+        {
+            return nullptr;
+        }
+        return (void*) new kwxHVScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                               wxSize(width, height), style);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetRowHeight(wxHVScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetRowHeight(pFunction);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetRowHeightWithData(wxHVScrolledWindow* self,
+                                                               void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetRowHeightWithData(pFunction, data);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnGetRowHeightResult(wxHVScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnGetRowHeightResult(result);
+    }
+
+    EXPORT unsigned int wxHVScrolledWindow_GetPendingRow(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxHVScrolledWindow*>(self)->GetPendingRow();
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetColumnWidth(wxHVScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetColumnWidth(pFunction);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetColumnWidthWithData(wxHVScrolledWindow* self,
+                                                                 void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetColumnWidthWithData(pFunction, data);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnGetColumnWidthResult(wxHVScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnGetColumnWidthResult(result);
+    }
+
+    EXPORT unsigned int wxHVScrolledWindow_GetPendingColumn(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxHVScrolledWindow*>(self)->GetPendingColumn();
+    }
+
+    // wxHVScrolledWindow var-scroll API (members inherited through the mixin)
+
+    EXPORT void wxHVScrolledWindow_SetRowColumnCount(wxHVScrolledWindow* self, size_t rowCount,
+                                                     size_t columnCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetRowColumnCount(rowCount, columnCount);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetRowCount(wxHVScrolledWindow* self, size_t rowCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetRowCount(rowCount);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetColumnCount(wxHVScrolledWindow* self, size_t columnCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetColumnCount(columnCount);
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetRowCount(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetRowCount();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetColumnCount(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetColumnCount();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleRowsBegin(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleRowsBegin();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleRowsEnd(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleRowsEnd();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleColumnsBegin(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleColumnsBegin();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleColumnsEnd(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleColumnsEnd();
+    }
+
+    EXPORT int wxHVScrolledWindow_IsRowVisible(wxHVScrolledWindow* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsRowVisible(row);
+    }
+
+    EXPORT int wxHVScrolledWindow_IsColumnVisible(wxHVScrolledWindow* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsColumnVisible(column);
+    }
+
+    EXPORT void wxHVScrolledWindow_RefreshRow(wxHVScrolledWindow* self, size_t row)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshRow(row);
+    }
+
+    EXPORT void wxHVScrolledWindow_RefreshColumn(wxHVScrolledWindow* self, size_t column)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshColumn(column);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollRows(wxHVScrolledWindow* self, int rows)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollRows(rows);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollColumns(wxHVScrolledWindow* self, int columns)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollColumns(columns);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollToRow(wxHVScrolledWindow* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToRow(row);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollToColumn(wxHVScrolledWindow* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToColumn(column);
     }
 
     // kwxTimer ----------------------------------------------------------------
@@ -4001,6 +4948,29 @@ extern "C"
     EXPORT void kwxHtmlTagHandler_SetOnHandleTag(kwxHtmlTagHandler* self, void* pFunction)
     {
         self->SetOnHandleTag(pFunction);
+    }
+
+    // This file never includes kwx_hook_exports.h, so the TClass(wxString) parameter
+    // (a void* in C) is written by hand as wxString*.
+    EXPORT void kwxHtmlTagHandler_SetSupportedTags(kwxHtmlTagHandler* self, wxString* tags)
+    {
+        self->SetSupportedTags(tags);
+    }
+
+    EXPORT void kwxHtmlTagHandler_SetOnHandleTagWithData(kwxHtmlTagHandler* self, void* pFunction,
+                                                         void* data)
+    {
+        self->SetOnHandleTagWithData(pFunction, data);
+    }
+
+    EXPORT void kwxHtmlTagHandler_SetHandleTagResult(kwxHtmlTagHandler* self, int result)
+    {
+        self->SetHandleTagResult(result);
+    }
+
+    EXPORT void* kwxHtmlTagHandler_GetParser(kwxHtmlTagHandler* self)
+    {
+        return self->GetParser();
     }
 
     EXPORT void wxHtmlTagHandler_SetOnGetSupportedTags(wxHtmlTagHandler* self, void* pFunction)

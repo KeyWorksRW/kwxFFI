@@ -204,6 +204,44 @@ int wxUILocale_GetSystemLanguage();
 int wxUILocale_GetSystemLocale();
 TClass(wxString) wxUILocale_GetLanguageName(int language);
 TClass(wxString) wxUILocale_GetLanguageCanonicalName(int language);
+// wxUILocale::GetPreferredUILanguages() returns a wxVector<wxString>, which cannot cross the
+// C boundary; the wrapper copies it into a wxArrayString the caller owns (delete it with
+// wxArrayString_Delete).  Feed the result to wxJoin(arr, ',') for the one-line form.
+TClassOwned(wxArrayString) wxUILocale_GetPreferredUILanguages();
+// wxUILocale::FindLanguageInfo(locale) -- returns the wxLanguageInfo for a BCP 47 or POSIX
+// locale name, or nullptr when the name is unknown.  Pass the result to the wxLanguageInfo
+// accessors below; wxWidgets owns the object, never delete it.
+void* wxUILocale_FindLanguageInfo(TClass(wxString) locale);
+
+// ---------------------------------------------------------------------------
+// wxLanguageInfo
+// ---------------------------------------------------------------------------
+
+// wxUILocale::GetLanguageInfo() / FindLanguageInfo() return a wxLanguageInfo that wxWidgets
+// owns and that must never be deleted; every accessor here takes that opaque pointer and
+// returns a caller-owned string copy.  GetDescription() is the English name the C++ sample
+// uses in its startup prompt.
+//
+// This block has no wxLanguageInfo_Create and deliberately no wxLanguageInfo_Delete: the
+// only instances are the ones wxWidgets keeps in its language database (the same
+// statics-only shape as the wxNumberFormatter block).
+TClassDef(wxLanguageInfo) TClass(wxString) wxLanguageInfo_GetDescription(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetDescriptionNative(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetCanonicalName(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetLocaleTag(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetLocaleName(void* pInfo);
+int wxLanguageInfo_GetLanguage(void* pInfo);
+int wxLanguageInfo_GetLayoutDirection(void* pInfo);
+
+// ---------------------------------------------------------------------------
+// wxFileTranslationsLoader
+// ---------------------------------------------------------------------------
+
+// wxFileTranslationsLoader::AddCatalogLookupPathPrefix() is a static: the existing
+// wxLocale_AddCatalogLookupPathPrefix() export takes a receiver, so a port had to pass a null
+// wxLocale.  This form needs no object at all.  Call it before AddCatalog().
+TClassDef(wxFileTranslationsLoader) void wxFileTranslationsLoader_AddCatalogLookupPathPrefix(
+    TClass(wxString) prefix);
 
 // ---------------------------------------------------------------------------
 // wxTranslations
@@ -238,6 +276,13 @@ TBool wxTranslations_IsLoaded(TSelf(wxTranslations) pObject, TClass(wxString) do
 TClass(wxString)
     wxTranslations_GetTranslatedString(TSelf(wxTranslations) pObject, TClass(wxString) text,
                                        TClass(wxString) domain, TClass(wxString) context);
+// The plural overload of wxTranslations::GetTranslatedString(): `n` selects the plural form
+// inside the catalog, so the caller does not pass the plural msgid.  Returns nullptr when
+// the catalog has no translation for `text`, exactly like the singular form above.
+TClass(wxString)
+    wxTranslations_GetTranslatedStringPlural(TSelf(wxTranslations) pObject, TClass(wxString) text,
+                                             unsigned int n, TClass(wxString) domain,
+                                             TClass(wxString) context);
 TClass(wxString) wxTranslations_GetHeaderValue(TSelf(wxTranslations) pObject,
                                                TClass(wxString) header, TClass(wxString) domain);
 TClass(wxString) wxTranslations_GetUntranslatedString(TClass(wxString) text);

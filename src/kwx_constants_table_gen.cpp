@@ -614,6 +614,7 @@ extern "C"
     int expwxALIGN_TOP();
     int expwxALL();
     int expwxALPHA_OPAQUE();
+    int expwxALPHA_TRANSPARENT();
     int expwxALWAYS_SHOW_SB();
     int expwxAND();
     int expwxAND_INVERT();
@@ -934,6 +935,8 @@ extern "C"
     int expwxCONTROL_SIZEGRIP();
     int expwxCONTROL_SPECIAL();
     int expwxCONTROL_UNDETERMINED();
+    int expwxCONVERT_STRICT();
+    int expwxCONVERT_SUBSTITUTE();
     int expwxCOPY();
     int expCP_DEFAULT_STYLE();
     int expCP_NO_TLW_RESIZE();
@@ -1103,6 +1106,10 @@ extern "C"
     int expwxEXEC_SHOW_CONSOLE();
     int expwxEXEC_SYNC();
     int expwxEXPAND();
+    int expwxEXTEND_LAST_ON_EACH_LINE();
+    int expwxEvent_Ignore();
+    int expwxEvent_Processed();
+    int expwxEvent_Skip();
     int expwxFC_DEFAULT_STYLE();
     int expwxFC_MULTIPLE();
     int expwxFC_NOSHOWHIDDEN();
@@ -1258,7 +1265,14 @@ extern "C"
     int expwxFULLSCREEN_NOSTATUSBAR();
     int expwxFULLSCREEN_NOTOOLBAR();
     int expwxFULL_REPAINT_ON_RESIZE();
+    int expwxFile_read();
+    int expwxFile_read_write();
+    int expwxFile_write();
+    int expwxFile_write_append();
+    int expwxFile_write_excl();
+    int expwxFromCurrent();
     int expwxFromEnd();
+    int expwxFromStart();
     int expwxGA_HORIZONTAL();
     int expwxGA_PROGRESS();
     int expwxGA_SMOOTH();
@@ -1444,12 +1458,18 @@ extern "C"
     int expwxID_ZOOM_FIT();
     int expwxID_ZOOM_IN();
     int expwxID_ZOOM_OUT();
+    int expwxIMAGE_ALPHA_BLEND_COMPOSE();
+    int expwxIMAGE_ALPHA_BLEND_OVER();
+    int expwxIMAGE_ALPHA_OPAQUE();
+    int expwxIMAGE_ALPHA_THRESHOLD();
+    int expwxIMAGE_ALPHA_TRANSPARENT();
     int expwxIMAGE_LIST_NORMAL();
     int expwxIMAGE_LIST_SMALL();
     int expwxIMAGE_LIST_STATE();
     int expwxIMAGE_QUALITY_BICUBIC();
     int expwxIMAGE_QUALITY_BILINEAR();
     int expwxIMAGE_QUALITY_BOX_AVERAGE();
+    int expwxIMAGE_QUALITY_FAST();
     int expwxIMAGE_QUALITY_HIGH();
     int expwxIMAGE_QUALITY_NEAREST();
     int expwxIMAGE_QUALITY_NORMAL();
@@ -1839,6 +1859,7 @@ extern "C"
     int expwxNO_DEFAULT();
     int expwxNO_FULL_REPAINT_ON_RESIZE();
     int expwxNO_OP();
+    int expwxNUM_VAL_DEFAULT();
     int expwxNUM_VAL_NO_TRAILING_ZEROES();
     int expwxNUM_VAL_SIGN_PLUS();
     int expwxNUM_VAL_SIGN_SPACE();
@@ -2247,6 +2268,7 @@ extern "C"
     int expwxSHOW_EFFECT_SLIDE_TO_LEFT();
     int expwxSHOW_EFFECT_SLIDE_TO_RIGHT();
     int expwxSHOW_EFFECT_SLIDE_TO_TOP();
+    int expwxSHOW_SB_ALWAYS();
     int expwxSHOW_SB_DEFAULT();
     int expwxSHOW_SB_NEVER();
     int expwxSHRINK();
@@ -2405,6 +2427,7 @@ extern "C"
     int expwxSYS_COLOUR_WINDOW();
     int expwxSYS_COLOUR_WINDOWFRAME();
     int expwxSYS_COLOUR_WINDOWTEXT();
+    int expwxSYS_CURSOR_SIZE();
     int expwxSYS_CURSOR_X();
     int expwxSYS_CURSOR_Y();
     int expwxSYS_DCLICK_X();
@@ -2731,10 +2754,13 @@ extern "C"
     int expwxWIZARD_VALIGN_BOTTOM();
     int expwxWIZARD_VALIGN_CENTRE();
     int expwxWIZARD_VALIGN_TOP();
+    int expwxWRAPSIZER_DEFAULT_FLAGS();
     int expwxWS_EX_VALIDATE_RECURSIVELY();
     int expwxXML_ELEMENT_NODE();
     int expwxXML_TEXT_NODE();
     int expwxXOR();
+    int expwxXRC_NO_RELOADING();
+    int expwxXRC_NO_SUBCLASSING();
     int expwxXRC_USE_ENVVARS();
     int expwxXRC_USE_LOCALE();
     int expwxYES();
@@ -2742,12 +2768,12 @@ extern "C"
     int expwxYES_NO();
     int expwxZIP_FORMAT_ZIP64();
 
-    static int s_values[2737];
+    static int s_values[2763];
     static std::once_flag s_once;
 
     WXFFI_EXPORT(int, kwxConstants_IntCount)()
     {
-        return 2737;
+        return 2763;
     }
 
     WXFFI_EXPORT(const int*, kwxConstants_IntTable)()
@@ -3366,6 +3392,7 @@ extern "C"
                            s_values[i++] = expwxALIGN_TOP();
                            s_values[i++] = expwxALL();
                            s_values[i++] = expwxALPHA_OPAQUE();
+                           s_values[i++] = expwxALPHA_TRANSPARENT();
                            s_values[i++] = expwxALWAYS_SHOW_SB();
                            s_values[i++] = expwxAND();
                            s_values[i++] = expwxAND_INVERT();
@@ -3686,6 +3713,8 @@ extern "C"
                            s_values[i++] = expwxCONTROL_SIZEGRIP();
                            s_values[i++] = expwxCONTROL_SPECIAL();
                            s_values[i++] = expwxCONTROL_UNDETERMINED();
+                           s_values[i++] = expwxCONVERT_STRICT();
+                           s_values[i++] = expwxCONVERT_SUBSTITUTE();
                            s_values[i++] = expwxCOPY();
                            s_values[i++] = expCP_DEFAULT_STYLE();
                            s_values[i++] = expCP_NO_TLW_RESIZE();
@@ -3855,6 +3884,10 @@ extern "C"
                            s_values[i++] = expwxEXEC_SHOW_CONSOLE();
                            s_values[i++] = expwxEXEC_SYNC();
                            s_values[i++] = expwxEXPAND();
+                           s_values[i++] = expwxEXTEND_LAST_ON_EACH_LINE();
+                           s_values[i++] = expwxEvent_Ignore();
+                           s_values[i++] = expwxEvent_Processed();
+                           s_values[i++] = expwxEvent_Skip();
                            s_values[i++] = expwxFC_DEFAULT_STYLE();
                            s_values[i++] = expwxFC_MULTIPLE();
                            s_values[i++] = expwxFC_NOSHOWHIDDEN();
@@ -4010,7 +4043,14 @@ extern "C"
                            s_values[i++] = expwxFULLSCREEN_NOSTATUSBAR();
                            s_values[i++] = expwxFULLSCREEN_NOTOOLBAR();
                            s_values[i++] = expwxFULL_REPAINT_ON_RESIZE();
+                           s_values[i++] = expwxFile_read();
+                           s_values[i++] = expwxFile_read_write();
+                           s_values[i++] = expwxFile_write();
+                           s_values[i++] = expwxFile_write_append();
+                           s_values[i++] = expwxFile_write_excl();
+                           s_values[i++] = expwxFromCurrent();
                            s_values[i++] = expwxFromEnd();
+                           s_values[i++] = expwxFromStart();
                            s_values[i++] = expwxGA_HORIZONTAL();
                            s_values[i++] = expwxGA_PROGRESS();
                            s_values[i++] = expwxGA_SMOOTH();
@@ -4196,12 +4236,18 @@ extern "C"
                            s_values[i++] = expwxID_ZOOM_FIT();
                            s_values[i++] = expwxID_ZOOM_IN();
                            s_values[i++] = expwxID_ZOOM_OUT();
+                           s_values[i++] = expwxIMAGE_ALPHA_BLEND_COMPOSE();
+                           s_values[i++] = expwxIMAGE_ALPHA_BLEND_OVER();
+                           s_values[i++] = expwxIMAGE_ALPHA_OPAQUE();
+                           s_values[i++] = expwxIMAGE_ALPHA_THRESHOLD();
+                           s_values[i++] = expwxIMAGE_ALPHA_TRANSPARENT();
                            s_values[i++] = expwxIMAGE_LIST_NORMAL();
                            s_values[i++] = expwxIMAGE_LIST_SMALL();
                            s_values[i++] = expwxIMAGE_LIST_STATE();
                            s_values[i++] = expwxIMAGE_QUALITY_BICUBIC();
                            s_values[i++] = expwxIMAGE_QUALITY_BILINEAR();
                            s_values[i++] = expwxIMAGE_QUALITY_BOX_AVERAGE();
+                           s_values[i++] = expwxIMAGE_QUALITY_FAST();
                            s_values[i++] = expwxIMAGE_QUALITY_HIGH();
                            s_values[i++] = expwxIMAGE_QUALITY_NEAREST();
                            s_values[i++] = expwxIMAGE_QUALITY_NORMAL();
@@ -4591,6 +4637,7 @@ extern "C"
                            s_values[i++] = expwxNO_DEFAULT();
                            s_values[i++] = expwxNO_FULL_REPAINT_ON_RESIZE();
                            s_values[i++] = expwxNO_OP();
+                           s_values[i++] = expwxNUM_VAL_DEFAULT();
                            s_values[i++] = expwxNUM_VAL_NO_TRAILING_ZEROES();
                            s_values[i++] = expwxNUM_VAL_SIGN_PLUS();
                            s_values[i++] = expwxNUM_VAL_SIGN_SPACE();
@@ -4999,6 +5046,7 @@ extern "C"
                            s_values[i++] = expwxSHOW_EFFECT_SLIDE_TO_LEFT();
                            s_values[i++] = expwxSHOW_EFFECT_SLIDE_TO_RIGHT();
                            s_values[i++] = expwxSHOW_EFFECT_SLIDE_TO_TOP();
+                           s_values[i++] = expwxSHOW_SB_ALWAYS();
                            s_values[i++] = expwxSHOW_SB_DEFAULT();
                            s_values[i++] = expwxSHOW_SB_NEVER();
                            s_values[i++] = expwxSHRINK();
@@ -5157,6 +5205,7 @@ extern "C"
                            s_values[i++] = expwxSYS_COLOUR_WINDOW();
                            s_values[i++] = expwxSYS_COLOUR_WINDOWFRAME();
                            s_values[i++] = expwxSYS_COLOUR_WINDOWTEXT();
+                           s_values[i++] = expwxSYS_CURSOR_SIZE();
                            s_values[i++] = expwxSYS_CURSOR_X();
                            s_values[i++] = expwxSYS_CURSOR_Y();
                            s_values[i++] = expwxSYS_DCLICK_X();
@@ -5483,10 +5532,13 @@ extern "C"
                            s_values[i++] = expwxWIZARD_VALIGN_BOTTOM();
                            s_values[i++] = expwxWIZARD_VALIGN_CENTRE();
                            s_values[i++] = expwxWIZARD_VALIGN_TOP();
+                           s_values[i++] = expwxWRAPSIZER_DEFAULT_FLAGS();
                            s_values[i++] = expwxWS_EX_VALIDATE_RECURSIVELY();
                            s_values[i++] = expwxXML_ELEMENT_NODE();
                            s_values[i++] = expwxXML_TEXT_NODE();
                            s_values[i++] = expwxXOR();
+                           s_values[i++] = expwxXRC_NO_RELOADING();
+                           s_values[i++] = expwxXRC_NO_SUBCLASSING();
                            s_values[i++] = expwxXRC_USE_ENVVARS();
                            s_values[i++] = expwxXRC_USE_LOCALE();
                            s_values[i++] = expwxYES();
@@ -5499,7 +5551,7 @@ extern "C"
 
     WXFFI_EXPORT(const char* const*, kwxConstants_NameTable)()
     {
-        static const char* const s_names[2737] = {
+        static const char* const s_names[2763] = {
             "EVT_ACCELERATOR_KEY",
             "EVT_ACTIVATE",
             "EVT_ACTIVATE_APP",
@@ -6110,6 +6162,7 @@ extern "C"
             "ALIGN_TOP",
             "ALL",
             "ALPHA_OPAQUE",
+            "ALPHA_TRANSPARENT",
             "ALWAYS_SHOW_SB",
             "AND",
             "AND_INVERT",
@@ -6430,6 +6483,8 @@ extern "C"
             "CONTROL_SIZEGRIP",
             "CONTROL_SPECIAL",
             "CONTROL_UNDETERMINED",
+            "CONVERT_STRICT",
+            "CONVERT_SUBSTITUTE",
             "COPY",
             "CP_DEFAULT_STYLE",
             "CP_NO_TLW_RESIZE",
@@ -6599,6 +6654,10 @@ extern "C"
             "EXEC_SHOW_CONSOLE",
             "EXEC_SYNC",
             "EXPAND",
+            "EXTEND_LAST_ON_EACH_LINE",
+            "Event_Ignore",
+            "Event_Processed",
+            "Event_Skip",
             "FC_DEFAULT_STYLE",
             "FC_MULTIPLE",
             "FC_NOSHOWHIDDEN",
@@ -6754,7 +6813,14 @@ extern "C"
             "FULLSCREEN_NOSTATUSBAR",
             "FULLSCREEN_NOTOOLBAR",
             "FULL_REPAINT_ON_RESIZE",
+            "File_read",
+            "File_read_write",
+            "File_write",
+            "File_write_append",
+            "File_write_excl",
+            "FromCurrent",
             "FromEnd",
+            "FromStart",
             "GA_HORIZONTAL",
             "GA_PROGRESS",
             "GA_SMOOTH",
@@ -6940,12 +7006,18 @@ extern "C"
             "ID_ZOOM_FIT",
             "ID_ZOOM_IN",
             "ID_ZOOM_OUT",
+            "IMAGE_ALPHA_BLEND_COMPOSE",
+            "IMAGE_ALPHA_BLEND_OVER",
+            "IMAGE_ALPHA_OPAQUE",
+            "IMAGE_ALPHA_THRESHOLD",
+            "IMAGE_ALPHA_TRANSPARENT",
             "IMAGE_LIST_NORMAL",
             "IMAGE_LIST_SMALL",
             "IMAGE_LIST_STATE",
             "IMAGE_QUALITY_BICUBIC",
             "IMAGE_QUALITY_BILINEAR",
             "IMAGE_QUALITY_BOX_AVERAGE",
+            "IMAGE_QUALITY_FAST",
             "IMAGE_QUALITY_HIGH",
             "IMAGE_QUALITY_NEAREST",
             "IMAGE_QUALITY_NORMAL",
@@ -7335,6 +7407,7 @@ extern "C"
             "NO_DEFAULT",
             "NO_FULL_REPAINT_ON_RESIZE",
             "NO_OP",
+            "NUM_VAL_DEFAULT",
             "NUM_VAL_NO_TRAILING_ZEROES",
             "NUM_VAL_SIGN_PLUS",
             "NUM_VAL_SIGN_SPACE",
@@ -7743,6 +7816,7 @@ extern "C"
             "SHOW_EFFECT_SLIDE_TO_LEFT",
             "SHOW_EFFECT_SLIDE_TO_RIGHT",
             "SHOW_EFFECT_SLIDE_TO_TOP",
+            "SHOW_SB_ALWAYS",
             "SHOW_SB_DEFAULT",
             "SHOW_SB_NEVER",
             "SHRINK",
@@ -7901,6 +7975,7 @@ extern "C"
             "SYS_COLOUR_WINDOW",
             "SYS_COLOUR_WINDOWFRAME",
             "SYS_COLOUR_WINDOWTEXT",
+            "SYS_CURSOR_SIZE",
             "SYS_CURSOR_X",
             "SYS_CURSOR_Y",
             "SYS_DCLICK_X",
@@ -8227,10 +8302,13 @@ extern "C"
             "WIZARD_VALIGN_BOTTOM",
             "WIZARD_VALIGN_CENTRE",
             "WIZARD_VALIGN_TOP",
+            "WRAPSIZER_DEFAULT_FLAGS",
             "WS_EX_VALIDATE_RECURSIVELY",
             "XML_ELEMENT_NODE",
             "XML_TEXT_NODE",
             "XOR",
+            "XRC_NO_RELOADING",
+            "XRC_NO_SUBCLASSING",
             "XRC_USE_ENVVARS",
             "XRC_USE_LOCALE",
             "YES",

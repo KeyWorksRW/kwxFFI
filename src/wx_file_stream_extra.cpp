@@ -5,6 +5,7 @@
 #include "kwx_wrapper.h"
 
 #include <wx/archive.h>
+#include <wx/file.h>
 #include <wx/stream.h>
 #include <wx/tarstrm.h>
 #include <wx/textfile.h>
@@ -36,6 +37,103 @@ static wxString JoinProtocols(const wxChar* const* protocols)
 
 extern "C"
 {
+    // -----------------------------------------------------------------------
+    // wxFile
+    // -----------------------------------------------------------------------
+
+    EXPORT wxFile* wxFile_Create(wxString* file_name, int mode)
+    {
+        return new wxFile(*file_name, static_cast<wxFile::OpenMode>(mode));
+    }
+
+    EXPORT wxFile* wxFile_CreateDefault()
+    {
+        return new wxFile();
+    }
+
+    EXPORT void wxFile_Delete(wxFile* self)
+    {
+        delete self;
+    }
+
+    EXPORT int wxFile_Open(wxFile* self, wxString* file_name, int mode)
+    {
+        return self->Open(*file_name, static_cast<wxFile::OpenMode>(mode));
+    }
+
+    EXPORT int wxFile_CreateOnDisk(wxFile* self, wxString* file_name, int overwrite)
+    {
+        return self->Create(*file_name, overwrite != 0);
+    }
+
+    EXPORT int wxFile_Close(wxFile* self)
+    {
+        return self->Close();
+    }
+
+    EXPORT int wxFile_IsOpened(wxFile* self)
+    {
+        return self->IsOpened();
+    }
+
+    EXPORT int wxFile_Eof(wxFile* self)
+    {
+        return self->Eof();
+    }
+
+    EXPORT int wxFile_Error(wxFile* self)
+    {
+        return self->Error();
+    }
+
+    EXPORT int wxFile_Flush(wxFile* self)
+    {
+        return self->Flush();
+    }
+
+    EXPORT int wxFile_GetLastError(wxFile* self)
+    {
+        return self->GetLastError();
+    }
+
+    // Read() returns ssize_t and wxInvalidOffset (-1) on error, so the result must be a
+    // signed 64-bit value rather than size_t.
+    EXPORT int64_t wxFile_Read(wxFile* self, void* buffer, size_t count)
+    {
+        return static_cast<int64_t>(self->Read(buffer, count));
+    }
+
+    EXPORT size_t wxFile_Write(wxFile* self, void* buffer, size_t count)
+    {
+        return self->Write(buffer, count);
+    }
+
+    EXPORT int64_t wxFile_Seek(wxFile* self, int64_t offset, int mode)
+    {
+        return static_cast<int64_t>(
+            self->Seek(static_cast<wxFileOffset>(offset), static_cast<wxSeekMode>(mode)));
+    }
+
+    EXPORT int64_t wxFile_Tell(wxFile* self)
+    {
+        return static_cast<int64_t>(self->Tell());
+    }
+
+    EXPORT int64_t wxFile_Length(wxFile* self)
+    {
+        return static_cast<int64_t>(self->Length());
+    }
+
+    EXPORT int wxFile_Exists(wxString* file_name)
+    {
+        return wxFile::Exists(*file_name);
+    }
+
+    EXPORT int wxFile_Access(wxString* file_name, int mode)
+    {
+        return wxFile::Access(*file_name, static_cast<wxFile::OpenMode>(mode));
+    }
+
     // -----------------------------------------------------------------------
     // wxTextFile
     // -----------------------------------------------------------------------

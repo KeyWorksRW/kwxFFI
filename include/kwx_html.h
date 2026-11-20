@@ -7,6 +7,11 @@
 
 TClassDefExtend(wxHtmlWindow,
                 wxScrolledWindow) void* wxHtmlWindow_GetParser(TSelf(wxHtmlWindow) pObject);
+// Registers a tag handler with this window's parser; call it BEFORE LoadPage/LoadFile.
+// The parser takes ownership (wxHtmlParser::AddTagHandler stores the handler in a
+// unique_ptr and calls its GetSupportedTags()), so the handler must not be deleted
+// afterwards. kwxHtmlTagHandler_SetSupportedTags must already have been called.
+void wxHtmlWindow_AddTagHandler(TSelf(wxHtmlWindow) pObject, void* handler);
 TBool wxHtmlWindow_LoadFile(TSelf(wxHtmlWindow) pObject, TClass(wxFileName) filename);
 void wxHtmlWindow_SelectAll(TSelf(wxHtmlWindow) pObject);
 void wxHtmlWindow_SelectLine(TSelf(wxHtmlWindow) pObject, TPoint(x, y));
@@ -163,3 +168,26 @@ void wxHTMLDataObject_Delete(TSelf(wxHTMLDataObject) pObject);
 TClass(wxString) wxHTMLDataObject_GetHTML(TSelf(wxHTMLDataObject) pObject);
 void wxHTMLDataObject_SetHTML(TSelf(wxHTMLDataObject) pObject, TClass(wxString) html);
 size_t wxHTMLDataObject_GetLength(TSelf(wxHTMLDataObject) pObject);
+
+// ---------------------------------------------------------------------------
+// Embedded controls in an HTML page (wxSamples/src/html/widget): a scripted tag
+// handler inserts a real wxWindow into the page's flow as a wxHtmlWidgetCell.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxHtmlWidgetCell, wxHtmlCell)
+    // The cell OWNS the window: ~wxHtmlWidgetCell() calls m_Wnd->Destroy(), so the
+    // control handed to it must never be deleted separately. width is the floating
+    // width in percent of the parent container's width (0 = fixed size).
+    TClass(wxHtmlWidgetCell) wxHtmlWidgetCell_Create(TClass(wxWindow) wnd, int width);
+void wxHtmlWidgetCell_Delete(TSelf(wxHtmlWidgetCell) pObject);
+
+TClassDefExtend(wxHtmlTag, wxObject) TClassOwned(wxString)
+    wxHtmlTag_GetName(TSelf(wxHtmlTag) pObject);
+// Non-format accessor for the C++ sample's ScanParam("X", "%i", &ax): the format
+// string makes ScanParam unusable from a binding. Returns false (and leaves *value
+// untouched) when the parameter is missing or unparsable.
+TBool wxHtmlTag_GetParamAsInt(TSelf(wxHtmlTag) pObject, TClass(wxString) par, TIntOut value);
+
+TClassDefExtend(wxHtmlWinParser, wxHtmlParser)
+    // GetWindowInterface()->GetHTMLWindow() is the only route from a tag handler back
+    // to the window it renders into; the two hops are one need. Borrowed.
+    TClass(wxWindow) wxHtmlWinParser_GetHTMLWindow(TSelf(wxHtmlWinParser) pObject);

@@ -109,6 +109,47 @@ EXPORT void kwxPanel_SetOnTransferDataToWindow(TSelf(kwxPanel) pObject, void* pF
 // const wxRect* that is null when the caller passed no rectangle.
 EXPORT void kwxPanel_SetOnDoGetBestClientSize(TSelf(kwxPanel) pObject, void* pFunction);
 EXPORT void kwxPanel_SetOnScrollWindow(TSelf(kwxPanel) pObject, void* pFunction);
+// wxPanel does not override ScrollWindow, so a hooked override that must also perform
+// the real scroll (the scroll sample syncs its label windows) chains with this: it
+// replays wxWindow::ScrollWindow for the deltas of the call being dispatched.  A plain
+// virtual call would re-enter the hook.
+// The receiver is spelled TClass because this chaining call is emitted as a module-scope
+// free function, not a class member; TSelf would make the TypeScript emitter write
+// this._ptr inside a free function.
+EXPORT void kwxPanelScrollWindowBase(TClass(kwxPanel) pObject);
+
+// kwxScrolledWindow -- wxScrolled<wxWindow> / wxScrolled<wxPanel> with the virtuals
+// wxWidgets calls on a scrolled window exposed as hooks.  wxScrolled<T> is a C++
+// template, so (like kwxCustomBackgroundWindow) the wxScrolledWindow instantiation is
+// wrapped under its own name.  It derives from wxScrolledWindow, so every
+// wxScrolledWindow_*/wxWindow_* wrapper applies to the returned object.
+//
+// Hook callback shapes: OnDraw                           void (*)(void*, void* dc)
+//                       GetSizeAvailableForScrollTarget  void (*)(void*, int* w, int* h)  in/out
+//                       ShouldScrollToChildOnFocus       int  (*)(void*, void* child)
+//                       ScrollWindow                     void (*)(void*, int dx, int dy)
+// An unset hook keeps the wxScrolledWindow behaviour, so an unhooked helper is exactly
+// a plain wxScrolledWindow.
+TClassDefExtend(kwxScrolledWindow, wxScrolledWindow) EXPORT TClassOwned(kwxScrolledWindow)
+    kwxScrolledWindow_Create(void* pObject, TClass(wxWindow) parent, int id,
+                             TRect(x, y, width, height), long style);
+// Same constructor with wxWidgets' defaults: unset position and size, style =
+// wxHSCROLL | wxVSCROLL (wxScrolledWindow::Create's default).
+TClassOwned(kwxScrolledWindow)
+    kwxScrolledWindow_CreateDefault(void* pObject, TClass(wxWindow) parent, int id);
+EXPORT void kwxScrolledWindow_Delete(TSelf(kwxScrolledWindow) pObject);
+EXPORT void kwxScrolledWindow_SetOnOnDraw(TSelf(kwxScrolledWindow) pObject, void* pFunction);
+EXPORT void kwxScrolledWindow_SetOnGetSizeAvailableForScrollTarget(TSelf(kwxScrolledWindow) pObject,
+                                                                   void* pFunction);
+EXPORT void kwxScrolledWindow_SetOnShouldScrollToChildOnFocus(TSelf(kwxScrolledWindow) pObject,
+                                                              void* pFunction);
+EXPORT void kwxScrolledWindow_SetOnScrollWindow(TSelf(kwxScrolledWindow) pObject, void* pFunction);
+// Run the wxWidgets scroll for the call currently being dispatched to the ScrollWindow
+// hook (the rect is replayed too).  Only meaningful inside that hook.
+// The receiver is spelled TClass because this chaining call is emitted as a module-scope
+// free function, not a class member; TSelf would make the TypeScript emitter write
+// this._ptr inside a free function.
+EXPORT void kwxScrolledWindowScrollWindowBase(TClass(kwxScrolledWindow) pObject);
 
 // A dialog a port can override TransferDataFromWindow / TransferDataToWindow on
 // (drawing.cpp:2472-2550: TransformDataDialog rejects out-of-range values from its
@@ -179,6 +220,23 @@ EXPORT void kwxVarHScrollHelper_SetOnOnGetColumnWidth(TSelf(kwxVarHScrollHelper)
 TClassDef(wxVarHScrollHelper) EXPORT
     void wxVarHScrollHelper_SetOnOnGetColumnWidth(TSelf(wxVarHScrollHelper) pObject,
                                                   void* pFunction);
+EXPORT void wxVarHScrollHelper_SetOnOnGetColumnWidthWithData(TSelf(wxVarHScrollHelper) pObject,
+                                                             void* pFunction, void* data);
+EXPORT void wxVarHScrollHelper_SetOnGetColumnWidthResult(TSelf(wxVarHScrollHelper) pObject,
+                                                         int result);
+EXPORT unsigned int wxVarHScrollHelper_GetPendingColumn(TSelf(wxVarHScrollHelper) pObject);
+void wxVarHScrollHelper_SetColumnCount(TSelf(wxVarHScrollHelper) pObject, size_t columnCount);
+size_t wxVarHScrollHelper_GetColumnCount(TSelf(wxVarHScrollHelper) pObject);
+size_t wxVarHScrollHelper_GetVisibleBegin(TSelf(wxVarHScrollHelper) pObject);
+size_t wxVarHScrollHelper_GetVisibleEnd(TSelf(wxVarHScrollHelper) pObject);
+TBool wxVarHScrollHelper_IsColumnVisible(TSelf(wxVarHScrollHelper) pObject, size_t column);
+void wxVarHScrollHelper_RefreshColumn(TSelf(wxVarHScrollHelper) pObject, size_t column);
+void wxVarHScrollHelper_RefreshColumns(TSelf(wxVarHScrollHelper) pObject, size_t from, size_t to);
+TBool wxVarHScrollHelper_ScrollColumns(TSelf(wxVarHScrollHelper) pObject, int columns);
+TBool wxVarHScrollHelper_ScrollColumnPages(TSelf(wxVarHScrollHelper) pObject, int pages);
+TBool wxVarHScrollHelper_ScrollToColumn(TSelf(wxVarHScrollHelper) pObject, size_t column);
+void wxVarHScrollHelper_RefreshAll(TSelf(wxVarHScrollHelper) pObject);
+void wxVarHScrollHelper_EnablePhysicalScrolling(TSelf(wxVarHScrollHelper) pObject, TBool scrolling);
 
 TClassDefExtend(kwxVarVScrollHelper, wxVarVScrollHelper) EXPORT TClass(kwxVarVScrollHelper)
     kwxVarVScrollHelper_Create(TClass(wxWindow) winToScroll, void* pObject);
@@ -186,8 +244,30 @@ EXPORT void kwxVarVScrollHelper_Delete(TSelf(kwxVarVScrollHelper) pObject);
 EXPORT void kwxVarVScrollHelper_SetOnOnGetRowHeight(TSelf(kwxVarVScrollHelper) pObject,
                                                     void* pFunction);
 
+// These are the storage accessors (unit counts, visible ranges, refresh and
+// scroll operations) a mixin user needs: wxVarVScrollHelper / wxVarHScrollHelper
+// expose them only through the protected wxVarScrollHelperBase.  They are also
+// inherited by kwxVarVScrollHelper / kwxVarHScrollHelper, so the ...WithData
+// form below pairs with the kwx<Base>_Create object.
 TClassDef(wxVarVScrollHelper) EXPORT
     void wxVarVScrollHelper_SetOnOnGetRowHeight(TSelf(wxVarVScrollHelper) pObject, void* pFunction);
+EXPORT void wxVarVScrollHelper_SetOnOnGetRowHeightWithData(TSelf(wxVarVScrollHelper) pObject,
+                                                           void* pFunction, void* data);
+EXPORT void wxVarVScrollHelper_SetOnGetRowHeightResult(TSelf(wxVarVScrollHelper) pObject,
+                                                       int result);
+EXPORT unsigned int wxVarVScrollHelper_GetPendingRow(TSelf(wxVarVScrollHelper) pObject);
+void wxVarVScrollHelper_SetRowCount(TSelf(wxVarVScrollHelper) pObject, size_t rowCount);
+size_t wxVarVScrollHelper_GetRowCount(TSelf(wxVarVScrollHelper) pObject);
+size_t wxVarVScrollHelper_GetVisibleBegin(TSelf(wxVarVScrollHelper) pObject);
+size_t wxVarVScrollHelper_GetVisibleEnd(TSelf(wxVarVScrollHelper) pObject);
+TBool wxVarVScrollHelper_IsRowVisible(TSelf(wxVarVScrollHelper) pObject, size_t row);
+void wxVarVScrollHelper_RefreshRow(TSelf(wxVarVScrollHelper) pObject, size_t row);
+void wxVarVScrollHelper_RefreshRows(TSelf(wxVarVScrollHelper) pObject, size_t from, size_t to);
+TBool wxVarVScrollHelper_ScrollRows(TSelf(wxVarVScrollHelper) pObject, int rows);
+TBool wxVarVScrollHelper_ScrollRowPages(TSelf(wxVarVScrollHelper) pObject, int pages);
+TBool wxVarVScrollHelper_ScrollToRow(TSelf(wxVarVScrollHelper) pObject, size_t row);
+void wxVarVScrollHelper_RefreshAll(TSelf(wxVarVScrollHelper) pObject);
+void wxVarVScrollHelper_EnablePhysicalScrolling(TSelf(wxVarVScrollHelper) pObject, TBool scrolling);
 
 TClassDefExtend(kwxTimer, wxTimer) EXPORT TClass(kwxTimer) kwxTimer_Create(void* pObject);
 EXPORT void kwxTimer_Delete(TSelf(kwxTimer) pObject);
@@ -524,6 +604,16 @@ EXPORT void kwxHtmlTagHandler_Delete(TSelf(kwxHtmlTagHandler) pObject);
 EXPORT void kwxHtmlTagHandler_SetOnGetSupportedTags(TSelf(kwxHtmlTagHandler) pObject,
                                                     void* pFunction);
 EXPORT void kwxHtmlTagHandler_SetOnHandleTag(TSelf(kwxHtmlTagHandler) pObject, void* pFunction);
+// The TypeScript runtime exposes one fixed `void (*)(void*, void*, void*)` thunk, so a
+// string return cannot cross it: the supported-tag list ("A,B,C" — wxWidgets tokenizes
+// on ", ") is a plain setter, and HandleTag's bool result is published through
+// SetHandleTagResult. See include/kwx_helper_hooks.h for the exact contract.
+EXPORT void kwxHtmlTagHandler_SetSupportedTags(TSelf(kwxHtmlTagHandler) pObject,
+                                               TClass(wxString) tags);
+EXPORT void kwxHtmlTagHandler_SetOnHandleTagWithData(TSelf(kwxHtmlTagHandler) pObject,
+                                                     void* pFunction, void* data);
+EXPORT void kwxHtmlTagHandler_SetHandleTagResult(TSelf(kwxHtmlTagHandler) pObject, int result);
+EXPORT void* kwxHtmlTagHandler_GetParser(TSelf(kwxHtmlTagHandler) pObject);
 
 TClassDefExtend(kwxEvent, wxEvent) EXPORT void* kwxEvent_Create(void* pObject);
 EXPORT void kwxEvent_Delete(TSelf(kwxEvent) pObject);

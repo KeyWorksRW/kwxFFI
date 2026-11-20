@@ -9,6 +9,14 @@
 
 #include "../emitter.h"
 
+#include <filesystem>
+#include <set>
+#include <string>
+#include <vector>
+
+// Area partition and generated module names. Defined in lang_fortran.cpp.
+struct FortranModulePlan;
+
 class FortranEmitter : public LanguageEmitter
 {
 public:
@@ -28,25 +36,43 @@ public:
                            const std::filesystem::path& generated_dir) const override;
 
 private:
-    // kwxffi_gen.f90 — raw C interface declarations
+    // Raw C interface declarations, one module per area (kwxffi_core.f90, kwxffi_gdi.f90, …).
     static void GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output);
     static void GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output);
     static void GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output);
-    static void GenerateClasses(const ParsedFFI& ffi_data, std::ostream& output);
+    static std::size_t GenerateClassInterfaces(const ClassInfo& class_info, std::ostream& output);
     static void GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output);
+    static void GenerateInterfaceModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                         const std::vector<EventDecl>& events,
+                                         const std::vector<KeyDecl>& keys,
+                                         const std::filesystem::path& out_dir,
+                                         std::set<std::string>& generated_files);
+
+    // kwxffi_gen.f90 — umbrella module that re-exports every area module, so `use kwxffi`
+    // keeps working for hand-written consumer code.
+    static void GenerateInterfaceUmbrella(const FortranModulePlan& plan,
+                                          const std::filesystem::path& out_dir,
+                                          std::set<std::string>& generated_files);
 
     // Idiomatic Fortran wrapper modules
-    static void GenerateTypeTree(const ParsedFFI& ffi_data, const std::filesystem::path& outDir);
-    static void GenerateStringModule(const std::filesystem::path& outDir);
-    static void GenerateEventsModule(const ParsedFFI& ffi_data,
-                                     const std::filesystem::path& outDir);
+    static void GenerateTypeTree(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                 const std::filesystem::path& out_dir,
+                                 std::set<std::string>& generated_files);
+    static void GenerateStringModule(const FortranModulePlan& plan,
+                                     const std::filesystem::path& out_dir,
+                                     std::set<std::string>& generated_files);
+    static void GenerateEventsModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                     const std::filesystem::path& out_dir,
+                                     std::set<std::string>& generated_files);
 
     // One generated module per class that has at least one valid method.
-    static void GenerateClassModules(const ParsedFFI& ffi_data,
-                                     const std::filesystem::path& outDir);
+    static void GenerateClassModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                     const std::filesystem::path& out_dir,
+                                     std::set<std::string>& generated_files);
     // wx_free_functions.f90 — typed wrappers for every valid free function.
-    static void GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
-                                           const std::filesystem::path& outDir);
+    static void GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                           const std::filesystem::path& out_dir,
+                                           std::set<std::string>& generated_files);
     static void EmitClassModule(std::ostream& output, const ClassInfo& class_info,
-                                const ParsedFFI& ffi_data);
+                                const ParsedFFI& ffi_data, const FortranModulePlan& plan);
 };

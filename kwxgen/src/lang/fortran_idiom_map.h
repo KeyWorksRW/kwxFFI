@@ -22,6 +22,14 @@ constexpr std::size_t FORTRAN_IDENTIFIER_LIMIT = 63;
 // identifier, so the sanitized class-name base keeps that much headroom.
 constexpr std::size_t FORTRAN_TYPE_IDENTIFIER_BASE_MAX = 52;
 
+// A destructor procedure name is a sanitized class-name base plus this fixed suffix, so the
+// base is capped to leave room for it.
+constexpr std::size_t FORTRAN_DELETE_SUFFIX_LENGTH = 7;
+
+// Dummy arguments are followed by a short derived suffix ("_c", "_ptr") and possibly by the
+// uniqueness counter, so a sanitized parameter name keeps that much room.
+constexpr std::size_t FORTRAN_DUMMY_IDENTIFIER_BASE_MAX = FORTRAN_IDENTIFIER_LIMIT - 8;
+
 // Lowercase a name, replace every character that is invalid in a Fortran identifier with an
 // underscore, prefix a leading digit with an underscore, and truncate to max_length.
 [[nodiscard]] inline std::string FortranSanitizeIdentifier(const std::string& name,
@@ -87,6 +95,36 @@ constexpr std::size_t FORTRAN_TYPE_IDENTIFIER_BASE_MAX = 52;
     return identifier;
 }
 
+// Base of a procedure name built by sanitizing one text: a free function's C export, or a
+// class name whose procedure name is that text plus a fixed suffix. `reserved_length` is the
+// room the caller keeps for the suffix it appends after this base, so the composed name still
+// fits FORTRAN_IDENTIFIER_LIMIT. The complete sanitized spelling is emitted whenever it fits;
+// only a name that cannot fit is shortened, with the same stable hash suffix
+// FortranCInterfaceIdentifier() uses, so repeated runs are byte-identical.
+[[nodiscard]] inline std::string FortranProcedureBaseIdentifier(const std::string& text,
+                                                                std::size_t reserved_length)
+{
+    const std::size_t max_base = FORTRAN_IDENTIFIER_LIMIT - reserved_length;
+    std::string identifier = FortranSanitizeIdentifier(text, std::string::npos);
+    if (identifier.size() > max_base)
+    {
+        const std::string hash_suffix = FortranHashSuffix(identifier);
+        identifier.resize(max_base - hash_suffix.size() - 1);
+        identifier += "_";
+        identifier += hash_suffix;
+    }
+    return identifier;
+}
+
+// Procedure name for a class destructor: wx_<class_snake>_delete. The wrapper emitter and the
+// UI procedure index both call this, so the spelling one creates is the spelling the other
+// looks up.
+[[nodiscard]] inline std::string FortranDestructorIdentifier(const std::string& class_name)
+{
+    return FortranProcedureBaseIdentifier(ToSnakeCase(class_name), FORTRAN_DELETE_SUFFIX_LENGTH) +
+           "_delete";
+}
+
 // Module that holds the wrapper procedures for a class: wxFooBar → wx_foo_bar.
 // wxString maps to wx_string_methods because wx_string is the existing helper module that
 // owns to_wxstring/from_wxstring.  wxApp maps to wx_app_methods for the same reason: wx_app
@@ -119,9 +157,10 @@ constexpr std::size_t FORTRAN_TYPE_IDENTIFIER_BASE_MAX = 52;
                                                          const std::string& method_name,
                                                          std::size_t ordinal)
 {
-    std::string identifier = FortranSanitizeIdentifier(ToSnakeCase(class_name), 40);
+    std::string identifier =
+        FortranSanitizeIdentifier(ToSnakeCase(class_name), FORTRAN_IDENTIFIER_LIMIT);
     identifier += "_";
-    identifier += FortranSanitizeIdentifier(ToSnakeCase(method_name), 40);
+    identifier += FortranSanitizeIdentifier(ToSnakeCase(method_name), FORTRAN_IDENTIFIER_LIMIT);
     if (ordinal > 1)
     {
         identifier += "_";

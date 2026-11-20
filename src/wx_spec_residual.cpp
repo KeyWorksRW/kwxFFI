@@ -828,6 +828,69 @@ extern "C"
         self->TransformDistance(x, y);
     }
 
+    EXPORT wxAffineMatrix2D* wxAffineMatrix2D_CreateCopy(wxAffineMatrix2D* self)
+    {
+        if (!self)
+        {
+            return nullptr;
+        }
+        return new wxAffineMatrix2D(*self);
+    }
+
+    EXPORT void wxAffineMatrix2D_GetMatrix(wxAffineMatrix2D* self, wxMatrix2D* matrix,
+                                           wxPoint2DDouble* translation)
+    {
+        if (!self)
+        {
+            return;
+        }
+        wxMatrix2D m;
+        wxPoint2DDouble tr;
+        self->Get(&m, &tr);
+        if (matrix)
+        {
+            *matrix = m;
+        }
+        if (translation)
+        {
+            *translation = tr;
+        }
+    }
+
+    EXPORT void wxAffineMatrix2D_SetMatrix(wxAffineMatrix2D* self, wxMatrix2D* matrix,
+                                           wxPoint2DDouble* translation)
+    {
+        if (!self)
+        {
+            return;
+        }
+        const wxMatrix2D m = matrix ? *matrix : wxMatrix2D();
+        const wxPoint2DDouble tr = translation ? *translation : wxPoint2DDouble(0, 0);
+        self->Set(m, tr);
+    }
+
+    EXPORT void wxAffineMatrix2D_TransformPointTo(wxAffineMatrix2D* self, wxPoint2DDouble* src,
+                                                  wxPoint2DDouble* dst)
+    {
+        if (!self || !src || !dst)
+        {
+            return;
+        }
+        const wxPoint2DDouble result = self->TransformPoint(*src);
+        *dst = result;
+    }
+
+    EXPORT void wxAffineMatrix2D_TransformDistanceTo(wxAffineMatrix2D* self, wxPoint2DDouble* src,
+                                                     wxPoint2DDouble* dst)
+    {
+        if (!self || !src || !dst)
+        {
+            return;
+        }
+        const wxPoint2DDouble result = self->TransformDistance(*src);
+        *dst = result;
+    }
+
     // ---------------------------------------------------------------------------
     // wxArtProvider
     // ---------------------------------------------------------------------------

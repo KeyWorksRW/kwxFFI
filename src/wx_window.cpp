@@ -502,6 +502,15 @@ extern "C"
         self->GetTextExtent(*string, x, y, descent, externalLeading, theFont);
     }
 
+    EXPORT wxSize* wxWindow_GetTextExtentSize(wxWindow* self, wxString* string, wxFont* theFont)
+    {
+        int width = 0, height = 0;
+        self->GetTextExtent(*string, &width, &height, nullptr, nullptr, theFont);
+        wxSize* result = new wxSize();
+        *result = wxSize(width, height);
+        return result;
+    }
+
     EXPORT wxPoint* wxWindow_ScreenToClient(wxWindow* self, int x, int y)
     {
         const wxPoint pos(x, y);

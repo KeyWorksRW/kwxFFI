@@ -1,4 +1,4 @@
 # kwxFFI FFI export surface digest.
 # Regenerate with tests/checks/export_snapshot.py --update.
-count 13838
-sha256 2ff901d7a8d650c3e5da25de5dc7c0ce44697e0eb363b6d577c39ec783c5e88b
+count 14136
+sha256 afccf66267c559c57872084fd05893d49e1831e47deba78ae0a2d41e466e78f6

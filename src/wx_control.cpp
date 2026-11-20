@@ -69,6 +69,13 @@ extern "C"
         *height = size.GetHeight();
     }
 
+    EXPORT wxSize* wxControl_GetSizeFromTextSizeWH(wxControl* self, int xlen, int ylen)
+    {
+        wxSize* result = new wxSize();
+        *result = self->GetSizeFromTextSize(xlen, ylen);
+        return result;
+    }
+
     EXPORT wxString* wxControl_RemoveMnemonics(wxString* str)
     {
         auto* result = new wxString();

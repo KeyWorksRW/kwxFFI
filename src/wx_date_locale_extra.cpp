@@ -14,6 +14,7 @@
 #include <wx/dvrenderers.h>
 #include <wx/fileconf.h>
 #include <wx/intl.h>
+#include <wx/localedefs.h>
 #include <wx/numformatter.h>
 #include <wx/propgrid/propgriddefs.h>
 #include <wx/translation.h>
@@ -742,6 +743,100 @@ extern "C"
         return new wxString(wxUILocale::GetLanguageCanonicalName(language));
     }
 
+    EXPORT wxArrayString* wxUILocale_GetPreferredUILanguages()
+    {
+        wxArrayString result;
+        for (const wxString& lang: wxUILocale::GetPreferredUILanguages())
+        {
+            result.Add(lang);
+        }
+        return new wxArrayString(result);
+    }
+
+    EXPORT void* wxUILocale_FindLanguageInfo(wxString* locale)
+    {
+        return const_cast<wxLanguageInfo*>(wxUILocale::FindLanguageInfo(*locale));
+    }
+
+    // -----------------------------------------------------------------------
+    // wxLanguageInfo
+    //
+    // No wxLanguageInfo_Delete exists on purpose: the only instances come from
+    // wxUILocale::GetLanguageInfo()/FindLanguageInfo() and wxWidgets owns them.
+    // -----------------------------------------------------------------------
+
+    EXPORT wxString* wxLanguageInfo_GetDescription(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return nullptr;
+        }
+        return new wxString(static_cast<wxLanguageInfo*>(pInfo)->Description);
+    }
+
+    EXPORT wxString* wxLanguageInfo_GetDescriptionNative(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return nullptr;
+        }
+        return new wxString(static_cast<wxLanguageInfo*>(pInfo)->DescriptionNative);
+    }
+
+    EXPORT wxString* wxLanguageInfo_GetCanonicalName(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return nullptr;
+        }
+        return new wxString(static_cast<wxLanguageInfo*>(pInfo)->CanonicalName);
+    }
+
+    EXPORT wxString* wxLanguageInfo_GetLocaleTag(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return nullptr;
+        }
+        return new wxString(static_cast<wxLanguageInfo*>(pInfo)->LocaleTag);
+    }
+
+    EXPORT wxString* wxLanguageInfo_GetLocaleName(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return nullptr;
+        }
+        return new wxString(static_cast<wxLanguageInfo*>(pInfo)->GetLocaleName());
+    }
+
+    EXPORT int wxLanguageInfo_GetLanguage(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return 0;
+        }
+        return static_cast<wxLanguageInfo*>(pInfo)->Language;
+    }
+
+    EXPORT int wxLanguageInfo_GetLayoutDirection(void* pInfo)
+    {
+        if (pInfo == nullptr)
+        {
+            return 0;
+        }
+        return static_cast<int>(static_cast<wxLanguageInfo*>(pInfo)->LayoutDirection);
+    }
+
+    // -----------------------------------------------------------------------
+    // wxFileTranslationsLoader
+    // -----------------------------------------------------------------------
+
+    EXPORT void wxFileTranslationsLoader_AddCatalogLookupPathPrefix(wxString* prefix)
+    {
+        wxFileTranslationsLoader::AddCatalogLookupPathPrefix(*prefix);
+    }
+
     // -----------------------------------------------------------------------
     // wxTranslations
     // -----------------------------------------------------------------------
@@ -828,6 +923,18 @@ extern "C"
                                                         wxString* domain, wxString* context)
     {
         const wxString* translated = self->GetTranslatedString(*text, *domain, *context);
+        if (translated == nullptr)
+        {
+            return nullptr;
+        }
+        return new wxString(*translated);
+    }
+
+    EXPORT wxString* wxTranslations_GetTranslatedStringPlural(wxTranslations* self, wxString* text,
+                                                              unsigned int n, wxString* domain,
+                                                              wxString* context)
+    {
+        const wxString* translated = self->GetTranslatedString(*text, n, *domain, *context);
         if (translated == nullptr)
         {
             return nullptr;

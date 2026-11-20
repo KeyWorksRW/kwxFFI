@@ -614,6 +614,34 @@ static std::vector<JuliaIdiomParam>
         return result;
     }
 
+    // Opaque output geometry → the macro spells the pointee void*, but every C declaration is an
+    // int, so the idiom and the raw layer both use Int32/Cint.
+    if (param.macro_name == "TPointOutVoid" || param.macro_name == "TSizeOutVoid" ||
+        param.macro_name == "TRectOutVoid" || param.macro_name == "TVectorOutVoid")
+    {
+        for (auto& n: JuliaSplitMacroArg(param.macro_arg))
+        {
+            const std::string escaped = JuliaEscapeName(n);
+            result.push_back({ escaped + "::Ref{Int32}",
+                               "Base.unsafe_convert(Ptr{Cint}, " + escaped + ")", "", "",
+                               escaped });
+        }
+        return result;
+    }
+
+    // Output double geometry → pass through as Ref{Float64}.
+    if (param.macro_name == "TSizeOutDouble" || param.macro_name == "TPointOutDouble")
+    {
+        for (auto& n: JuliaSplitMacroArg(param.macro_arg))
+        {
+            const std::string escaped = JuliaEscapeName(n);
+            result.push_back({ escaped + "::Ref{Float64}",
+                               "Base.unsafe_convert(Ptr{Cdouble}, " + escaped + ")", "", "",
+                               escaped });
+        }
+        return result;
+    }
+
     // Output long geometry → pass through as Ref{Clong}.
     if (param.macro_name == "TPointOutLong" || param.macro_name == "TSizeOutLong")
     {

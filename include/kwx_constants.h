@@ -274,7 +274,7 @@ void* wxGetApp();
 void wxInitAllImageHandlers();
 void wxUnusedVar(void* value);
 int wxGetSingleChoiceIndex(TClass(wxString) message, TClass(wxString) caption,
-                           TClass(wxString) choices, int count, TClass(wxWindow) parent);
+                           TArrayString(count, choices), TClass(wxWindow) parent);
 // wxGetSingleChoiceIndex() with a wxArrayString of choices and every remaining
 // argument at its C++ default.  wxGetSingleChoiceIndexEx takes the ten-argument
 // form; this is the four-argument one the wxWidgets sample uses.
@@ -337,6 +337,18 @@ void* wxGetSingleChoiceDataEx(TClass(wxString) message, TClass(wxString) caption
                               TClass(wxWindow) parent, int x, int y, TBool centre, int width,
                               int height, int initialSelection);
 TClass(wxString) wxGetTranslation(TClass(wxString) str);
+// The two remaining global wxGetTranslation() overloads: the context form (wxGETTEXT_IN_CONTEXT)
+// and the plural form (wxPLURAL / wxGETTEXT_IN_CONTEXT_PLURAL).  `str1` is the singular msgid,
+// `str2` the plural one and `n` the count; both fall back to str1/str2 when no catalog answers.
+// Like wxGetTranslation(str) above, the result is a caller-owned copy.
+TClass(wxString) wxGetTranslationInContext(TClass(wxString) str, TClass(wxString) domain,
+                                           TClass(wxString) context);
+TClass(wxString) wxGetTranslationPlural(TClass(wxString) str1, TClass(wxString) str2, int n,
+                                        TClass(wxString) domain, TClass(wxString) context);
+// The C runtime's current LC_ALL name -- setlocale(LC_ALL, nullptr) -- as a caller-owned
+// UTF-8 copy (release it with wxCFree).  The C++ internat sample prints it next to the UI
+// locale name; a process that never called setlocale() answers "C".  Never null.
+TString kwxGetCLocaleName();
 TClass(wxString) wxGetZlibVersionInfo();
 void* wxGet_wxConvLibc();
 void* wxGet_wxConvLocal();

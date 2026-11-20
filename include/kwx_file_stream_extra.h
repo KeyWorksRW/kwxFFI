@@ -12,6 +12,34 @@
 // for the remaining narrowed surfaces.
 
 // ---------------------------------------------------------------------------
+// wxFile
+// ---------------------------------------------------------------------------
+
+// The C++ constructor opens the file, so `wxFile_Create(name, wxFile::read)` is what
+// `wxFile file("NOTEXIST.ING")` does: on failure the object reports IsOpened() == 0 and
+// wxWidgets has already logged a (translatable) error message.  The member Create() is
+// spelled CreateOnDisk.  Read()/Write()/Seek()/Tell()/Length() use TInt64 because
+// wxFileOffset is 64 bits; Read() returns -1 (wxInvalidOffset) on error.
+TClassDef(wxFile) TClass(wxFile) wxFile_Create(TClass(wxString) file_name, int mode);
+TClass(wxFile) wxFile_CreateDefault();
+void wxFile_Delete(TSelf(wxFile) pObject);
+TBool wxFile_Open(TSelf(wxFile) pObject, TClass(wxString) file_name, int mode);
+TBool wxFile_CreateOnDisk(TSelf(wxFile) pObject, TClass(wxString) file_name, TBool overwrite);
+TBool wxFile_Close(TSelf(wxFile) pObject);
+TBool wxFile_IsOpened(TSelf(wxFile) pObject);
+TBool wxFile_Eof(TSelf(wxFile) pObject);
+TBool wxFile_Error(TSelf(wxFile) pObject);
+TBool wxFile_Flush(TSelf(wxFile) pObject);
+int wxFile_GetLastError(TSelf(wxFile) pObject);
+TInt64 wxFile_Read(TSelf(wxFile) pObject, void* buffer, size_t count);
+size_t wxFile_Write(TSelf(wxFile) pObject, void* buffer, size_t count);
+TInt64 wxFile_Seek(TSelf(wxFile) pObject, TInt64 offset, int mode);
+TInt64 wxFile_Tell(TSelf(wxFile) pObject);
+TInt64 wxFile_Length(TSelf(wxFile) pObject);
+TBool wxFile_Exists(TClass(wxString) file_name);
+TBool wxFile_Access(TClass(wxString) file_name, int mode);
+
+// ---------------------------------------------------------------------------
 // wxTextFile (and the inherited wxTextBuffer surface)
 // ---------------------------------------------------------------------------
 

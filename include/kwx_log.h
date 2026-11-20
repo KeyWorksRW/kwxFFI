@@ -147,3 +147,21 @@ void kwxMessageOutputReset();
 // console-subsystem program needs no call at all.  The installed object is owned by
 // wxWidgets; do not keep a wrapper to the previous target, it is deleted here.
 void kwxLogUseStderr();
+
+// Redirects wxLog into a text control for the lifetime of one window, exactly like the
+// wxWidgets event sample:
+//     m_logOld = wxLog::SetActiveTarget(new wxLogTextCtrl(text));
+//     ...
+//     delete wxLog::SetActiveTarget(m_logOld);
+// kwxLogRedirectToTextCtrl() creates the wxLogTextCtrl, installs it as the active target and
+// returns the target it replaced as an opaque handle.  The caller owns neither log object:
+// it must keep the handle and pass it to kwxLogRestoreActiveTarget() exactly once, before the
+// text control is destroyed.  The restore call re-installs the saved target and deletes the
+// redirecting one.  A language wrapper must never be created for either log object: a
+// wrapper marked owned attaches a finalizer that would delete a target wxWidgets owns again
+// after the swap.  kwxLogRedirectToTextCtrl() returns null when `text` is null (nothing was
+// redirected).  Both names deliberately carry no underscore: kwxgen's class_parser.cpp
+// parses a `kwxFoo_Bar` spelling as a method of class `kwxFoo` and would invent that class,
+// so these must stay free functions.
+void* kwxLogRedirectToTextCtrl(TClass(wxTextCtrl) text);
+void kwxLogRestoreActiveTarget(void* previous);

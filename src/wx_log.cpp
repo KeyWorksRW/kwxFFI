@@ -353,6 +353,30 @@ extern "C"
         delete wxLog::SetActiveTarget(new kwxStderrLogTarget());
     }
 
+    // See include/kwx_log.h.  C equivalent of the wxWidgets event sample's pair
+    //     m_logOld = wxLog::SetActiveTarget(new wxLogTextCtrl(text));
+    //     delete wxLog::SetActiveTarget(m_logOld);
+    // The handle is the replaced target, owned by the caller until
+    // kwxLogRestoreActiveTarget() hands it back; the redirecting target is created and
+    // released here so no language object owns either.
+    EXPORT void* kwxLogRedirectToTextCtrl(wxTextCtrl* text)
+    {
+        if (!text)
+        {
+            return nullptr;
+        }
+
+        return (void*) wxLog::SetActiveTarget(new wxLogTextCtrl(text));
+    }
+
+    EXPORT void kwxLogRestoreActiveTarget(void* previous)
+    {
+        // Installs the saved target and disposes of the redirecting one, exactly like
+        // `delete wxLog::SetActiveTarget(previous)`.  previous may be null, which installs
+        // no target and lets wxLog create its default again on the next use.
+        delete wxLog::SetActiveTarget(static_cast<wxLog*>(previous));
+    }
+
     // The message is data, not a format string: wxLogError() and friends are variadic and read
     // their first argument as a wxString format, so a literal '%' in the caller's text would be
     // interpreted as a conversion specification.

@@ -37,6 +37,7 @@
 #include "kwx_richtext_hooks.h"
 #include "kwx_spec_residual.h"
 #include "kwx_thread_extra.h"
+#include "kwx_xrc_extra.h"
 
 // Classes named only by a TClass/TSelf signature type in this header set. They have no
 // wrapper block of their own, but a binding generator needs the name so the pointer gets
@@ -1341,6 +1342,12 @@ TClass(wxBitmap) wxBitmap_CreateFromXPMString(TString xpm);
 TClass(wxBitmap) wxBitmap_CreateLoad(TClass(wxString) name, int type);
 TClass(wxBitmap) wxBitmap_CreateFromData(TBytesIn data, size_t size, int bitmap_type);
 TClass(wxBitmap) wxBitmap_CreateFromBase64(TBytesIn base64, size_t len, int bitmap_type);
+TClass(wxBitmap) wxBitmap_CreateFromIcon(TClass(wxIcon) icon);
+// wxBitmap(const char bits[], int width, int height, int depth = 1) — the only route from the
+// packed 1bpp XBM bit array (an `#include "smile.xbm"` `smile_bits`) to a bitmap. On MSW a
+// depth-1 bitmap is decoded as XBM, so the bits are the .xbm file's own bytes, one bit per
+// pixel, rows padded to a byte. Not the same as wxBitmap_Create(..., wxBITMAP_TYPE_XBM_DATA).
+TClass(wxBitmap) wxBitmap_CreateFromXBMData(void* bits, TSize(width, height));
 void wxBitmap_Delete(TSelf(wxBitmap) pObject);
 void* wxBitmap_FindHandlerByExtension(TSelf(wxBitmap) extension, int type);
 void* wxBitmap_FindHandlerByName(TClass(wxString) name);
@@ -1421,6 +1428,16 @@ TClass(wxBitmapDataObject) BitmapDataObject_CreateEmpty();
 void BitmapDataObject_Delete(TSelf(wxBitmapDataObject) pObject);
 void BitmapDataObject_GetBitmap(TSelf(wxBitmapDataObject) pObject, TClassRef(wxBitmap) bitmap);
 void BitmapDataObject_SetBitmap(TSelf(wxBitmapDataObject) pObject, TClass(wxBitmap) bitmap);
+
+// wxImageDataObject derives from wxCustomDataObject (itself a wxDataObjectSimple); the
+// intermediate class is not individually wrapped, so the recorded parent is the same one
+// wxBitmapDataObject above uses.
+TClassDefExtend(wxImageDataObject, wxDataObjectSimple) TClass(wxImageDataObject)
+    ImageDataObject_Create(TClass(wxImage) image);
+TClass(wxImageDataObject) ImageDataObject_CreateEmpty();
+void ImageDataObject_Delete(TSelf(wxImageDataObject) pObject);
+void ImageDataObject_SetImage(TSelf(wxImageDataObject) pObject, TClass(wxImage) image);
+TClassOwned(wxImage) ImageDataObject_GetImage(TSelf(wxImageDataObject) pObject);
 
 TClassDefExtend(wxBitmapHandler, wxObject)
 
@@ -1678,6 +1695,7 @@ TBool wxCheckBox_Create2(TSelf(wxCheckBox) pObject, TClass(wxWindow) parent, int
                          TClass(wxString) text, TRect(left, top, width, height), int style);
 void wxCheckBox_Delete(TSelf(wxCheckBox) pObject);
 TBool wxCheckBox_GetValue(TSelf(wxCheckBox) pObject);
+TBool wxCheckBox_IsChecked(TSelf(wxCheckBox) pObject);
 void wxCheckBox_SetValue(TSelf(wxCheckBox) pObject, TBoolInt value);
 int wxCheckBox_Get3StateValue(TSelf(wxCheckBox) pObject);
 TBool wxCheckBox_Is3State(TSelf(wxCheckBox) pObject);
@@ -2017,6 +2035,8 @@ void wxControl_GetSizeFromText(TSelf(wxControl) pObject, TClass(wxString) text,
                                TSizeOut(width, height));
 void wxControl_GetSizeFromTextSize(TSelf(wxControl) pObject, int xlen, int ylen,
                                    TSizeOut(width, height));
+// wxControl::GetSizeFromTextSize() as a size; pass -1 for ylen to get the C++ default.
+TClassOwned(wxSize) wxControl_GetSizeFromTextSizeWH(TSelf(wxControl) pObject, int xlen, int ylen);
 TClass(wxString) wxControl_RemoveMnemonics(TClass(wxString) str);
 TClass(wxString) wxControl_Ellipsize(TClass(wxString) label, TClass(wxDC) dc, int mode,
                                      int max_width, int flags);
@@ -2913,7 +2933,9 @@ TClass(wxString) wxFont_GetWeightString(TSelf(wxFont) pObject);
 TBool wxFont_IsOk(TSelf(wxFont) pObject);
 void wxFont_SetDefaultEncoding(TSelf(wxFont) pObject, int encoding);
 void wxFont_SetEncoding(TSelf(wxFont) pObject, int encoding);
-void wxFont_SetFaceName(TSelf(wxFont) pObject, TClass(wxString) faceName);
+// wxFontBase::SetFaceName() returns false when the face is rejected -- it leaves the font
+// invalid (UnRef()), so a caller must not invent that answer from IsOk().
+TBool wxFont_SetFaceName(TSelf(wxFont) pObject, TClass(wxString) faceName);
 void wxFont_SetFamily(TSelf(wxFont) pObject, int family);
 void wxFont_SetPointSize(TSelf(wxFont) pObject, int pointSize);
 void wxFont_SetStyle(TSelf(wxFont) pObject, int style);
@@ -2945,6 +2967,22 @@ void wxFontDialog_GetFontData(TSelf(wxFontDialog) pObject, TClassRef(wxFontData)
 TClassDef(wxFontEnumerator) TClass(wxFontEnumerator)
     wxFontEnumerator_Create(void* pObject, void* pFunction);
 void wxFontEnumerator_Delete(TSelf(wxFontEnumerator) pObject);
+// wxFontEnumerator has exactly two overridable virtuals and both return bool: false stops
+// the enumeration. Text arguments are UTF-8 and valid only for the duration of the call.
+//   OnFacename:     int (*)(void* pObject, void* facename)
+//   OnFontEncoding: int (*)(void* pObject, void* facename, void* encoding)
+void wxFontEnumerator_SetOnFacename(TSelf(wxFontEnumerator) pObject, void* pFunction);
+void wxFontEnumerator_SetOnFontEncoding(TSelf(wxFontEnumerator) pObject, void* pFunction);
+// Uniform form for a runtime with one fixed three-pointer thunk (TypeScript):
+//   void (*)(void* data, void* first, void* second)
+// OnFacename passes (data, facename, NULL), OnFontEncoding passes (data, facename,
+// encoding). The "keep enumerating" answer is read from SetHookResult, which resets to
+// non-zero before every call.
+void wxFontEnumerator_SetOnFacenameWithData(TSelf(wxFontEnumerator) pObject, void* pFunction,
+                                            void* data);
+void wxFontEnumerator_SetOnFontEncodingWithData(TSelf(wxFontEnumerator) pObject, void* pFunction,
+                                                void* data);
+void wxFontEnumerator_SetHookResult(TSelf(wxFontEnumerator) pObject, TBool keepGoing);
 TBool wxFontEnumerator_EnumerateEncodings(TSelf(wxFontEnumerator) pObject,
                                           TClass(wxString) facename);
 TBool wxFontEnumerator_EnumerateFacenames(TSelf(wxFontEnumerator) pObject, int encoding,
@@ -2967,12 +3005,29 @@ TClass(wxString) wxFontMapper_GetEncodingName(int encoding);
 size_t wxFontMapper_GetSupportedEncodingsCount();
 TBool wxFontMapper_GetAltForEncoding(TSelf(wxFontMapper) pObject, int encoding, void* alt_encoding,
                                      TClass(wxString) buffer);
+// wxFontMapper::GetAltForEncoding(encoding, &alt, facename = "", interactive = true). The
+// declaration above pins interactive to false; this one exposes the C++ flag, which the
+// sample's two-argument call relies on.
+TBool wxFontMapper_GetAltForEncodingInteractive(TSelf(wxFontMapper) pObject, int encoding,
+                                                TIntOut alt_encoding, TClass(wxString) facename,
+                                                TBool interactive);
 TBool wxFontMapper_IsEncodingAvailable(TSelf(wxFontMapper) pObject, int encoding,
                                        TClass(wxString) buffer);
 
 TClassDefExtend(wxFrame, wxTopLevelWindow) TClass(wxFrame)
     wxFrame_Create(TClass(wxWindow) parent, int id, TClass(wxString) text,
                    TRect(left, top, width, height), int style);
+// Creates the frame with backgroundStyle already in effect. wxWindowBase::SetBackgroundStyle()
+// rejects wxBG_STYLE_TRANSPARENT once the native window exists ("wxBG_STYLE_TRANSPARENT style can
+// only be set before Create()-ing the window."), and a frame constructor creates the native window,
+// so wxFrame_Create followed by SetBackgroundStyle(wxBG_STYLE_TRANSPARENT) trips that check and
+// leaves the default wxBG_STYLE_ERASE. This factory does the two-step construction:
+// wxFrame() + SetBackgroundStyle() + Create(). IsTransparentBackgroundSupported() still has to be
+// checked first by the caller.
+TClass(wxFrame)
+    wxFrame_CreateWithBackgroundStyle(TClass(wxWindow) parent, int id, TClass(wxString) text,
+                                      TRect(left, top, width, height), int style,
+                                      int backgroundStyle);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void* wxFrame_MSWGetTaskBarButton(TSelf(wxFrame) pObject);
 TClass(wxMenu) wxFrame_MSWGetSystemMenu(TSelf(wxFrame) pObject);
@@ -3751,8 +3806,15 @@ void wxImage_SetType(TSelf(wxImage) pObject, int type);
 int wxImage_GetWidth(TSelf(wxImage) pObject);
 TBool wxImage_HasMask(TSelf(wxImage) pObject);
 TClass(wxString) wxImage_GetOption(TSelf(wxImage) pObject, TClass(wxString) name);
-TBool wxImage_GetOptionInt(TSelf(wxImage) pObject, TClass(wxString) name);
+int wxImage_GetOptionInt(TSelf(wxImage) pObject, TClass(wxString) name);
 TBool wxImage_HasOption(TSelf(wxImage) pObject, TClass(wxString) name);
+// wxImage::HSVValue / wxImage::RGBValue are nested value structs with no C equivalent, so both
+// conversions cross as plain components: hue/saturation/value are doubles, red/green/blue are
+// bytes. HSVtoRGB is what drawing.cpp:1387 uses to build the hue wheel; RGBtoHSV is its inverse.
+void wxImage_HSVtoRGB(double hue, double saturation, double value, TDoubleOut red, TDoubleOut green,
+                      TDoubleOut blue);
+void wxImage_RGBtoHSV(int red, int green, int blue, TDoubleOut hue, TDoubleOut saturation,
+                      TDoubleOut value);
 void wxImage_Initialize(TSelf(wxImage) pObject, TSize(width, height), TBool clear);
 void wxImage_InitializeFromData(TSelf(wxImage) pObject, TSize(width, height), void* data);
 TBool wxImage_LoadFile(TSelf(wxImage) pObject, TClass(wxString) name, int type, int index);
@@ -3780,6 +3842,31 @@ void wxImage_SetOption(TSelf(wxImage) pObject, TClass(wxString) name, TClass(wxS
 void wxImage_SetOptionInt(TSelf(wxImage) pObject, TClass(wxString) name, int value);
 void wxImage_SetRGB(TSelf(wxImage) pObject, TPoint(x, y), TColorRGB(r, g, b));
 
+// wxVersionInfo is a value class (wx/versioninfo.h). GetName/GetDescription/GetCopyright
+// return `const wxString&` into a member, so they are BORROWED; GetVersionString,
+// GetNumericVersionString and ToString return wxString by value and are OWNED.
+TClassDef(wxVersionInfo) TClass(wxVersionInfo) wxVersionInfo_Create();
+TClass(wxVersionInfo)
+    wxVersionInfo_CreateFromVersion(TClass(wxString) name, int major, int minor, int micro,
+                                    int revision, TClass(wxString) description,
+                                    TClass(wxString) copyright);
+void wxVersionInfo_Copy(TSelf(wxVersionInfo) pObject, TClass(wxVersionInfo) other);
+void wxVersionInfo_Delete(TSelf(wxVersionInfo) pObject);
+TBool wxVersionInfo_AtLeast(TSelf(wxVersionInfo) pObject, int major, int minor, int micro);
+TBool wxVersionInfo_IsOk(TSelf(wxVersionInfo) pObject);
+TBool wxVersionInfo_HasDescription(TSelf(wxVersionInfo) pObject);
+TBool wxVersionInfo_HasCopyright(TSelf(wxVersionInfo) pObject);
+TClass(wxString) wxVersionInfo_GetName(TSelf(wxVersionInfo) pObject);
+int wxVersionInfo_GetMajor(TSelf(wxVersionInfo) pObject);
+int wxVersionInfo_GetMinor(TSelf(wxVersionInfo) pObject);
+int wxVersionInfo_GetMicro(TSelf(wxVersionInfo) pObject);
+int wxVersionInfo_GetRevision(TSelf(wxVersionInfo) pObject);
+TClass(wxString) wxVersionInfo_GetDescription(TSelf(wxVersionInfo) pObject);
+TClass(wxString) wxVersionInfo_GetCopyright(TSelf(wxVersionInfo) pObject);
+TClassOwned(wxString) wxVersionInfo_GetVersionString(TSelf(wxVersionInfo) pObject);
+TClassOwned(wxString) wxVersionInfo_GetNumericVersionString(TSelf(wxVersionInfo) pObject);
+TClassOwned(wxString) wxVersionInfo_ToString(TSelf(wxVersionInfo) pObject);
+
 TClassDefExtend(wxImageHandler, wxObject) TClass(wxString)
     wxImageHandler_GetName(TSelf(wxImageHandler) pObject);
 void wxImageHandler_SetName(TSelf(wxImageHandler) pObject, TClass(wxString) name);
@@ -3802,8 +3889,16 @@ TBool wxImageHandler_SaveFile(TSelf(wxImageHandler) pObject, TClass(wxImage) ima
 // kwxgen skips preprocessor lines and every binding has to see the symbols. The
 // implementations return nullptr when the format is not available.
 TClassDefExtend(wxPNGHandler, wxImageHandler) TClass(wxImageHandler) wxPNGHandler_Create();
+TClassOwned(wxVersionInfo) wxPNGHandler_GetLibraryVersionInfo();
 TClassDefExtend(wxJPEGHandler, wxImageHandler) TClass(wxImageHandler) wxJPEGHandler_Create();
+TClassOwned(wxVersionInfo) wxJPEGHandler_GetLibraryVersionInfo();
 TClassDefExtend(wxGIFHandler, wxImageHandler) TClass(wxImageHandler) wxGIFHandler_Create();
+
+TClassDefExtend(wxTIFFHandler, wxImageHandler) TClass(wxImageHandler) wxTIFFHandler_Create();
+TClassOwned(wxVersionInfo) wxTIFFHandler_GetLibraryVersionInfo();
+
+TClassDefExtend(wxWEBPHandler, wxImageHandler) TClass(wxImageHandler) wxWEBPHandler_Create();
+TClassOwned(wxVersionInfo) wxWEBPHandler_GetLibraryVersionInfo();
 
 TClassDefExtend(wxImageList, wxObject) int wxImageList_AddBitmap(TSelf(wxImageList) pObject,
                                                                  TClass(wxBitmap) bitmap,
@@ -5874,8 +5969,15 @@ TBool wxRegion_ContainsPoint(TSelf(wxRegion) pObject, TPoint(x, y));
 TBool wxRegion_ContainsRect(TSelf(wxRegion) pObject, TRect(x, y, width, height));
 TClass(wxRegion) wxRegion_CreateDefault();
 TClass(wxRegion) wxRegion_CreateFromRect(TRect(x, y, width, height));
+// wxRegion(bmp, transp, tolerance): the region covers every pixel that differs from `transp`.
+TClassOwned(wxRegion)
+    wxRegion_CreateFromBitmap(TClass(wxBitmap) bmp, TClass(wxColour) transColour, int tolerance);
+// wxRegion(bmp): the region covers the bitmap's non-transparent pixels (its mask or alpha
+// channel). Use the colour form above when the bitmap has no mask.
+TClassOwned(wxRegion) wxRegion_CreateFromBitmapMask(TClass(wxBitmap) bmp);
 void wxRegion_Delete(TSelf(wxRegion) pObject);
 TBool wxRegion_IsEmpty(TSelf(wxRegion) pObject);
+TBool wxRegion_Offset(TSelf(wxRegion) pObject, TPoint(x, y));
 void wxRegion_GetBox(TSelf(wxRegion) pObject, TRectOutVoid(x, y, width, height));
 TBool wxRegion_IntersectRect(TSelf(wxRegion) pObject, TRect(x, y, width, height));
 TBool wxRegion_IntersectRegion(TSelf(wxRegion) pObject, TClass(wxRegion) region);
@@ -7411,6 +7513,10 @@ TClassOwned(wxSize) wxWindow_GetSize(TSelf(wxWindow) pObject);
 TClass(wxSizer) wxWindow_GetSizer(TSelf(wxWindow) pObject);
 void wxWindow_GetTextExtent(TSelf(wxWindow) pObject, TClass(wxString) string, TIntOut x, TIntOut y,
                             TIntOut descent, TIntOut externalLeading, TClass(wxFont) theFont);
+// wxWindow::GetTextExtent() as a size, mirroring wxDC_GetTextExtentSize, so a caller needs
+// no out-pointer. theFont may be NULL.
+TClassOwned(wxSize) wxWindow_GetTextExtentSize(TSelf(wxWindow) pObject, TClass(wxString) string,
+                                               TClass(wxFont) theFont);
 TClass(wxString) wxWindow_GetToolTip(TSelf(wxWindow) pObject);
 TClass(wxRegion) wxWindow_GetUpdateRegion(TSelf(wxWindow) pObject);
 TClass(wxValidator) wxWindow_GetValidator(TSelf(wxWindow) pObject);
@@ -7580,7 +7686,7 @@ TClass(wxWizardPageSimple)
                                         TClass(wxWizardPage) next, TClass(wxBitmapBundle) bitmap);
 
 TClassDefExtend(wxXmlResource, wxObject) void wxXmlResource_AddHandler(TSelf(wxXmlResource) pObject,
-                                                                       TClass(wxEvtHandler)
+                                                                       TClass(wxXmlResourceHandler)
                                                                            handler);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 TBool wxXmlResource_LoadAllFiles(TSelf(wxXmlResource) pObject, TClass(wxString) dirname);
@@ -7588,8 +7694,8 @@ TClass(wxObject)
     wxXmlResource_LoadObjectRecursively(TSelf(wxXmlResource) pObject, void* parent,
                                         TClass(wxString) name, TClass(wxString) classname);
 void wxXmlResource_AddSubclassFactory(TSelf(wxXmlResource) pObject, void* factory);
-int wxXmlResource_AttachUnknownControl(TSelf(wxXmlResource) pObject, TClass(wxControl) control,
-                                       TClass(wxWindow) parent);
+TBool wxXmlResource_AttachUnknownControl(TSelf(wxXmlResource) pObject, TClass(wxString) name,
+                                         TClass(wxWindow) control, TClass(wxWindow) parent);
 void wxXmlResource_ClearHandlers(TSelf(wxXmlResource) pObject);
 int wxXmlResource_CompareVersion(TSelf(wxXmlResource) pObject, int major, int minor, int release,
                                  int revision);
@@ -7603,7 +7709,8 @@ long wxXmlResource_GetVersion(TSelf(wxXmlResource) pObject);
 int wxXmlResource_GetXRCID(TSelf(wxXmlResource) pObject, TClass(wxString) str_id,
                            int value_if_not_found);
 void wxXmlResource_InitAllHandlers(TSelf(wxXmlResource) pObject);
-void wxXmlResource_InsertHandler(TSelf(wxXmlResource) pObject, TClass(wxEvtHandler) handler);
+void wxXmlResource_InsertHandler(TSelf(wxXmlResource) pObject,
+                                 TClass(wxXmlResourceHandler) handler);
 TBool wxXmlResource_Load(TSelf(wxXmlResource) pObject, TClass(wxString) filemask);
 void wxXmlResource_LoadBitmap(TSelf(wxXmlResource) pObject, TClass(wxString) name,
                               TClassRef(wxBitmap) ref);

@@ -112,7 +112,8 @@ void wxDC_GradientFillLinear(TSelf(wxDC) pObject, TRect(x, y, width, height),
 TBool wxDC_StretchBlit(TSelf(wxDC) pObject, TRect(dstX, dstY, dstWidth, dstHeight),
                        TClass(wxDC) source, TRect(srcX, srcY, srcWidth, srcHeight), int rop,
                        TBool useMask, TPoint(maskX, maskY));
-TClassOwned(wxBitmap) wxDC_GetAsBitmap(TSelf(wxDC) pObject, TRect(x, y, width, height), TBool useRect);
+TClassOwned(wxBitmap)
+    wxDC_GetAsBitmap(TSelf(wxDC) pObject, TRect(x, y, width, height), TBool useRect);
 void wxDC_DrawSpline(TSelf(wxDC) pObject, TPoint(x1, y1), TPoint(x2, y2), TPoint(x3, y3));
 void wxDC_DrawSplinePoints(TSelf(wxDC) pObject, int count, void* x, void* y);
 TClass(wxGraphicsContext) wxDC_GetGraphicsContext(TSelf(wxDC) pObject);
@@ -141,8 +142,8 @@ void wxImage_Resize(TSelf(wxImage) pObject, TSize(width, height), TPoint(x, y), 
                     int b);
 TClassOwned(wxImage) wxImage_Rotate180(TSelf(wxImage) pObject);
 TClassOwned(wxImage) wxImage_ConvertToGreyscale(TSelf(wxImage) pObject);
-TClassOwned(wxImage) wxImage_ConvertToGreyscaleEx(TSelf(wxImage) pObject, double weightR, double weightG,
-                                             double weightB);
+TClassOwned(wxImage) wxImage_ConvertToGreyscaleEx(TSelf(wxImage) pObject, double weightR,
+                                                  double weightG, double weightB);
 TClassOwned(wxImage) wxImage_ConvertToMono(TSelf(wxImage) pObject, TColorRGB(r, g, b));
 TClassOwned(wxImage) wxImage_ConvertToDisabled(TSelf(wxImage) pObject, TChar brightness);
 TClassOwned(wxImage) wxImage_ChangeLightness(TSelf(wxImage) pObject, int alpha);
@@ -343,3 +344,49 @@ TClassDef(wxDCTextBgModeChanger) TClass(wxDCTextBgModeChanger)
     wxDCTextBgModeChanger_Create(TClass(wxDC) dc, int mode);
 void wxDCTextBgModeChanger_Set(TSelf(wxDCTextBgModeChanger) pObject, int mode);
 void wxDCTextBgModeChanger_Delete(TSelf(wxDCTextBgModeChanger) pObject);
+/* ------------------------------------------------------------------------- */
+/* Raw pixel data helpers                                                    */
+/* ------------------------------------------------------------------------- */
+
+/* Raw pixel access over a wxBitmap: wxPixelData<wxBitmap, wxNativePixelFormat> and
+ * wxPixelData<wxBitmap, wxAlphaPixelFormat> are C++ templates (wx/rawbmp.h), so they are
+ * exposed as these two helpers. A helper owns a pixel-data object and one iterator;
+ * Reset() re-seats the iterator at the origin. Channel accessors are TUInt8. */
+
+TClassDef(kwxNativePixelData) TClass(kwxNativePixelData)
+    kwxNativePixelData_Create(TClass(wxBitmap) bitmap);
+TClass(kwxNativePixelData)
+    kwxNativePixelData_CreateRect(TClass(wxBitmap) bitmap, TPoint(x, y), TSize(width, height));
+void kwxNativePixelData_Delete(TSelf(kwxNativePixelData) pObject);
+TBool kwxNativePixelData_IsOk(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_Reset(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_NextPixel(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_NextRow(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_OffsetX(TSelf(kwxNativePixelData) pObject, int x);
+void kwxNativePixelData_OffsetY(TSelf(kwxNativePixelData) pObject, int y);
+TUInt8 kwxNativePixelData_GetRed(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_SetRed(TSelf(kwxNativePixelData) pObject, TUInt8 value);
+TUInt8 kwxNativePixelData_GetGreen(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_SetGreen(TSelf(kwxNativePixelData) pObject, TUInt8 value);
+TUInt8 kwxNativePixelData_GetBlue(TSelf(kwxNativePixelData) pObject);
+void kwxNativePixelData_SetBlue(TSelf(kwxNativePixelData) pObject, TUInt8 value);
+
+TClassDef(kwxAlphaPixelData) TClass(kwxAlphaPixelData)
+    kwxAlphaPixelData_Create(TClass(wxBitmap) bitmap);
+TClass(kwxAlphaPixelData)
+    kwxAlphaPixelData_CreateRect(TClass(wxBitmap) bitmap, TPoint(x, y), TSize(width, height));
+void kwxAlphaPixelData_Delete(TSelf(kwxAlphaPixelData) pObject);
+TBool kwxAlphaPixelData_IsOk(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_Reset(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_NextPixel(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_NextRow(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_OffsetX(TSelf(kwxAlphaPixelData) pObject, int x);
+void kwxAlphaPixelData_OffsetY(TSelf(kwxAlphaPixelData) pObject, int y);
+TUInt8 kwxAlphaPixelData_GetRed(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_SetRed(TSelf(kwxAlphaPixelData) pObject, TUInt8 value);
+TUInt8 kwxAlphaPixelData_GetGreen(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_SetGreen(TSelf(kwxAlphaPixelData) pObject, TUInt8 value);
+TUInt8 kwxAlphaPixelData_GetBlue(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_SetBlue(TSelf(kwxAlphaPixelData) pObject, TUInt8 value);
+TUInt8 kwxAlphaPixelData_GetAlpha(TSelf(kwxAlphaPixelData) pObject);
+void kwxAlphaPixelData_SetAlpha(TSelf(kwxAlphaPixelData) pObject, TUInt8 value);

@@ -4,8 +4,42 @@
 #include <memory.h>
 #include <string.h>
 #include <wx/dynarray.h>
+#include <wx/rawbmp.h>
 
 #include "kwx_wrapper.h"
+
+// Raw pixel access helpers. wxNativePixelData/wxAlphaPixelData are C++ templates
+// (wx/rawbmp.h), so each is wrapped by a class that owns the pixel-data object and one
+// iterator. m_data must be declared before m_pixels: the pixel data locks the bitmap and
+// has to outlive the iterator.
+namespace
+{
+    class kwxNativePixelData
+    {
+    public:
+        explicit kwxNativePixelData(wxBitmap* bitmap) : m_data(*bitmap), m_pixels(m_data) {}
+        kwxNativePixelData(wxBitmap* bitmap, int origin_x, int origin_y, int width, int height) :
+            m_data(*bitmap, wxPoint(origin_x, origin_y), wxSize(width, height)), m_pixels(m_data)
+        {
+        }
+
+        wxNativePixelData m_data;
+        wxNativePixelData::Iterator m_pixels;
+    };
+
+    class kwxAlphaPixelData
+    {
+    public:
+        explicit kwxAlphaPixelData(wxBitmap* bitmap) : m_data(*bitmap), m_pixels(m_data) {}
+        kwxAlphaPixelData(wxBitmap* bitmap, int origin_x, int origin_y, int width, int height) :
+            m_data(*bitmap, wxPoint(origin_x, origin_y), wxSize(width, height)), m_pixels(m_data)
+        {
+        }
+
+        wxAlphaPixelData m_data;
+        wxAlphaPixelData::Iterator m_pixels;
+    };
+}  // namespace
 
 extern "C"
 {
@@ -13,6 +47,191 @@ extern "C"
     EXPORT wxBitmap* wxBitmap_CreateFromImage(wxImage* image, int depth)
     {
         return new wxBitmap(*image, depth);
+    }
+
+    EXPORT wxBitmap* wxBitmap_CreateFromIcon(wxIcon* icon)
+    {
+        if (!icon)
+            return nullptr;
+        return new wxBitmap(*icon);
+    }
+
+    EXPORT wxBitmap* wxBitmap_CreateFromXBMData(void* bits, int width, int height)
+    {
+        if (!bits || width <= 0 || height <= 0)
+            return nullptr;
+        return new wxBitmap(static_cast<const char*>(bits), width, height, 1);
+    }
+
+    // ── Raw pixel data helpers ───────────────────────────────────────
+    EXPORT kwxNativePixelData* kwxNativePixelData_Create(wxBitmap* bitmap)
+    {
+        if (!bitmap)
+            return nullptr;
+        return new kwxNativePixelData(bitmap);
+    }
+
+    EXPORT kwxNativePixelData* kwxNativePixelData_CreateRect(wxBitmap* bitmap, int x, int y,
+                                                             int width, int height)
+    {
+        if (!bitmap)
+            return nullptr;
+        return new kwxNativePixelData(bitmap, x, y, width, height);
+    }
+
+    EXPORT void kwxNativePixelData_Delete(kwxNativePixelData* self)
+    {
+        delete self;
+    }
+
+    EXPORT int kwxNativePixelData_IsOk(kwxNativePixelData* self)
+    {
+        return self->m_data ? 1 : 0;
+    }
+
+    EXPORT void kwxNativePixelData_Reset(kwxNativePixelData* self)
+    {
+        self->m_pixels = self->m_data.GetPixels();
+    }
+
+    EXPORT void kwxNativePixelData_NextPixel(kwxNativePixelData* self)
+    {
+        ++self->m_pixels;
+    }
+
+    EXPORT void kwxNativePixelData_NextRow(kwxNativePixelData* self)
+    {
+        self->m_pixels.OffsetY(self->m_data, 1);
+    }
+
+    EXPORT void kwxNativePixelData_OffsetX(kwxNativePixelData* self, int x)
+    {
+        self->m_pixels.OffsetX(self->m_data, x);
+    }
+
+    EXPORT void kwxNativePixelData_OffsetY(kwxNativePixelData* self, int y)
+    {
+        self->m_pixels.OffsetY(self->m_data, y);
+    }
+
+    EXPORT unsigned char kwxNativePixelData_GetRed(kwxNativePixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Red());
+    }
+
+    EXPORT void kwxNativePixelData_SetRed(kwxNativePixelData* self, unsigned char value)
+    {
+        self->m_pixels.Red() = static_cast<wxNativePixelData::Iterator::ChannelType>(value);
+    }
+
+    EXPORT unsigned char kwxNativePixelData_GetGreen(kwxNativePixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Green());
+    }
+
+    EXPORT void kwxNativePixelData_SetGreen(kwxNativePixelData* self, unsigned char value)
+    {
+        self->m_pixels.Green() = static_cast<wxNativePixelData::Iterator::ChannelType>(value);
+    }
+
+    EXPORT unsigned char kwxNativePixelData_GetBlue(kwxNativePixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Blue());
+    }
+
+    EXPORT void kwxNativePixelData_SetBlue(kwxNativePixelData* self, unsigned char value)
+    {
+        self->m_pixels.Blue() = static_cast<wxNativePixelData::Iterator::ChannelType>(value);
+    }
+
+    EXPORT kwxAlphaPixelData* kwxAlphaPixelData_Create(wxBitmap* bitmap)
+    {
+        if (!bitmap)
+            return nullptr;
+        return new kwxAlphaPixelData(bitmap);
+    }
+
+    EXPORT kwxAlphaPixelData* kwxAlphaPixelData_CreateRect(wxBitmap* bitmap, int x, int y,
+                                                           int width, int height)
+    {
+        if (!bitmap)
+            return nullptr;
+        return new kwxAlphaPixelData(bitmap, x, y, width, height);
+    }
+
+    EXPORT void kwxAlphaPixelData_Delete(kwxAlphaPixelData* self)
+    {
+        delete self;
+    }
+
+    EXPORT int kwxAlphaPixelData_IsOk(kwxAlphaPixelData* self)
+    {
+        return self->m_data ? 1 : 0;
+    }
+
+    EXPORT void kwxAlphaPixelData_Reset(kwxAlphaPixelData* self)
+    {
+        self->m_pixels = self->m_data.GetPixels();
+    }
+
+    EXPORT void kwxAlphaPixelData_NextPixel(kwxAlphaPixelData* self)
+    {
+        ++self->m_pixels;
+    }
+
+    EXPORT void kwxAlphaPixelData_NextRow(kwxAlphaPixelData* self)
+    {
+        self->m_pixels.OffsetY(self->m_data, 1);
+    }
+
+    EXPORT void kwxAlphaPixelData_OffsetX(kwxAlphaPixelData* self, int x)
+    {
+        self->m_pixels.OffsetX(self->m_data, x);
+    }
+
+    EXPORT void kwxAlphaPixelData_OffsetY(kwxAlphaPixelData* self, int y)
+    {
+        self->m_pixels.OffsetY(self->m_data, y);
+    }
+
+    EXPORT unsigned char kwxAlphaPixelData_GetRed(kwxAlphaPixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Red());
+    }
+
+    EXPORT void kwxAlphaPixelData_SetRed(kwxAlphaPixelData* self, unsigned char value)
+    {
+        self->m_pixels.Red() = static_cast<wxAlphaPixelData::Iterator::ChannelType>(value);
+    }
+
+    EXPORT unsigned char kwxAlphaPixelData_GetGreen(kwxAlphaPixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Green());
+    }
+
+    EXPORT void kwxAlphaPixelData_SetGreen(kwxAlphaPixelData* self, unsigned char value)
+    {
+        self->m_pixels.Green() = static_cast<wxAlphaPixelData::Iterator::ChannelType>(value);
+    }
+
+    EXPORT unsigned char kwxAlphaPixelData_GetBlue(kwxAlphaPixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Blue());
+    }
+
+    EXPORT void kwxAlphaPixelData_SetBlue(kwxAlphaPixelData* self, unsigned char value)
+    {
+        self->m_pixels.Blue() = static_cast<wxAlphaPixelData::Iterator::ChannelType>(value);
+    }
+
+    EXPORT unsigned char kwxAlphaPixelData_GetAlpha(kwxAlphaPixelData* self)
+    {
+        return static_cast<unsigned char>(self->m_pixels.Alpha());
+    }
+
+    EXPORT void kwxAlphaPixelData_SetAlpha(kwxAlphaPixelData* self, unsigned char value)
+    {
+        self->m_pixels.Alpha() = static_cast<wxAlphaPixelData::Iterator::ChannelType>(value);
     }
 
     EXPORT wxImage* wxImage_CreateFromDataEx(int width, int height, wxUint8* data,

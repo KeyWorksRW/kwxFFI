@@ -8,12 +8,20 @@
 #include <wx/dir.h>
 #include <wx/dirdlg.h>
 #include <wx/editlbox.h>
+#include <wx/encconv.h>
 #include <wx/fdrepdlg.h>
+#include <wx/file.h>
 #include <wx/filedlg.h>
+#include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/fswatcher.h>
 #include <wx/grid.h>
 #include <wx/hyperlink.h>
+#include <wx/imagbmp.h>
+#include <wx/imaggif.h>
+#include <wx/imagpng.h>
+#include <wx/imagtiff.h>
+#include <wx/imagwebp.h>
 #include <wx/mediactrl.h>
 #include <wx/numformatter.h>
 #include <wx/power.h>
@@ -236,6 +244,10 @@ extern "C"
     EXPORT int expwxEXPAND()
     {
         return (int) wxEXPAND;
+    }
+    EXPORT int expwxEXTEND_LAST_ON_EACH_LINE()
+    {
+        return static_cast<int>(wxEXTEND_LAST_ON_EACH_LINE);
     }
     EXPORT int expwxSHAPED()
     {
@@ -1865,6 +1877,26 @@ extern "C"
     {
         return (int) wxFONTENCODING_MAX;
     }
+    EXPORT int expwxFile_read()
+    {
+        return static_cast<int>(wxFile::read);
+    }
+    EXPORT int expwxFile_write()
+    {
+        return static_cast<int>(wxFile::write);
+    }
+    EXPORT int expwxFile_read_write()
+    {
+        return static_cast<int>(wxFile::read_write);
+    }
+    EXPORT int expwxFile_write_append()
+    {
+        return static_cast<int>(wxFile::write_append);
+    }
+    EXPORT int expwxFile_write_excl()
+    {
+        return static_cast<int>(wxFile::write_excl);
+    }
     EXPORT int expwxGRIDTABLE_NOTIFY_ROWS_INSERTED()
     {
         return (int) wxGRIDTABLE_NOTIFY_ROWS_INSERTED;
@@ -2610,6 +2642,17 @@ extern "C"
         return kwxStockFont_Swiss;
     }
 
+    // The method argument of wxEncodingConverter::Init(): wxCONVERT_STRICT rejects input it
+    // cannot map, wxCONVERT_SUBSTITUTE replaces it.
+    EXPORT int expwxCONVERT_STRICT()
+    {
+        return (int) wxCONVERT_STRICT;
+    }
+    EXPORT int expwxCONVERT_SUBSTITUTE()
+    {
+        return (int) wxCONVERT_SUBSTITUTE;
+    }
+
     // wxDebugReport::Context: the "context" argument wxDebugReport_AddContext,
     // wxDebugReport_AddDump and wxDebugReport_AddAll take (include/kwx_debugreport.h).
     EXPORT int expwxDebugReport_Context_Current()
@@ -3004,6 +3047,30 @@ extern "C"
     EXPORT int expwxSYS_CURSOR_Y()
     {
         return (int) wxSYS_CURSOR_Y;
+    }
+    EXPORT int expwxSYS_CURSOR_SIZE()
+    {
+        // wxSYS_CURSOR_SIZE is an alias of wxSYS_CURSOR_Y (wx/settings.h:109): cursors are square,
+        // and this is the name the C++ samples use.
+        return (int) wxSYS_CURSOR_SIZE;
+    }
+    EXPORT int expwxEvent_Skip()
+    {
+        // wxEventFilter::Event_Skip: let the event through to the normal handlers.  This is
+        // the value a filter callback leaves behind when it does not call
+        // wxEventFilter_SetResult at all.
+        return (int) wxEventFilter::Event_Skip;
+    }
+    EXPORT int expwxEvent_Ignore()
+    {
+        // wxEventFilter::Event_Ignore: drop the event; ProcessEvent() returns false.
+        return (int) wxEventFilter::Event_Ignore;
+    }
+    EXPORT int expwxEvent_Processed()
+    {
+        // wxEventFilter::Event_Processed: the event was fully handled; ProcessEvent()
+        // returns true and no handler runs.
+        return (int) wxEventFilter::Event_Processed;
     }
     EXPORT int expwxSYS_DCLICK_X()
     {
@@ -5355,6 +5422,10 @@ extern "C"
     EXPORT int expwxALPHA_OPAQUE()
     {
         return wxALPHA_OPAQUE;
+    }
+    EXPORT int expwxALPHA_TRANSPARENT()
+    {
+        return wxALPHA_TRANSPARENT;
     }
     EXPORT wxString* expwxVERSION_NUM_DOT_STRING()
     {
@@ -7821,9 +7892,17 @@ extern "C"
     {
         return static_cast<int>(wxFSW_EVENT_WARNING);
     }
+    EXPORT int expwxFromCurrent()
+    {
+        return static_cast<int>(wxFromCurrent);
+    }
     EXPORT int expwxFromEnd()
     {
         return static_cast<int>(wxFromEnd);
+    }
+    EXPORT int expwxFromStart()
+    {
+        return static_cast<int>(wxFromStart);
     }
     EXPORT int expwxGRID_AUTOSIZE()
     {
@@ -8201,6 +8280,170 @@ extern "C"
     {
         return static_cast<int>(wxID_ZOOM_OUT);
     }
+    EXPORT int expwxIMAGE_ALPHA_BLEND_COMPOSE()
+    {
+        return static_cast<int>(wxIMAGE_ALPHA_BLEND_COMPOSE);
+    }
+    EXPORT int expwxIMAGE_ALPHA_BLEND_OVER()
+    {
+        return static_cast<int>(wxIMAGE_ALPHA_BLEND_OVER);
+    }
+    EXPORT int expwxIMAGE_ALPHA_OPAQUE()
+    {
+        return static_cast<int>(wxIMAGE_ALPHA_OPAQUE);
+    }
+    EXPORT int expwxIMAGE_ALPHA_THRESHOLD()
+    {
+        return static_cast<int>(wxIMAGE_ALPHA_THRESHOLD);
+    }
+    EXPORT int expwxIMAGE_ALPHA_TRANSPARENT()
+    {
+        return static_cast<int>(wxIMAGE_ALPHA_TRANSPARENT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_BITSPERSAMPLE()
+    {
+        return new wxString(wxIMAGE_OPTION_BITSPERSAMPLE);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_BMP_FORMAT()
+    {
+        return new wxString(wxIMAGE_OPTION_BMP_FORMAT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_COMPRESSION()
+    {
+        return new wxString(wxIMAGE_OPTION_COMPRESSION);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_CUR_HOTSPOT_X()
+    {
+        return new wxString(wxIMAGE_OPTION_CUR_HOTSPOT_X);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_CUR_HOTSPOT_Y()
+    {
+        return new wxString(wxIMAGE_OPTION_CUR_HOTSPOT_Y);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_FILENAME()
+    {
+        return new wxString(wxIMAGE_OPTION_FILENAME);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_GIF_COMMENT()
+    {
+        return new wxString(wxIMAGE_OPTION_GIF_COMMENT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_GIF_TRANSPARENCY()
+    {
+        return new wxString(wxIMAGE_OPTION_GIF_TRANSPARENCY);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_GIF_TRANSPARENCY_HIGHLIGHT()
+    {
+        return new wxString(wxIMAGE_OPTION_GIF_TRANSPARENCY_HIGHLIGHT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_GIF_TRANSPARENCY_UNCHANGED()
+    {
+        return new wxString(wxIMAGE_OPTION_GIF_TRANSPARENCY_UNCHANGED);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_IMAGEDESCRIPTOR()
+    {
+        return new wxString(wxIMAGE_OPTION_IMAGEDESCRIPTOR);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_MAX_HEIGHT()
+    {
+        return new wxString(wxIMAGE_OPTION_MAX_HEIGHT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_MAX_WIDTH()
+    {
+        return new wxString(wxIMAGE_OPTION_MAX_WIDTH);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_ORIGINAL_HEIGHT()
+    {
+        return new wxString(wxIMAGE_OPTION_ORIGINAL_HEIGHT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_ORIGINAL_WIDTH()
+    {
+        return new wxString(wxIMAGE_OPTION_ORIGINAL_WIDTH);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_BITDEPTH()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_BITDEPTH);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_COMPRESSION_BUFFER_SIZE()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_COMPRESSION_BUFFER_SIZE);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_COMPRESSION_LEVEL()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_COMPRESSION_LEVEL);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_COMPRESSION_MEM_LEVEL()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_COMPRESSION_MEM_LEVEL);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_COMPRESSION_STRATEGY()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_COMPRESSION_STRATEGY);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_DESCRIPTION()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_DESCRIPTION);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_FILTER()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_FILTER);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_PNG_FORMAT()
+    {
+        return new wxString(wxIMAGE_OPTION_PNG_FORMAT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_QUALITY()
+    {
+        return new wxString(wxIMAGE_OPTION_QUALITY);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_RESOLUTION()
+    {
+        return new wxString(wxIMAGE_OPTION_RESOLUTION);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_RESOLUTIONUNIT()
+    {
+        return new wxString(wxIMAGE_OPTION_RESOLUTIONUNIT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_RESOLUTIONX()
+    {
+        return new wxString(wxIMAGE_OPTION_RESOLUTIONX);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_RESOLUTIONY()
+    {
+        return new wxString(wxIMAGE_OPTION_RESOLUTIONY);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_SAMPLESPERPIXEL()
+    {
+        return new wxString(wxIMAGE_OPTION_SAMPLESPERPIXEL);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_TIFF_BITSPERSAMPLE()
+    {
+        return new wxString(wxIMAGE_OPTION_TIFF_BITSPERSAMPLE);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_TIFF_COMPRESSION()
+    {
+        return new wxString(wxIMAGE_OPTION_TIFF_COMPRESSION);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_TIFF_IMAGEDESCRIPTOR()
+    {
+        return new wxString(wxIMAGE_OPTION_TIFF_IMAGEDESCRIPTOR);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_TIFF_PHOTOMETRIC()
+    {
+        return new wxString(wxIMAGE_OPTION_TIFF_PHOTOMETRIC);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_TIFF_SAMPLESPERPIXEL()
+    {
+        return new wxString(wxIMAGE_OPTION_TIFF_SAMPLESPERPIXEL);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_WEBP_FORMAT()
+    {
+        return new wxString(wxIMAGE_OPTION_WEBP_FORMAT);
+    }
+    EXPORT wxString* expwxIMAGE_OPTION_WEBP_QUALITY()
+    {
+        return new wxString(wxIMAGE_OPTION_WEBP_QUALITY);
+    }
     EXPORT int expwxIMAGE_QUALITY_BICUBIC()
     {
         return static_cast<int>(wxIMAGE_QUALITY_BICUBIC);
@@ -8212,6 +8455,10 @@ extern "C"
     EXPORT int expwxIMAGE_QUALITY_BOX_AVERAGE()
     {
         return static_cast<int>(wxIMAGE_QUALITY_BOX_AVERAGE);
+    }
+    EXPORT int expwxIMAGE_QUALITY_FAST()
+    {
+        return static_cast<int>(wxIMAGE_QUALITY_FAST);
     }
     EXPORT int expwxIMAGE_QUALITY_HIGH()
     {
@@ -8348,6 +8595,12 @@ extern "C"
     EXPORT int expwxNUM_VAL_NO_TRAILING_ZEROES()
     {
         return static_cast<int>(wxNUM_VAL_NO_TRAILING_ZEROES);
+    }
+    EXPORT int expwxNUM_VAL_DEFAULT()
+    {
+        // The zero value of enum wxNumValidatorStyle (wx/valnum.h:36) — the style every
+        // wxNumValidator constructor defaults to, and the only member that was not exported.
+        return static_cast<int>(wxNUM_VAL_DEFAULT);
     }
     EXPORT int expwxNUM_VAL_SIGN_PLUS()
     {
@@ -9006,6 +9259,10 @@ extern "C"
     EXPORT int expwxRichTextFormattingDialog_Option_AllowPixelFontSize()
     {
         return static_cast<int>(wxRichTextFormattingDialog::Option_AllowPixelFontSize);
+    }
+    EXPORT int expwxSHOW_SB_ALWAYS()
+    {
+        return static_cast<int>(wxSHOW_SB_ALWAYS);
     }
     EXPORT int expwxSHOW_SB_DEFAULT()
     {
@@ -9899,6 +10156,10 @@ extern "C"
     {
         return static_cast<int>(wxWIZARD_TILE);
     }
+    EXPORT int expwxWRAPSIZER_DEFAULT_FLAGS()
+    {
+        return static_cast<int>(wxWRAPSIZER_DEFAULT_FLAGS);
+    }
     EXPORT int expwxXML_ELEMENT_NODE()
     {
         return static_cast<int>(wxXML_ELEMENT_NODE);
@@ -9906,6 +10167,14 @@ extern "C"
     EXPORT int expwxXML_TEXT_NODE()
     {
         return static_cast<int>(wxXML_TEXT_NODE);
+    }
+    EXPORT int expwxXRC_NO_RELOADING()
+    {
+        return static_cast<int>(wxXRC_NO_RELOADING);
+    }
+    EXPORT int expwxXRC_NO_SUBCLASSING()
+    {
+        return static_cast<int>(wxXRC_NO_SUBCLASSING);
     }
     EXPORT int expwxXRC_USE_ENVVARS()
     {

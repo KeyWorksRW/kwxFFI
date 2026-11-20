@@ -56,6 +56,7 @@
 #include <wx/panel.h>
 #include <wx/preferences.h>
 #include <wx/renderer.h>
+#include <wx/scrolwin.h>
 #include <wx/string.h>
 #include <wx/textcompleter.h>
 #include <wx/timer.h>
@@ -357,6 +358,11 @@ private:
     kwxAppConsoleBoolFunc m_transfer_data_to_window_func;
     kwxPanelBestSizeFunc m_do_get_best_client_size_func;
     kwxPanelScrollFunc m_scroll_window_func;
+    // the ScrollWindow() call currently being dispatched, replayed by ScrollWindowBase()
+    int m_last_dx;
+    int m_last_dy;
+    wxRect m_last_rect;
+    bool m_has_last_rect;
 
 public:
     kwxPanel(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size,
@@ -382,6 +388,69 @@ public:
     bool TransferDataFromWindow() override;
     bool TransferDataToWindow() override;
     wxSize DoGetBestClientSize() const override;
+    void ScrollWindow(int dx, int dy, const wxRect* rect = nullptr) override;
+
+    // replay wxWindow::ScrollWindow for the call currently in the hook
+    void ScrollWindowBase();
+};
+
+// ---------------------------------------------------------------------------
+// wxScrolledWindow callbacks
+// ---------------------------------------------------------------------------
+
+// dc is a wxDC* already prepared for the current scroll position; it is valid
+// only for the duration of the call.
+typedef void (*kwxScrolledDrawFunc)(void* pObject, void* dc);
+
+// width/height are IN/OUT: they arrive holding the size wxWidgets proposed and
+// hold the size available for the scroll target when the callback returns.
+typedef void (*kwxScrolledSizeAvailableFunc)(void* pObject, int* width, int* height);
+
+// child is a wxWindow*.  Return non-zero to let wxWidgets scroll the child into
+// view, which is the wxWidgets default.
+typedef int (*kwxScrolledChildFocusFunc)(void* pObject, void* child);
+
+// dx/dy are the scroll deltas of the wxWindow::ScrollWindow() call being dispatched.
+typedef void (*kwxScrolledScrollFunc)(void* pObject, int dx, int dy);
+
+class kwxScrolledWindow : public wxScrolledWindow
+{
+private:
+    void* m_object;
+    kwxScrolledDrawFunc m_on_draw_func;
+    kwxScrolledSizeAvailableFunc m_get_size_available_func;
+    kwxScrolledChildFocusFunc m_should_scroll_to_child_func;
+    kwxScrolledScrollFunc m_scroll_window_func;
+    // the ScrollWindow() call currently being dispatched, replayed by ScrollWindowBase()
+    int m_last_dx;
+    int m_last_dy;
+    wxRect m_last_rect;
+    bool m_has_last_rect;
+
+public:
+    kwxScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                      const wxSize& size, long style = wxScrolledWindowStyle);
+
+    void SetOnOnDraw(void* pFunction) { m_on_draw_func = (kwxScrolledDrawFunc) pFunction; }
+    void SetOnGetSizeAvailableForScrollTarget(void* pFunction)
+    {
+        m_get_size_available_func = (kwxScrolledSizeAvailableFunc) pFunction;
+    }
+    void SetOnShouldScrollToChildOnFocus(void* pFunction)
+    {
+        m_should_scroll_to_child_func = (kwxScrolledChildFocusFunc) pFunction;
+    }
+    void SetOnScrollWindow(void* pFunction)
+    {
+        m_scroll_window_func = (kwxScrolledScrollFunc) pFunction;
+    }
+
+    // replay the wxWidgets scroll for the call currently in the ScrollWindow hook
+    void ScrollWindowBase();
+
+    void OnDraw(wxDC& dc) override;
+    wxSize GetSizeAvailableForScrollTarget(const wxSize& size) override;
+    bool ShouldScrollToChildOnFocus(wxWindow* child) override;
     void ScrollWindow(int dx, int dy, const wxRect* rect = nullptr) override;
 };
 
@@ -426,11 +495,21 @@ public:
 // value means "no callback", in which case the wxWidgets value is used.
 typedef int (*kwxVarScrollSizeFunc)(void* pObject, size_t item);
 
+// The single thunk form the foreign runtimes install: the row/column index is
+// passed as item, cast to (void*)(intptr_t), and is also readable from the
+// object's GetPending*() while the callback runs; `unused` is always nullptr
+// and is reserved for future use.
+typedef void (*kwxVarScrollSizeWithDataFunc)(void* data, void* item, void* unused);
+
 class kwxVarHScrollHelper : public wxVarHScrollHelper
 {
 private:
     void* m_object;
     kwxVarScrollSizeFunc m_on_get_column_width_func;
+    kwxVarScrollSizeWithDataFunc m_on_get_column_width_data_func;
+    void* m_on_get_column_width_data;
+    mutable unsigned int m_pending_column;
+    mutable int m_result;
 
 public:
     kwxVarHScrollHelper(wxWindow* winToScroll, void* pObject);
@@ -439,6 +518,16 @@ public:
     {
         m_on_get_column_width_func = (kwxVarScrollSizeFunc) pFunction;
     }
+
+    void SetOnOnGetColumnWidthWithData(void* pFunction, void* data)
+    {
+        m_on_get_column_width_data_func = (kwxVarScrollSizeWithDataFunc) pFunction;
+        m_on_get_column_width_data = data;
+    }
+
+    void SetOnGetColumnWidthResult(int result) { m_result = result; }
+
+    unsigned int GetPendingColumn() const { return m_pending_column; }
 
 protected:
     wxCoord OnGetColumnWidth(size_t n) const override;
@@ -449,6 +538,10 @@ class kwxVarVScrollHelper : public wxVarVScrollHelper
 private:
     void* m_object;
     kwxVarScrollSizeFunc m_on_get_row_height_func;
+    kwxVarScrollSizeWithDataFunc m_on_get_row_height_data_func;
+    void* m_on_get_row_height_data;
+    mutable unsigned int m_pending_row;
+    mutable int m_result;
 
 public:
     kwxVarVScrollHelper(wxWindow* winToScroll, void* pObject);
@@ -458,8 +551,155 @@ public:
         m_on_get_row_height_func = (kwxVarScrollSizeFunc) pFunction;
     }
 
+    void SetOnOnGetRowHeightWithData(void* pFunction, void* data)
+    {
+        m_on_get_row_height_data_func = (kwxVarScrollSizeWithDataFunc) pFunction;
+        m_on_get_row_height_data = data;
+    }
+
+    void SetOnGetRowHeightResult(int result) { m_result = result; }
+
+    unsigned int GetPendingRow() const { return m_pending_row; }
+
 protected:
     wxCoord OnGetRowHeight(size_t n) const override;
+};
+
+// ---------------------------------------------------------------------------
+// wxVScrolledWindow / wxHScrolledWindow / wxHVScrolledWindow callbacks
+//
+// wxVScrolledWindow and wxHScrolledWindow leave OnGetRowHeight() /
+// OnGetColumnWidth() pure virtual (wx/vscroll.h:338, :418) and
+// wxHVScrolledWindow leaves both, so the three wx classes are abstract and the
+// ..._CreateWithHooks factories allocate the subclasses below.
+//
+// Hook precedence per call: the ...WithData callback first, then the typed
+// kwxVarScrollSizeFunc setter, else 0 (the same "unset answers 0" rule as the
+// helpers above).  The WithData callback is
+// void (*)(void* data, void* arg1, void* arg2) with the row/column index in
+// arg1 as (void*)(intptr_t)index, readable from GetPendingRow() /
+// GetPendingColumn() while it runs.  The published result is cleared before
+// every call, so a callback that publishes nothing answers 0.
+// ---------------------------------------------------------------------------
+
+class kwxVScrolledWindow : public wxVScrolledWindow
+{
+private:
+    void* m_object;
+    kwxVarScrollSizeFunc m_on_get_row_height_func;
+    kwxVarScrollSizeWithDataFunc m_on_get_row_height_data_func;
+    void* m_on_get_row_height_data;
+    mutable unsigned int m_pending_row;
+    mutable int m_result;
+
+public:
+    kwxVScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                       const wxSize& size, long style);
+
+    void SetOnOnGetRowHeight(void* pFunction)
+    {
+        m_on_get_row_height_func = (kwxVarScrollSizeFunc) pFunction;
+    }
+
+    void SetOnOnGetRowHeightWithData(void* pFunction, void* data)
+    {
+        m_on_get_row_height_data_func = (kwxVarScrollSizeWithDataFunc) pFunction;
+        m_on_get_row_height_data = data;
+    }
+
+    void SetOnGetRowHeightResult(int result) { m_result = result; }
+
+    unsigned int GetPendingRow() const { return m_pending_row; }
+
+protected:
+    wxCoord OnGetRowHeight(size_t n) const override;
+};
+
+class kwxHScrolledWindow : public wxHScrolledWindow
+{
+private:
+    void* m_object;
+    kwxVarScrollSizeFunc m_on_get_column_width_func;
+    kwxVarScrollSizeWithDataFunc m_on_get_column_width_data_func;
+    void* m_on_get_column_width_data;
+    mutable unsigned int m_pending_column;
+    mutable int m_result;
+
+public:
+    kwxHScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                       const wxSize& size, long style);
+
+    void SetOnOnGetColumnWidth(void* pFunction)
+    {
+        m_on_get_column_width_func = (kwxVarScrollSizeFunc) pFunction;
+    }
+
+    void SetOnOnGetColumnWidthWithData(void* pFunction, void* data)
+    {
+        m_on_get_column_width_data_func = (kwxVarScrollSizeWithDataFunc) pFunction;
+        m_on_get_column_width_data = data;
+    }
+
+    void SetOnGetColumnWidthResult(int result) { m_result = result; }
+
+    unsigned int GetPendingColumn() const { return m_pending_column; }
+
+protected:
+    wxCoord OnGetColumnWidth(size_t n) const override;
+};
+
+class kwxHVScrolledWindow : public wxHVScrolledWindow
+{
+private:
+    void* m_object;
+    kwxVarScrollSizeFunc m_on_get_row_height_func;
+    kwxVarScrollSizeWithDataFunc m_on_get_row_height_data_func;
+    void* m_on_get_row_height_data;
+    kwxVarScrollSizeFunc m_on_get_column_width_func;
+    kwxVarScrollSizeWithDataFunc m_on_get_column_width_data_func;
+    void* m_on_get_column_width_data;
+    mutable unsigned int m_pending_row;
+    mutable unsigned int m_pending_column;
+    mutable int m_row_result;
+    mutable int m_column_result;
+
+public:
+    kwxHVScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                        const wxSize& size, long style);
+
+    void SetOnOnGetRowHeight(void* pFunction)
+    {
+        m_on_get_row_height_func = (kwxVarScrollSizeFunc) pFunction;
+    }
+
+    void SetOnOnGetRowHeightWithData(void* pFunction, void* data)
+    {
+        m_on_get_row_height_data_func = (kwxVarScrollSizeWithDataFunc) pFunction;
+        m_on_get_row_height_data = data;
+    }
+
+    void SetOnGetRowHeightResult(int result) { m_row_result = result; }
+
+    unsigned int GetPendingRow() const { return m_pending_row; }
+
+    void SetOnOnGetColumnWidth(void* pFunction)
+    {
+        m_on_get_column_width_func = (kwxVarScrollSizeFunc) pFunction;
+    }
+
+    void SetOnOnGetColumnWidthWithData(void* pFunction, void* data)
+    {
+        m_on_get_column_width_data_func = (kwxVarScrollSizeWithDataFunc) pFunction;
+        m_on_get_column_width_data = data;
+    }
+
+    void SetOnGetColumnWidthResult(int result) { m_column_result = result; }
+
+    unsigned int GetPendingColumn() const { return m_pending_column; }
+
+protected:
+    wxCoord OnGetRowHeight(size_t n) const override;
+    wxCoord OnGetColumnWidth(size_t n) const override;
 };
 
 // ---------------------------------------------------------------------------
@@ -1517,14 +1757,28 @@ typedef void* (*kwxHtmlTagHandlerTagsFunc)(void* pObject);
 // tag is a const wxHtmlTag*.  Return non-zero when the tag was handled.
 typedef int (*kwxHtmlTagHandlerTagFunc)(void* pObject, void* tag);
 
+// The "data" form: the fixed three-argument thunk the TypeScript runtime owns passes
+// (data, arg1, arg2) and cannot return a value, so HandleTag's result is published
+// with kwxHtmlTagHandler_SetHandleTagResult.
+typedef void (*kwxHtmlTagHandlerWithDataFunc)(void* data, void* arg1, void* arg2);
+
 // GetSupportedTags() and HandleTag() are both pure virtual
 // (wx/html/htmlpars.h:233, :239).
+//
+// Precedence: GetSupportedTags() returns m_supported_tags when it is non-empty,
+// otherwise calls the typed callback, otherwise returns an empty string; HandleTag()
+// uses the WithData callback when it is installed (m_handle_tag_result is reset to 0
+// before each call), otherwise the typed callback, otherwise returns false.
 class kwxHtmlTagHandler : public wxHtmlTagHandler
 {
 private:
     void* m_object;
     kwxHtmlTagHandlerTagsFunc m_get_supported_tags_func;
     kwxHtmlTagHandlerTagFunc m_handle_tag_func;
+    wxString m_supported_tags;  // fixed list, "" = unset
+    void* m_handle_tag_data;
+    kwxHtmlTagHandlerWithDataFunc m_handle_tag_with_data_func;
+    int m_handle_tag_result;  // published HandleTag result
 
 public:
     explicit kwxHtmlTagHandler(void* pObject);
@@ -1537,6 +1791,16 @@ public:
     {
         m_handle_tag_func = (kwxHtmlTagHandlerTagFunc) pFunction;
     }
+
+    // A string return cannot cross the void thunk, so the tag list is a plain setter.
+    // Takes effect immediately, including when called after SetParser().
+    void SetSupportedTags(wxString* tags) { m_supported_tags = tags ? *tags : wxString(); }
+    void SetOnHandleTagWithData(void* pFunction, void* data)
+    {
+        m_handle_tag_with_data_func = (kwxHtmlTagHandlerWithDataFunc) pFunction;
+        m_handle_tag_data = data;
+    }
+    void SetHandleTagResult(int result) { m_handle_tag_result = result; }
 
     wxString GetSupportedTags() override;
     bool HandleTag(const wxHtmlTag& tag) override;

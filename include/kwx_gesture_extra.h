@@ -47,9 +47,7 @@ void wxRotateGestureEvent_SetRotationAngle(TSelf(wxRotateGestureEvent) pObject,
 // These three add no members of their own; the inherited wxGestureEvent
 // accessors are all a handler needs.
 TClassDefExtend(wxTwoFingerTapEvent, wxGestureEvent)
-
     TClassDefExtend(wxLongPressEvent, wxGestureEvent)
-
         TClassDefExtend(wxPressAndTapEvent, wxGestureEvent)
 
     // ---------------------------------------------------------------------------
@@ -71,3 +69,30 @@ void wxPoint2DDouble_SetX(TSelf(wxPoint2DDouble) pObject, double x);
 void wxPoint2DDouble_SetY(TSelf(wxPoint2DDouble) pObject, double y);
 void wxPoint2DDouble_Add(TSelf(wxPoint2DDouble) pObject, double dx, double dy);
 void wxPoint2DDouble_Subtract(TSelf(wxPoint2DDouble) pObject, double dx, double dy);
+
+// ---------------------------------------------------------------------------
+// wxMatrix2D
+// ---------------------------------------------------------------------------
+//
+// The linear part of an affine transform: a value type with four public
+// doubles (wx/affinematrix2dbase.h:17).  It crosses the ABI as an opaque heap
+// object, exactly like wxPoint2DDouble, and it is the matrix half of
+// wxAffineMatrix2D::Get and ::Set.  The C++ default constructor is the
+// identity matrix; wxMatrix2D(v11, v12, v21, v22) is the only other one.
+//
+// The three _Create* results are owned by the caller -- a constructor is
+// implicitly owned -- and are released with wxMatrix2D_Delete.
+
+TClassDef(wxMatrix2D) TClass(wxMatrix2D)
+    wxMatrix2D_Create(double m11, double m12, double m21, double m22);
+TClass(wxMatrix2D) wxMatrix2D_CreateDefault();
+TClass(wxMatrix2D) wxMatrix2D_CreateCopy(TClass(wxMatrix2D) other);
+void wxMatrix2D_Delete(TSelf(wxMatrix2D) pObject);
+double wxMatrix2D_GetM11(TSelf(wxMatrix2D) pObject);
+double wxMatrix2D_GetM12(TSelf(wxMatrix2D) pObject);
+double wxMatrix2D_GetM21(TSelf(wxMatrix2D) pObject);
+double wxMatrix2D_GetM22(TSelf(wxMatrix2D) pObject);
+void wxMatrix2D_SetM11(TSelf(wxMatrix2D) pObject, double value);
+void wxMatrix2D_SetM12(TSelf(wxMatrix2D) pObject, double value);
+void wxMatrix2D_SetM21(TSelf(wxMatrix2D) pObject, double value);
+void wxMatrix2D_SetM22(TSelf(wxMatrix2D) pObject, double value);

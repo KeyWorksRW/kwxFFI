@@ -276,5 +276,6 @@ set( FFI_HDR_FILES
     include/kwx_gesture_extra.h
     include/kwx_spec_residual.h
     include/kwx_thread_extra.h
+    include/kwx_xrc_extra.h
     include/kwx_grid.h
 )

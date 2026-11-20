@@ -403,6 +403,35 @@ extern "C"
         *bitmap = ((wxBitmapDataObject*) self)->GetBitmap();
     }
 
+    EXPORT void* ImageDataObject_Create(wxImage* image)
+    {
+        return (void*) new wxImageDataObject(image ? *image : wxNullImage);
+    }
+
+    EXPORT void* ImageDataObject_CreateEmpty()
+    {
+        return (void*) new wxImageDataObject();
+    }
+
+    EXPORT void ImageDataObject_Delete(wxImageDataObject* self)
+    {
+        delete self;
+    }
+
+    EXPORT void ImageDataObject_SetImage(wxImageDataObject* self, wxImage* image)
+    {
+        if (!self || !image)
+            return;
+        self->SetImage(*image);
+    }
+
+    EXPORT wxImage* ImageDataObject_GetImage(wxImageDataObject* self)
+    {
+        if (!self)
+            return nullptr;
+        return new wxImage(self->GetImage());
+    }
+
     EXPORT void* DropSource_Create(wxDataObject* data, wxWindow* win, void* copy, void* move,
                                    void* none)
     {

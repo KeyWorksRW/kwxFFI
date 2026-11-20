@@ -15,6 +15,7 @@
 #include <wx/versioninfo.h>
 #include <wx/wxcrt.h>
 
+#include <clocale>
 #include <cstdio>
 #include <vector>
 
@@ -568,9 +569,16 @@ namespace kwx
         }
 
         EXPORT int wxGetSingleChoiceIndex(const wxString* message, const wxString* caption,
-                                          const wxString* choices, int count, wxWindow* parent)
+                                          int count, char** choices, wxWindow* parent)
         {
-            return ::wxGetSingleChoiceIndex(*message, *caption, count, choices, parent);
+            std::vector<wxString> items;
+            items.reserve(count > 0 ? (size_t) count : 0);
+            for (int i = 0; i < count; ++i)
+            {
+                items.push_back(wxString::FromUTF8(choices[i]));
+            }
+            const wxString* strings = items.empty() ? nullptr : items.data();
+            return ::wxGetSingleChoiceIndex(*message, *caption, count, strings, parent);
         }
 
         EXPORT int wxGetSingleChoiceIndexArray(const wxString* message, const wxString* caption,
@@ -840,6 +848,27 @@ namespace kwx
         EXPORT wxString* wxGetTranslation(const wxString* str)
         {
             return new wxString(::wxGetTranslation(*str));
+        }
+
+        EXPORT wxString* wxGetTranslationInContext(const wxString* str, const wxString* domain,
+                                                   const wxString* context)
+        {
+            return new wxString(::wxGetTranslation(*str, *domain, *context));
+        }
+
+        EXPORT wxString* wxGetTranslationPlural(const wxString* str1, const wxString* str2, int n,
+                                                const wxString* domain, const wxString* context)
+        {
+            return new wxString(
+                ::wxGetTranslation(*str1, *str2, static_cast<unsigned>(n), *domain, *context));
+        }
+
+        // ::wxStrdup rather than strdup: MSVC warns C4996 on the POSIX name, and wxStrdup
+        // returns the same malloc'd copy that wxCFree releases.
+        EXPORT char* kwxGetCLocaleName()
+        {
+            const char* name = std::setlocale(LC_ALL, nullptr);
+            return ::wxStrdup(name != nullptr ? name : "C");
         }
 
         EXPORT wxString* wxGetZlibVersionInfo()
