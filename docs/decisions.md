@@ -179,6 +179,91 @@ This document records key architectural and design decisions made for the kwxFFI
 
 ---
 
+## Decision: A parsed model class always gets a wrapper type
+
+**Date**: 2026-11-20
+
+**Context**: Phase 5's exit gate is "no demanded class missing in any backend", but `audit-samples` reported classes the samples name that had a model block and no wrappable method (`wxToolBarToolBase`, `wxFileDropTarget`, ...). Each backend's `Coverage()` omitted them, so the class name was absent from the type record of four bindings even though the demand ledger listed it. The old rule wrapped only a class with at least one method plus a zero-method direct `wxEvent` subclass.
+
+**Decision**: Every class the parsed model declares gets a wrapper type in every backend, including a class with no wrappable method. `ShouldWrapClass()` therefore accepts every class in `ffi.classes`, so `wrapped_classes` equals the parsed class set and a demanded class cannot be missing from a backend.
+
+**Rationale**:
+
+1. **The name is the demand**: a port needs the type record (name, parent link, non-owning `FromPtr`/`wrapWx*` entry point) to declare a variable, accept a callback parameter, or hold a handle a parent returns, even when the class exposes no callable member.
+2. **One rule, no per-class exception**: the alternative was a name list in the audit or an allowlist in the checkers; both hide the next missing class instead of exporting it.
+3. **Type fidelity follows**: a class-valued return now names its wrapper in every binding, which is what surfaced the `wxToolBar_AddStretchableSpace` return-type inconsistency fixed with this decision.
+
+**Implications**:
+
+- `coverage` reports 1,021 wrapped classes for the full profile (was 944); `--require-parity` stays unchanged and green.
+- A zero-method class contributes no methods, so no method-count expectation changes.
+- This supersedes the zero-method-subclass-only part of *Full wrapper coverage is the default for every language binding*.
+
+**Status**: Accepted
+
+---
+
+## Decision: `BuildMixinMap` carries interface links the single-parent model cannot express
+
+**Date**: 2026-11-21
+
+**Context**: `include/kwx_classes.h` records one parent per class, so an interface a class inherits through a second base is invisible to the parsed model. `kwxgen/src/class_parser.cpp` therefore keeps a hand-maintained `BuildMixinMap` table of mixin -> consumers. W2 batch 2 added `wxRadioBox` as a `wxItemContainerImmutable` consumer and `wxControlWithItems` as a `wxItemContainer` consumer (links 18 -> 20, `.private/plan_state.md:144`), and W3 round 5 added `wxStyledTextCtrl` as a `wxTextEntry` consumer (links 20 -> 21, `:221`). The question was whether those three links repair an instrument the model cannot express, or relax a checker until the inventory passes.
+
+**Decision**: Keep all three links and treat the table as instrument truth:
+
+- `wxStyledTextCtrl` -> `wxTextEntry`: the class derives `wxTextEntry` (`wx/stc/stc.h`), but the model's single-parent link carries only `wxControl`.
+- `wxRadioBox` -> `wxItemContainerImmutable`: the radio box implements the interface (`wx/radiobox.h:37`); its model parent is `wxControl`.
+- `wxControlWithItems` -> `wxItemContainer`: the class inherits `wxWindowWithItems<wxControl, wxItemContainer>` (`wx/ctrlsub.h:439`), so the per-item client-data overloads belong to `wxItemContainer`, not to the chain `wx_classes.h` records.
+
+**Rationale**:
+
+1. **Each link is load-bearing, measured one token at a time.** Removing a single consumer token, rebuilding only `kwxgen` (`ninja -C build -f build-Release.ninja kwxgen`) and re-running the matching `member-inventory` raises `absent_rows` from 0 every time; restoring the token rebuilds back to 0:
+   - `wxStyledTextCtrl` removed from the `wxTextEntry` consumers (`class_parser.cpp:794`): `absent_rows` 0 -> 86, i.e. 43 declarations on `wxStyledTextCtrl` and the same 43 on `wxStyledTextCtrlMiniMap`, which inherits them; `wrapped` 2,250 -> 2,164 of 3,174 declared. The 43 rows are the text-entry surface itself (`GetValue`/`SetValue`/`ChangeValue`, `GetSelection`/`HasSelection`/`RemoveSelection`, `GetInsertionPoint`/`SetInsertionPoint`/`SetMaxLength`, `WriteText`/`Replace`/`Remove`, `CanCopy`/`CanCut`, `IsEditable`/`SetEditable`, `GetHint`/`SetHint`, `ForceUpper`/`ConvertToUpperCase`, `GetMargins`, `ForwardEnableTextChangedEvents`, `AutoCompleteDirectories`/`AutoCompleteFileNames`, with their overloads).
+   - `wxRadioBox` removed from the `wxItemContainerImmutable` entry (`:800`): `absent_rows` 0 -> 7 — `GetStrings`, `IsEmpty`, `Select`, `GetString` (two overloads) and `SetString` (two overloads); `wxRadioBox` `wrapped` 43 -> 36.
+   - `wxControlWithItems` removed from the `wxItemContainer` consumers (`:803`): `absent_rows` 0 -> 1 — `GetClientObject(unsigned int)`; `wrapped` 8 -> 7.
+
+2. **The earlier rounds measured the same links in the same direction.** W2 batch 2 took 12 classes from `absent_rows` 66 to 0 (`plan_state.md:145`) and W3 round 5 took the three stc classes from 1,705 to 0 (`:222`). The runs above isolate each link's marginal contribution on the current tree instead of leaning on the aggregate.
+
+3. **The model cannot express these links.** This is not a missing link by oversight: `wx_header_index.cpp` harvests every `wx[A-Z]` identifier after the class colon as a base, so `wxWindowWithItems<wxControl, wxItemContainer>` yields both arguments, but `wx_classes.h`'s `TClassDefExtend` keeps exactly one parent and method attribution never consults the header index. A hand-maintained table is the only place a second or third base can live.
+
+4. **Nothing was relaxed.** `BuildMixinMap` only pairs existing exports with inherited declarations during `member-inventory`; it adds no export, no ledger row and no model class. `coverage --profile full --require-parity` reports `Coverage parity: OK` with the table at 21 links, and the `audit-samples` actionable floor over `C:/rwCode/wxSamples/src` is unchanged at 3,678 rows (c-surface 288, hook 1,008, uncertain 2,382). The table can never hide an unwrapped member, because it only attributes declarations that a wrapper already covers.
+
+**Implications**:
+
+- A new link needs the same evidence as these three: a header citation for the inheritance, the consumer present in `result.classes`, and a measured `absent_rows` delta from removing the token.
+- Link order determines emitted method order for every consumer, so the table is appended to and never re-sorted (see the mixin-table policy entry).
+- `kwxgen parse` prints `Mixin links: 21 (across 19 consumers)`. Phase 2 pins every link as a named test, and Phase 4 adds `mixin-report` so a header-reachable interface the table omits is reported as a candidate instead of staying invisible.
+- The sensitivity runs left no trace: `.private/change_a_after.txt` is byte-identical to the pre-experiment `.private/change_a_before.txt`.
+
+**Status**: Accepted
+
+---
+
+## Decision: Receiver attribution in `sample_gate` is block-chain scoped
+
+**Date**: 2026-11-21
+
+**Context**: The compile gate must name the type of every receiver in a sample before it can decide whether the demanded method exists. It collected one `(name -> type)` map for the whole file with last-declaration-wins and resolved a call against it. A sample is one translation unit but many functions, so a local in an earlier function determined the type of the same name in a later one. In the richtext sample an earlier handler declared `wxRichTextImage* image` and a later one `wxImage image`, so `image.GetType()` was attributed to `wxRichTextImage` and the gate demanded a wrapper for a method the sample never called on that type; a reused `event` name produced the same defect for `wxCommandEvent`.
+
+**Decision**: A receiver declaration is visible at a call site only when the chain of braces enclosing the declaration is a prefix of the chain enclosing the call; an empty chain (file-scope global, function parameter, class or struct member) is visible everywhere. Implemented in `kwxgen/src/sample_gate.cpp` by `ReceiverDecl` (:644-650, records `block_path`), `CollectReceiverTypes` (:678-814, tracks the brace stack and clears the chain at a class-body brace) and `ReceiverTypeAt` (:818-841, prefix match over the declarations that precede the call).
+
+**Rationale**:
+
+1. **The measured effect**: `richtext` went from 403/424 to 418/421 symbols resolved, with 16 false rows removed — 14 `wxCommandEvent` (a reused event name read with another handler's type) and 2 `wxRichTextImage` (the `image` shadow above). No row was added.
+2. **Strictly more precise, not laxer**: the rule only narrows which declaration may type a receiver. A name with no visible declaration is attributed exactly as before (no type), so the gate's "receiver type unknown" advisory and its non-blocking behaviour are unchanged. No emitter, runtime helper, ledger row or surface decision moved with this change.
+3. **One algorithm, one home**: the block chain is computed by the same scan that collects the declarations, so there is no second notion of scope to drift from it.
+
+**Implications**:
+
+- A declaration in a sibling function no longer types a call; a declaration in an enclosing block still does; a class member is visible in every member function of the file.
+- `auto` inference (:800-806) still records `block_path = {}` on the assumption that the inferred names are unique per sample file. That is a known hole in the chain-scoped rule and is fixed in Phase 3; until then an `auto` in one function stays visible in another.
+- The audit (`audit_samples.cpp`) keeps its own visibility rule (innermost brace block plus a parameter window, with a file-wide fallback) and the gate keeps this one; Phase 5 records why they deliberately stay separate.
+- `tests/issue_tests/receiver_scope/{shadow,literal}` and the `sample_gate` check pin the shadow and literal cases before and after the Phase 3 fixes.
+
+**Status**: Accepted
+
+---
+
 <!-- Template for future decisions:
 
 ## Decision: [Title]

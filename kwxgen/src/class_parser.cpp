@@ -783,16 +783,24 @@ static void BuildMixinMap(ClassParseResult& result)
         const char* mixin;
         std::vector<const char*> consumers;
     };
-    const std::array<MixinEntry, 4> mixin_table = { {
+    const std::array<MixinEntry, 5> mixin_table = { {
         // wxRichTextCtrl reaches wxTextEntryBase through wxTextCtrlIface; it does
         // not derive wxTextEntry. The C-side accessors therefore dynamic_cast to
         // wxTextEntryBase, and the consumer's emitted methods reuse that surface.
+        // wxStyledTextCtrl does derive wxTextEntry (wx/stc/stc.h), but the model's
+        // single-parent link carries only wxControl, so the text-entry surface is a mixin.
         { .mixin = "wxTextEntry",
           .consumers = { "wxTextCtrl", "wxComboBox", "wxSearchCtrl", "wxBitmapComboBox",
-                         "wxComboCtrl", "wxRichTextCtrl" } },
+                         "wxComboCtrl", "wxRichTextCtrl", "wxStyledTextCtrl" } },
+        // wxItemContainerImmutable is the interface wxItemContainer and wxRadioBox
+        // implement (wx/ctrlsub.h:33, wx/radiobox.h:37); its exports serve the radio box,
+        // whose own model parent (wxControl) does not name it.  wxControlWithItems is a
+        // wxItemContainer consumer through wxWindowWithItems<wxControl, wxItemContainer>
+        // (wx/ctrlsub.h:439), which is what its per-item client-data overloads need.
+        { .mixin = "wxItemContainerImmutable", .consumers = { "wxRadioBox" } },
         { .mixin = "wxItemContainer",
           .consumers = { "wxListBox", "wxChoice", "wxCheckListBox", "wxComboBox",
-                         "wxBitmapComboBox" } },
+                         "wxBitmapComboBox", "wxControlWithItems" } },
         { .mixin = "wxComboPopup",
           .consumers = { "wxListView", "wxTreeCtrl", "kwxListViewComboPopup",
                          "kwxTreeCtrlComboPopup" } },
