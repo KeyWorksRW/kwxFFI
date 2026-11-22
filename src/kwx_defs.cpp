@@ -28,6 +28,7 @@
 #include <wx/process.h>
 #include <wx/progdlg.h>
 #include <wx/richtext/richtextbuffer.h>
+#include <wx/taskbar.h>
 #include <wx/url.h>
 #include <wx/xrc/xmlres.h>
 #include <wx/zipstrm.h>
@@ -10199,5 +10200,61 @@ extern "C"
     EXPORT int expwxZIP_FORMAT_ZIP64()
     {
         return static_cast<int>(wxZIP_FORMAT_ZIP64);
+    }
+
+    // -------------------------------------------------------------------------
+    // Plan Phase 4 residue: values `surface-gen` cannot emit
+    // -------------------------------------------------------------------------
+    // Enumerators declared inside a `wxUSE_*` branch are skipped by the header scanner
+    // (wxCONFIG_USE_XDG in wx/confbase.h, wxTBI_* in wx/taskbar.h);
+    // wxTREE_ITEMSTATE_NONE/NEXT and wxPG_BASE_HEX/wxPG_PREFIX_NONE are `static const
+    // int` / `constexpr long` rather than enumerators.  `surface-gen` reads this file to
+    // learn which constants already exist, so it never emits a second copy of these.
+    EXPORT int expwxCONFIG_USE_XDG()
+    {
+        return static_cast<int>(wxCONFIG_USE_XDG);
+    }
+    EXPORT int expwxFSW_EVENT_UNMOUNT()
+    {
+        // Only a wxGTK/macOS event bit: the enumerator sits inside
+        // `#if defined(wxHAS_INOTIFY) || defined(wxHAVE_FSEVENTS_FILE_NOTIFICATIONS)`.
+        // Report 0 otherwise so the exported surface is identical on every platform,
+        // the same convention as KWX_WEBVIEW_VALUE above.
+#if defined(wxHAS_INOTIFY) || defined(wxHAVE_FSEVENTS_FILE_NOTIFICATIONS)
+        return static_cast<int>(wxFSW_EVENT_UNMOUNT);
+#else
+        return 0;
+#endif
+    }
+    EXPORT int expwxPG_BASE_HEX()
+    {
+        return static_cast<int>(wxPG_BASE_HEX);
+    }
+    EXPORT int expwxPG_PREFIX_NONE()
+    {
+        return static_cast<int>(wxPG_PREFIX_NONE);
+    }
+    EXPORT int expwxTBI_DEFAULT_TYPE()
+    {
+        return static_cast<int>(wxTBI_DEFAULT_TYPE);
+    }
+    EXPORT int expwxTBI_DOCK()
+    {
+        return static_cast<int>(wxTBI_DOCK);
+    }
+    EXPORT int expwxTREE_ITEMSTATE_NEXT()
+    {
+        return wxTREE_ITEMSTATE_NEXT;
+    }
+    EXPORT int expwxTREE_ITEMSTATE_NONE()
+    {
+        return wxTREE_ITEMSTATE_NONE;
+    }
+    // wxCROSS_CURSOR expands to wxStockGDI::GetCursor(wxStockGDI::CURSOR_CROSS), i.e. a
+    // shared stock cursor, not an integer.  Exported as a borrowed pointer exactly like
+    // expwxSTANDARD_CURSOR so a port can pass it to wxWindow_SetCursor.
+    EXPORT const wxCursor* expwxCROSS_CURSOR()
+    {
+        return wxCROSS_CURSOR;
     }
 }

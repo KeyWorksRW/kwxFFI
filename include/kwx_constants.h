@@ -3,6 +3,9 @@
 #include "kwx_types.h"
 // WXFFI_EXPORT is used by the constant declarations further down.
 #include "kwx_def.h"
+// The integer constants `kwxgen surface-gen` emits from the wx headers (plan Phase 4).
+// Generated -- never edit by hand.
+#include "gen/kwx_defs_gen.h"
 
 TClass(wxAcceleratorTable) Null_AcceleratorTable();
 TClass(wxBitmap) Null_Bitmap();

@@ -389,9 +389,10 @@ extern "C"
         return self->Close();
     }
 
-    EXPORT int wxTempFileOutputStream_GetLength(wxTempFileOutputStream* self)
+    // wxFileOffset is 64 bits; the base class export (wxStreamBase_GetLength) is TInt64 too.
+    EXPORT int64_t wxTempFileOutputStream_GetLength(wxTempFileOutputStream* self)
     {
-        return static_cast<int>(self->GetLength());
+        return static_cast<int64_t>(self->GetLength());
     }
 
     EXPORT int wxTempFileOutputStream_IsSeekable(wxTempFileOutputStream* self)

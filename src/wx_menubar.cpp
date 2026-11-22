@@ -122,9 +122,9 @@ extern "C"
         return result;
     }
 
-    EXPORT void wxMenuBar_Enable(wxMenuBar* self, bool enable)
+    EXPORT int wxMenuBar_Enable(wxMenuBar* self, bool enable)
     {
-        self->Enable(enable);
+        return self->Enable(enable) ? 1 : 0;
     }
 
     EXPORT void wxMenuBar_SetLabel(wxMenuBar* self, wxString* str)

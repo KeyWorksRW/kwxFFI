@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 static int failure_count = 0;
@@ -85,6 +86,44 @@ static int failure_count = 0;
     return std::ranges::find(symbols, symbol) != symbols.end();
 }
 
+// True when mixin_map lists `mixin` among the mixins of `consumer`.
+[[nodiscard]] static bool
+    HasMixin(const std::unordered_map<std::string, std::vector<std::string>>& mixin_map,
+             const std::string& consumer, const std::string& mixin)
+{
+    const std::unordered_map<std::string, std::vector<std::string>>::const_iterator entry =
+        mixin_map.find(consumer);
+    if (entry == mixin_map.end())
+    {
+        return false;
+    }
+    return std::ranges::find(entry->second, mixin) != entry->second.end();
+}
+
+// BuildMixinMap silently skips a mixin or consumer the model does not carry, so a link
+// whose either side failed to parse would vanish without a test noticing. Assert that
+// every name actually present in the built map resolves to a parsed class.
+static void CheckMixinMapTargets(const ClassParseResult& result)
+{
+    for (const auto& [consumer, mixins]: result.mixin_map)
+    {
+        if (FindClass(result.classes, consumer) == nullptr)
+        {
+            std::cerr << "FAIL mixin_map consumer is not a parsed class: " << consumer << "\n";
+            ++failure_count;
+        }
+        for (const std::string& mixin: mixins)
+        {
+            if (FindClass(result.classes, mixin) == nullptr)
+            {
+                std::cerr << "FAIL mixin_map mixin is not a parsed class: " << mixin
+                          << " (consumer " << consumer << ")\n";
+                ++failure_count;
+            }
+        }
+    }
+}
+
 static void TestConstantsParser(const std::filesystem::path& fixture_path)
 {
     const ConstantsFileResult result = ParseConstants(fixture_path);
@@ -131,6 +170,50 @@ static void TestClassParser(const std::filesystem::path& fixture_path)
         CHECK_EQ(guarded_class->name, std::string("wxGuardedClass"));
         CHECK(!guarded_class->methods.empty());
     }
+}
+
+// BuildMixinMap (class_parser.cpp) is a hand-maintained table, so the parse of the real
+// kwx_classes.h must carry every link it declares. Each link is asserted on its own line
+// by name, so dropping one fails exactly that line. The total is deliberately not
+// asserted: a new link must not break this test.
+static void TestMixinMap(const std::filesystem::path& fixture_dir)
+{
+    const std::filesystem::path repo_root = fixture_dir / ".." / "..";
+    const ClassParseResult result = ParseClasses(repo_root / "include" / "kwx_classes.h");
+
+    // wxTextEntry consumers.
+    CHECK((HasMixin(result.mixin_map, "wxTextCtrl", "wxTextEntry")));
+    CHECK((HasMixin(result.mixin_map, "wxComboBox", "wxTextEntry")));
+    CHECK((HasMixin(result.mixin_map, "wxSearchCtrl", "wxTextEntry")));
+    CHECK((HasMixin(result.mixin_map, "wxBitmapComboBox", "wxTextEntry")));
+    CHECK((HasMixin(result.mixin_map, "wxComboCtrl", "wxTextEntry")));
+    CHECK((HasMixin(result.mixin_map, "wxRichTextCtrl", "wxTextEntry")));
+    CHECK((HasMixin(result.mixin_map, "wxStyledTextCtrl", "wxTextEntry")));
+
+    // wxItemContainerImmutable is implemented by the radio box only.
+    CHECK((HasMixin(result.mixin_map, "wxRadioBox", "wxItemContainerImmutable")));
+
+    // wxItemContainer consumers.
+    CHECK((HasMixin(result.mixin_map, "wxListBox", "wxItemContainer")));
+    CHECK((HasMixin(result.mixin_map, "wxChoice", "wxItemContainer")));
+    CHECK((HasMixin(result.mixin_map, "wxCheckListBox", "wxItemContainer")));
+    CHECK((HasMixin(result.mixin_map, "wxComboBox", "wxItemContainer")));
+    CHECK((HasMixin(result.mixin_map, "wxBitmapComboBox", "wxItemContainer")));
+    CHECK((HasMixin(result.mixin_map, "wxControlWithItems", "wxItemContainer")));
+
+    // wxComboPopup consumers, including the two kwx popup classes.
+    CHECK((HasMixin(result.mixin_map, "wxListView", "wxComboPopup")));
+    CHECK((HasMixin(result.mixin_map, "wxTreeCtrl", "wxComboPopup")));
+    CHECK((HasMixin(result.mixin_map, "kwxListViewComboPopup", "wxComboPopup")));
+    CHECK((HasMixin(result.mixin_map, "kwxTreeCtrlComboPopup", "wxComboPopup")));
+
+    // wxPropertyGridInterface consumers.
+    CHECK((HasMixin(result.mixin_map, "wxPropertyGrid", "wxPropertyGridInterface")));
+    CHECK((HasMixin(result.mixin_map, "wxPropertyGridManager", "wxPropertyGridInterface")));
+    CHECK((HasMixin(result.mixin_map, "wxPropertyGridPage", "wxPropertyGridInterface")));
+
+    // No link may name a class the model does not contain.
+    CheckMixinMapTargets(result);
 }
 
 static void TestProfileFilter()
@@ -292,6 +375,7 @@ int main(int argc, char** argv)
 
     TestConstantsParser(fixture_dir / "guard_constants.h");
     TestClassParser(fixture_dir / "guard_classes.h");
+    TestMixinMap(fixture_dir);
     TestProfileFilter();
     TestDuplicateRemoval();
     TestExportSymbols();

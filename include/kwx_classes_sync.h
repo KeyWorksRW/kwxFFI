@@ -332,7 +332,7 @@ void wxGenericDirCtrl_SetPath(TSelf(wxGenericDirCtrl) pObject, TClass(wxString) 
 void wxGenericDirCtrl_ShowHidden(TSelf(wxGenericDirCtrl) pObject, TBool show);
 void wxGenericDirCtrl_UnselectAll(TSelf(wxGenericDirCtrl) pObject);
 
-TClassDef(wxGenericDragImage) TClass(wxGenericDragImage)
+TClassDefExtend(wxGenericDragImage, wxObject) TClass(wxGenericDragImage)
     wxGenericDragImage_Create(TClass(wxCursor) cursor);
 TBool wxGenericDragImage_DoDrawImage(TSelf(wxGenericDragImage) pObject, TClass(wxDC) dc, int x,
                                      int y);
@@ -358,11 +358,12 @@ TClassDef(wxGLContext) TClass(wxGLContext)
 TClass(wxGLContext) wxGLContext_CreateFromNull(TClass(wxGLCanvas) win);
 TBool wxGLContext_SetCurrent(TSelf(wxGLContext) pObject, TClass(wxGLCanvas) win);
 
-TClassDef(wxGraphicsBrush) TClass(wxGraphicsBrush) wxGraphicsBrush_Create();
+TClassDefExtend(wxGraphicsBrush, wxGraphicsObject) TClass(wxGraphicsBrush) wxGraphicsBrush_Create();
 void wxGraphicsBrush_Delete(TSelf(wxGraphicsBrush) pObject);
 
-TClassDef(wxGraphicsContext) void wxGraphicsContext_Clip(TSelf(wxGraphicsContext) pObject,
-                                                         TClass(wxRegion) region);
+TClassDefExtend(wxGraphicsContext,
+                wxGraphicsObject) void wxGraphicsContext_Clip(TSelf(wxGraphicsContext) pObject,
+                                                              TClass(wxRegion) region);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void wxGraphicsContext_BeginLayer(TSelf(wxGraphicsContext) pObject, double opacity);
 // A wxGraphics* object created from a context or a renderer is caller-owned — release it with
@@ -484,11 +485,12 @@ void wxGraphicsContext_StrokeLinesStartAndEnd(TSelf(wxGraphicsContext) pObject, 
 void wxGraphicsContext_StrokePath(TSelf(wxGraphicsContext) pObject, TClass(wxGraphicsPath) path);
 void wxGraphicsContext_Translate(TSelf(wxGraphicsContext) pObject, double dx, double dy);
 
-TClassDef(wxGraphicsFont) TClass(wxGraphicsFont) wxGraphicsFont_Create();
+TClassDefExtend(wxGraphicsFont, wxGraphicsObject) TClass(wxGraphicsFont) wxGraphicsFont_Create();
 void wxGraphicsFont_Delete(TSelf(wxGraphicsFont) pObject);
 
-TClassDef(wxGraphicsMatrix) void wxGraphicsMatrix_Concat(TSelf(wxGraphicsMatrix) pObject,
-                                                         TClass(wxGraphicsMatrix) matrix);
+TClassDefExtend(wxGraphicsMatrix,
+                wxGraphicsObject) void wxGraphicsMatrix_Concat(TSelf(wxGraphicsMatrix) pObject,
+                                                               TClass(wxGraphicsMatrix) matrix);
 TClass(wxGraphicsMatrix) wxGraphicsMatrix_Create();
 void wxGraphicsMatrix_Delete(TSelf(wxGraphicsMatrix) pObject);
 void wxGraphicsMatrix_Get(TSelf(wxGraphicsMatrix) pObject, TDoubleOut a, TDoubleOut b, TDoubleOut c,
@@ -507,7 +509,7 @@ void wxGraphicsMatrix_TransformPoint(TSelf(wxGraphicsMatrix) pObject, TDoubleInO
                                      TDoubleInOut y);
 void wxGraphicsMatrix_Translate(TSelf(wxGraphicsMatrix) pObject, double dx, double dy);
 
-TClassDef(wxGraphicsObject) TClass(wxGraphicsObject) wxGraphicsObject_Create();
+TClassDefExtend(wxGraphicsObject, wxObject) TClass(wxGraphicsObject) wxGraphicsObject_Create();
 void wxGraphicsObject_Delete(TSelf(wxGraphicsObject) pObject);
 TClass(wxGraphicsRenderer) wxGraphicsObject_GetRenderer(TSelf(wxGraphicsObject) pObject);
 TBool wxGraphicsObject_IsNull(TSelf(wxGraphicsObject) pObject);
@@ -517,9 +519,11 @@ TClassDefExtend(wxGraphicsBitmap, wxGraphicsObject)
     // _CreateBitmapFromImage) allocate a new wxGraphicsBitmap, so the caller owns it.
     void wxGraphicsBitmap_Delete(TSelf(wxGraphicsBitmap) pObject);
 
-TClassDef(wxGraphicsPath) void wxGraphicsPath_AddArc(TSelf(wxGraphicsPath) pObject, double x,
-                                                     double y, double r, double startAngle,
-                                                     double endAngle, TBool clockwise);
+TClassDefExtend(wxGraphicsPath,
+                wxGraphicsObject) void wxGraphicsPath_AddArc(TSelf(wxGraphicsPath) pObject,
+                                                             double x, double y, double r,
+                                                             double startAngle, double endAngle,
+                                                             TBool clockwise);
 void wxGraphicsPath_AddArcToPoint(TSelf(wxGraphicsPath) pObject, double x1, double y1, double x2,
                                   double y2, double r);
 void wxGraphicsPath_AddCircle(TSelf(wxGraphicsPath) pObject, double x, double y, double r);
@@ -546,7 +550,7 @@ void wxGraphicsPath_MoveToPoint(TSelf(wxGraphicsPath) pObject, double x, double 
 void wxGraphicsPath_Transform(TSelf(wxGraphicsPath) pObject, TClass(wxGraphicsMatrix) matrix);
 void wxGraphicsPath_UnGetNativePath(TSelf(wxGraphicsPath) pObject, void* nativePath);
 
-TClassDef(wxGraphicsPen) TClass(wxGraphicsPen) wxGraphicsPen_Create();
+TClassDefExtend(wxGraphicsPen, wxGraphicsObject) TClass(wxGraphicsPen) wxGraphicsPen_Create();
 void wxGraphicsPen_Delete(TSelf(wxGraphicsPen) pObject);
 
 TClassDef(wxGraphicsGradientStops) TClass(wxGraphicsGradientStops)
@@ -830,7 +834,8 @@ int wxInputSinkEvent_LastRead(TSelf(wxInputSinkEvent) pObject);
 
 TClassDef(wxInputStream) TBool wxInputStream_CanRead(TSelf(wxInputStream) pObject);
 
-TClassDef(wxIPaddress) TBool wxIPaddress_AnyAddress(TSelf(wxIPaddress) pObject);
+TClassDefExtend(wxIPaddress, wxSockAddress) TBool
+    wxIPaddress_AnyAddress(TSelf(wxIPaddress) pObject);
 TClass(wxString) wxIPaddress_Hostname(TSelf(wxIPaddress) pObject);
 TBool wxIPaddress_HostnameSet(TSelf(wxIPaddress) pObject, TClass(wxString) hostname);
 TClass(wxString) wxIPaddress_IPAddress(TSelf(wxIPaddress) pObject);
@@ -840,7 +845,7 @@ unsigned short wxIPaddress_Service(TSelf(wxIPaddress) pObject);
 TBool wxIPaddress_ServiceSet(TSelf(wxIPaddress) pObject, TClass(wxString) service);
 TBool wxIPaddress_ServiceSetPort(TSelf(wxIPaddress) pObject, unsigned short service);
 
-TClassDef(wxIPV4address) TClass(wxIPV4address) wxIPV4address_Create();
+TClassDefExtend(wxIPV4address, wxSockAddress) TClass(wxIPV4address) wxIPV4address_Create();
 void wxIPV4address_Delete(TSelf(wxIPV4address) pObject);
 
 TClassDef(wxListCtrl) void wxListCtrl_AssignImageList(TSelf(wxListCtrl) pObject,
@@ -854,7 +859,7 @@ TBool wxListCtrl_SortItems2(TSelf(wxListCtrl) pObject, TClass(wxClosure) closure
 TClassDef(wxListEvent) int wxListEvent_GetCacheFrom(TSelf(wxListEvent) pObject);
 int wxListEvent_GetCacheTo(TSelf(wxListEvent) pObject);
 
-TClassDef(wxMediaCtrl) TClass(wxMediaCtrl)
+TClassDefExtend(wxMediaCtrl, wxControl) TClass(wxMediaCtrl)
     wxMediaCtrl_Create(void* parent, int id, TClass(wxString) fileName, int x, int y, int width,
                        int height, long style, TClass(wxString) szBackend, TClass(wxString) name);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
@@ -931,6 +936,10 @@ TClassDef(wxObject) void wxObject_Delete(TSelf(wxObject) pObject);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 TBool wxObject_IsSameAs(TSelf(wxObject) pObject, TClass(wxObject) o);
 TClass(wxClassInfo) wxObject_GetClassInfo(TSelf(wxObject) pObject);
+// wxObject::UnShare() detaches a copy-on-write object from its shared reference data.  Every
+// wxObject-derived class inherits the declaration, so one export on the root covers them all
+// (the derived blocks do not repeat it).
+void wxObject_UnShare(TSelf(wxObject) pObject);
 TClass(wxClosure) wxObject_GetClientClosure(TSelf(wxObject) pObject);
 TBool wxObject_IsKindOf(TSelf(wxObject) pObject, TClass(wxClassInfo) classInfo);
 TBool wxObject_IsScrolledWindow(TSelf(wxObject) pObject);
@@ -1018,6 +1027,10 @@ void wxPrintout_GetPPIPrinter(void* pObject, TPointOut(x, y));
 void wxPrintout_GetPPIScreen(void* pObject, TPointOut(x, y));
 TClass(wxString) wxPrintout_GetTitle(void* pObject);
 TBool wxPrintout_IsPreview(TSelf(wxPrintout) pObject);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// The sample overrides OnBeginDocument and calls wxPrintout::OnBeginDocument.
+// Qualified, so the kwxPrintout override (which also runs the callback) is bypassed.
+TBool wxPrintout_OnBeginDocument(TSelf(wxPrintout) pObject, int startPage, int endPage);
 void wxPrintout_SetDC(void* pObject, void* dc);
 void wxPrintout_SetPageSizeMM(void* pObject, int width, int height);
 void wxPrintout_SetPageSizePixels(void* pObject, int width, int height);
@@ -1153,7 +1166,8 @@ void wxSound_Stop(TSelf(wxSound) pObject);
 
 TClassDef(wxStreamBase) void wxStreamBase_Delete(TSelf(wxStreamBase) pObject);
 
-TClassDef(wxStyledTextCtrl) void wxStyledTextCtrl_AddRefDocument(void* pObject, void* docPointer);
+TClassDefExtend(wxStyledTextCtrl, wxControl) void wxStyledTextCtrl_AddRefDocument(void* pObject,
+                                                                                  void* docPointer);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void wxStyledTextCtrl_AnnotationClearAll(TSelf(wxStyledTextCtrl) pObject);
 TClass(wxString) wxStyledTextCtrl_AnnotationGetText(TSelf(wxStyledTextCtrl) pObject, int line);
@@ -1534,7 +1548,7 @@ void wxStyledTextCtrl_WordPartRight(void* pObject);
 void wxStyledTextCtrl_WordPartRightExtend(void* pObject);
 int wxStyledTextCtrl_WordStartPosition(void* pObject, int pos, TBool onlyWordCharacters);
 
-TClassDef(wxStyledTextEvent) void* wxStyledTextEvent_Clone(void* pObject);
+TClassDefExtend(wxStyledTextEvent, wxCommandEvent) void* wxStyledTextEvent_Clone(void* pObject);
 TBool wxStyledTextEvent_GetAlt(void* pObject);
 TBool wxStyledTextEvent_GetControl(void* pObject);
 TBool wxStyledTextEvent_GetDragAllowMove(void* pObject);
@@ -1700,7 +1714,7 @@ int wxVideoMode_GetWidth(TSelf(wxVideoMode) pObject);
 TBool wxVideoMode_IsOk(TSelf(wxVideoMode) pObject);
 TBool wxVideoMode_Matches(TSelf(wxVideoMode) pObject, TClass(wxVideoMode) other);
 
-TClassDefExtend(wxVListBox, wxVScrolledWindow) void wxVListBox_Clear(TSelf(wxVListBox) pObject);
+TClassDefExtend(wxVListBox, wxVScrolledCanvas) void wxVListBox_Clear(TSelf(wxVListBox) pObject);
 TBool wxVListBox_Create(TSelf(wxVListBox) pObject, TClass(wxWindow) parent, int id, int x, int y,
                         int width, int height, long style, TClass(wxString) name);
 TBool wxVListBox_DeselectAll(TSelf(wxVListBox) pObject);
@@ -1843,3 +1857,45 @@ TClass(wxString) wxGetTextFromUserEx(TString message, TString caption, TString d
 int wxIsDefined(TString name);
 int wxVersionNumber();
 TClass(wxString) wxVersionString();
+
+// ---------------------------------------------------------------------------
+// R7 model hierarchy corrections
+// ---------------------------------------------------------------------------
+// Seven classes exist in the model only as hierarchy links: no member is wrapped on them, but
+// the derived class's inherited declarations are measured against the chain, so the link has
+// to name the real base. A template base is never declared (see the wxTreeCtrlBase and
+// wxVListBox notes in the R7 report); the non-template base is linked instead.
+//
+// wxPageSetupDialogBase : public wxDialog          (wx/printdlg.h:76)
+// wxAppTraitsBase                                  (wx/apptrait.h:38)
+// wxGUIAppTraitsBase : public wxAppTraits          (wx/apptrait.h:254)
+// wxAuiDockCoords                                  (wx/aui/framemanager.h:158)
+// wxDynamicObject : public wxObject                 (wx/xti2.h:24)
+// wxVScrolledCanvas : public wxVScrolled<wxWindow>  (wx/vscroll.h:638)
+//
+// The next block re-states the parent of a class whose block is emitted by surface-gen
+// (`include/gen/kwx_gen_classes.h`). This header is parsed after the generated one, so the
+// final declaration wins.
+//
+// wxTreeCtrlBase : public wxSystemThemedControl<wxControl>, public wxWithImages
+//                                                  (wx/treectrl.h:35-36)
+//   wxSystemThemedControl<C> : public C, public wxSystemThemedControlBase
+//                                                  (wx/systhemectrl.h:63-65)
+//   A template is never declared, so the link names the non-template companion
+//   class wxSystemThemedControlBase; the C base is the mixin's template argument and
+//   is left to BuildMixinMap.
+TClassDefExtend(wxPageSetupDialogBase, wxDialog)
+
+    TClassDef(wxAppTraitsBase)
+
+        TClassDefExtend(wxGUIAppTraitsBase, wxAppTraits)
+
+            TClassDef(wxAuiDockCoords)
+
+                TClassDef(wxSystemThemedControlBase)
+
+                    TClassDefExtend(wxVScrolledCanvas, wxWindow)
+
+                        TClassDefExtend(wxTreeCtrlBase, wxSystemThemedControlBase)
+
+                            TClassDefExtend(wxDynamicObject, wxObject)

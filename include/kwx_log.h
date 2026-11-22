@@ -50,6 +50,24 @@ int wxLog_GetComponentLevel(TClass(wxString) component);
 void wxLog_SetComponentLevel(TClass(wxString) component, int level);
 TBool wxLog_IsLevelEnabled(int level, TClass(wxString) component);
 
+// ---- Phase 6 W0 round 4: the remaining public members of wxLog ----
+// LogText() is the public one-line entry point of a log target (it formats nothing; the
+// caller supplies the finished text, matching docs/expressiveness.md §8).  Every wxLog
+// subclass inherits it, so one export covers the whole family.
+void wxLog_LogText(TSelf(wxLog) pObject, TClass(wxString) msg);
+// The tracing and repetition statics.  They take no receiver, so every backend emits them at
+// module scope (lang_common.h IsStaticClassFunction).
+void wxLog_DoCreateOnDemand();
+void wxLog_ClearTraceMasks();
+// Returns the process-wide static mask list; wxWidgets owns it, never delete it.
+TClass(wxArrayString) wxLog_GetTraceMasks();
+TBool wxLog_GetRepetitionCounting();
+void wxLog_SetRepetitionCounting(TBool repet_counting);
+// Both write the formatted stamp into a wxString the caller owns, exactly as the C++
+// signature declares; they are the fixed-arity companions of wxLog_GetTimestamp().
+void wxLog_TimeStamp(TClass(wxString) str);
+void wxLog_TimeStampMS(TClass(wxString) str, TInt64 msec);
+
 // The parent is already set by the wxLogChain block in kwx_classes.h; a parentless
 // TClassDef block adds methods without replacing it.
 TClassDef(wxLogChain) void wxLogChain_DetachOldLog(TSelf(wxLogChain) pObject);
@@ -57,9 +75,17 @@ TClassDef(wxLogChain) void wxLogChain_DetachOldLog(TSelf(wxLogChain) pObject);
 TClassDefExtend(wxLogInterposer, wxLogChain) TClass(wxLogInterposer) wxLogInterposer_Create();
 void wxLogInterposer_Delete(TSelf(wxLogInterposer) pObject);
 
+// wxLogInterposerTemp is a wxLogInterposer that installs itself as the active target for the
+// duration of the constructor argument.  It forwards the whole wxLogChain surface, so it only
+// needs its own factory and destructor here.
+TClassDefExtend(wxLogInterposerTemp, wxLogInterposer) TClass(wxLogInterposerTemp)
+    wxLogInterposerTemp_Create();
+void wxLogInterposerTemp_Delete(TSelf(wxLogInterposerTemp) pObject);
+
 TClassDefExtend(wxLogBuffer, wxLog) TClass(wxLogBuffer) wxLogBuffer_Create();
 TClass(wxString) wxLogBuffer_GetBuffer(TSelf(wxLogBuffer) pObject);
 void wxLogBuffer_Flush(TSelf(wxLogBuffer) pObject);
+void wxLogBuffer_Clear(TSelf(wxLogBuffer) pObject);
 void wxLogBuffer_Delete(TSelf(wxLogBuffer) pObject);
 
 TClassDefExtend(wxLogGui, wxLog) TClass(wxLogGui) wxLogGui_Create();
@@ -111,6 +137,13 @@ TClass(wxString) wxLogRecordInfo_GetComponent(TSelf(wxLogRecordInfo) pObject);
 TInt64 wxLogRecordInfo_GetTimestamp(TSelf(wxLogRecordInfo) pObject);
 int wxLogRecordInfo_GetLevel(TSelf(wxLogRecordInfo) pObject);
 TClass(wxString) wxLogRecordInfo_GetMask(TSelf(wxLogRecordInfo) pObject);
+// The record-context map.  StoreValue() stores a string value under a "wx."-prefixed key and
+// GetStrValue() reads one back, writing through the caller's wxString and returning the C++
+// success flag.  A record handed to a log target is writable by that target.
+void wxLogRecordInfo_StoreValue(TSelf(wxLogRecordInfo) pObject, TClass(wxString) key,
+                                TClass(wxString) value);
+TBool wxLogRecordInfo_GetStrValue(TSelf(wxLogRecordInfo) pObject, TClass(wxString) key,
+                                  TClass(wxString) value);
 
 // Prints text to the current output, equivalent to wxPrintf("%s", text).  The C
 // ABI cannot express wxPrintf's variadic arguments, so callers format the text
@@ -148,6 +181,18 @@ void kwxMessageOutputReset();
 // wxWidgets; do not keep a wrapper to the previous target, it is deleted here.
 void kwxLogUseStderr();
 
+// Assert behaviour control for behaviour probes (tests/checks/_probe_child.py).
+// mode 0 = wxWidgets default (interactive dialog -- never use from a probe),
+// mode 1 = record and return (no dialog, no trap, no abort),
+// mode 2 = disabled (assert conditions are not evaluated).
+void expSetAssertMode(int mode);
+// Newline-joined lines recorded since the previous call, then the buffer is
+// cleared. Returns null when nothing was recorded. Free with wxCFree().
+TString expTakeAssertReport();
+// Fires one controlled wxASSERT_MSG(false, ...) so a probe can prove the
+// recorder is installed before it runs real cases.
+void expTriggerAssertForTest();
+
 // Redirects wxLog into a text control for the lifetime of one window, exactly like the
 // wxWidgets event sample:
 //     m_logOld = wxLog::SetActiveTarget(new wxLogTextCtrl(text));
@@ -165,3 +210,24 @@ void kwxLogUseStderr();
 // so these must stay free functions.
 void* kwxLogRedirectToTextCtrl(TClass(wxTextCtrl) text);
 void kwxLogRestoreActiveTarget(void* previous);
+
+// ---- Phase 6 W0 round 4: the plain callable forms of the wxLog* macros ----
+// wx/log.h defines wxLogError() and its siblings as *macros* that build a variadic wxLogger
+// chain; the exported functions below take the already-formatted text and hand it to
+// wxLog::OnLog at the same level, which is what the macro eventually does.  Variadic formatting
+// does not cross a C ABI (docs/expressiveness.md §8), so the caller formats.  wxLogVerbose also
+// honours the verbose flag, wxLogSysError stores the current system error code in the record
+// (wxLOG_KEY_SYS_ERROR_CODE) and wxLogStatusFrame stores the frame (wxLOG_KEY_FRAME), so a log
+// target sees the record the macro would have produced.  wxLogFatalError aborts the process
+// exactly like the macro.
+void wxLogError(TClass(wxString) msg);
+void wxLogWarning(TClass(wxString) msg);
+void wxLogMessage(TClass(wxString) msg);
+void wxLogInfo(TClass(wxString) msg);
+void wxLogVerbose(TClass(wxString) msg);
+void wxLogSysError(TClass(wxString) msg);
+// The wxLogSysError(err, format, ...) overload: an explicit error code instead of the last one.
+void wxLogSysErrorCode(unsigned long error_code, TClass(wxString) msg);
+void wxLogStatus(TClass(wxString) msg);
+void wxLogStatusFrame(TClass(wxFrame) frame, TClass(wxString) msg);
+void wxLogFatalError(TClass(wxString) msg);

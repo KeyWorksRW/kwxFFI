@@ -230,9 +230,9 @@ extern "C"
         return (void*) self->FindToolForPosition((wxCoord) x, (wxCoord) y);
     }
 
-    EXPORT void* wxToolBar_FindById(wxToolBar* self, int id)
+    EXPORT wxToolBarToolBase* wxToolBar_FindById(wxToolBar* self, int id)
     {
-        return (void*) self->FindById(id);
+        return self->FindById(id);
     }
 
     EXPORT int wxToolBar_GetToolPos(wxToolBar* self, int id)
@@ -302,7 +302,7 @@ extern "C"
         return self->GetDirection();
     }
 
-    EXPORT void* wxToolBar_GetToolByPos(wxToolBar* self, int pos)
+    EXPORT wxToolBarToolBase* wxToolBar_GetToolByPos(wxToolBar* self, int pos)
     {
         return self->GetToolByPos(pos);
     }

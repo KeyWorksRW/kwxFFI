@@ -132,3 +132,128 @@ TClass(wxString) wxWebViewHandler_GetName(TSelf(wxWebViewHandler) pObject);
 TClassDefExtend(wxWebView, wxControl) void wxWebView_RegisterHandler(TSelf(wxWebView) pObject,
                                                                      TClass(wxWebViewHandler)
                                                                          handler);
+
+// ---------------------------------------------------------------------------
+// W3 ribbon family (round 7) — the remaining public members of the six ribbon
+// controls, the art-provider metric surface and the XRC ribbon handler.
+// The keyboard-navigation virtuals are wxRibbonControl's, overridden by the
+// controls that hold focusable items (wxRibbonButtonBar, wxRibbonGallery,
+// wxRibbonPanel, wxRibbonToolBar); wxRibbonPage inherits the base defaults.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxRibbonBar, wxRibbonControl) TBool
+    wxRibbonBar_AreKeyTipsShown(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_ShowKeyTips(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_HideKeyTips(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_SetKeyTipsTriggerKey(TSelf(wxRibbonBar) pObject, int key_code, int modifiers);
+void wxRibbonBar_AddKeyTipsTriggerKey(TSelf(wxRibbonBar) pObject, int key_code, int modifiers);
+void wxRibbonBar_ClearKeyTipsTriggerKeys(TSelf(wxRibbonBar) pObject);
+int wxRibbonBar_GetDisplayMode(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_HidePanels(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_IsPageShown(TSelf(wxRibbonBar) pObject, size_t page);
+TBool wxRibbonBar_IsPageHighlighted(TSelf(wxRibbonBar) pObject, size_t page);
+void wxRibbonBar_RemovePageHighlight(TSelf(wxRibbonBar) pObject, size_t page);
+// Additive alias for the existing wxRibbonBar_SetActivePage_ByIndex: kwxgen's inventory pairs an
+// export with a declaration only when the suffix starts in upper case, so this spelling is what
+// makes the size_t overload visible as wrapped. Both export names stay; neither signature moves.
+TBool wxRibbonBar_SetActivePageIndex(TSelf(wxRibbonBar) pObject, size_t page);
+void wxRibbonBar_ShowBackstage(TSelf(wxRibbonBar) pObject, TBool show);
+TBool wxRibbonBar_IsBackstageShown(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_StyleBackstageTab(TSelf(wxRibbonBar) pObject, TBool style);
+TBool wxRibbonBar_IsBackstageTabStyled(TSelf(wxRibbonBar) pObject);
+TClassOwned(wxColour) wxRibbonBar_GetBackstageTabColour(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_UpdateBackstageColours(TSelf(wxRibbonBar) pObject);
+TClass(wxRibbonPage) wxRibbonBar_GetBackstagePage(TSelf(wxRibbonBar) pObject);
+// Both parameters of SetBackstage and the page of SetBackstagePage are modelled classes, so the
+// pointers cross as TClass handles even though the inventory's C-shape heuristic calls a
+// pointer-to-class parameter non-portable.
+void wxRibbonBar_SetBackstagePage(TSelf(wxRibbonBar) pObject, TClass(wxRibbonPage) page);
+void wxRibbonBar_SetBackstage(TSelf(wxRibbonBar) pObject, TClass(wxBackstage) backstage,
+                              TClass(wxWindow) content);
+TBool wxRibbonBar_IsToggleButtonHovered(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_IsHelpButtonHovered(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_IsTabRowFocused(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_HideIfExpanded(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_HasFocusableItems(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_FocusFirstItem(TSelf(wxRibbonBar) pObject);
+TBool wxRibbonBar_FocusLastItem(TSelf(wxRibbonBar) pObject);
+void wxRibbonBar_ClearFocusedItem(TSelf(wxRibbonBar) pObject);
+
+TClassDefExtend(wxRibbonPage, wxRibbonControl) TClassOwned(wxBitmap)
+    wxRibbonPage_GetIcon(TSelf(wxRibbonPage) pObject);
+TClassOwned(wxBitmapBundle) wxRibbonPage_GetIconBundle(TSelf(wxRibbonPage) pObject);
+int wxRibbonPage_GetMajorAxis(TSelf(wxRibbonPage) pObject);
+TBool wxRibbonPage_ScrollSections(TSelf(wxRibbonPage) pObject, int sections);
+void wxRibbonPage_HideIfExpanded(TSelf(wxRibbonPage) pObject);
+TBool wxRibbonPage_HasFocusableItems(TSelf(wxRibbonPage) pObject);
+TBool wxRibbonPage_FocusFirstItem(TSelf(wxRibbonPage) pObject);
+TBool wxRibbonPage_FocusLastItem(TSelf(wxRibbonPage) pObject);
+void wxRibbonPage_ClearFocusedItem(TSelf(wxRibbonPage) pObject);
+
+TClassDefExtend(wxRibbonPanel, wxRibbonControl) TClass(wxRibbonPanel)
+    wxRibbonPanel_GetExpandedDummy(TSelf(wxRibbonPanel) pObject);
+TClass(wxRibbonPanel) wxRibbonPanel_GetExpandedPanel(TSelf(wxRibbonPanel) pObject);
+long wxRibbonPanel_GetFlags(TSelf(wxRibbonPanel) pObject);
+void wxRibbonPanel_HideIfExpanded(TSelf(wxRibbonPanel) pObject);
+TBool wxRibbonPanel_HasExtButton(TSelf(wxRibbonPanel) pObject);
+void wxRibbonPanel_SetKeyTip(TSelf(wxRibbonPanel) pObject, TClass(wxString) keytip);
+TString wxRibbonPanel_GetKeyTip(TSelf(wxRibbonPanel) pObject);
+TString wxRibbonPanel_GetExtButtonKeyTip(TSelf(wxRibbonPanel) pObject);
+void wxRibbonPanel_GetExtButtonRect(TSelf(wxRibbonPanel) pObject, TRectOut(x, y, width, height));
+TClassOwned(wxBitmap) wxRibbonPanel_GetMinimisedIcon(TSelf(wxRibbonPanel) pObject);
+TClassOwned(wxBitmapBundle) wxRibbonPanel_GetMinimisedIconBundle(TSelf(wxRibbonPanel) pObject);
+TBool wxRibbonPanel_HasFocusableItems(TSelf(wxRibbonPanel) pObject);
+TBool wxRibbonPanel_FocusFirstItem(TSelf(wxRibbonPanel) pObject);
+TBool wxRibbonPanel_FocusLastItem(TSelf(wxRibbonPanel) pObject);
+void wxRibbonPanel_ClearFocusedItem(TSelf(wxRibbonPanel) pObject);
+void wxRibbonPanel_ActivateFocusedItem(TSelf(wxRibbonPanel) pObject, TBool dropdown);
+
+TClassDefExtend(wxRibbonGallery, wxRibbonControl) TString
+    wxRibbonGallery_GetKeyTip(TSelf(wxRibbonGallery) pObject);
+TBool wxRibbonGallery_HasFocusableItems(TSelf(wxRibbonGallery) pObject);
+TBool wxRibbonGallery_FocusFirstItem(TSelf(wxRibbonGallery) pObject);
+TBool wxRibbonGallery_FocusLastItem(TSelf(wxRibbonGallery) pObject);
+TBool wxRibbonGallery_FocusNextItem(TSelf(wxRibbonGallery) pObject, TBool forward);
+void wxRibbonGallery_ClearFocusedItem(TSelf(wxRibbonGallery) pObject);
+void wxRibbonGallery_ActivateFocusedItem(TSelf(wxRibbonGallery) pObject, TBool dropdown);
+
+TClassDefExtend(wxRibbonButtonBar, wxRibbonControl) TClassOwned(wxBitmap)
+    wxRibbonButtonBar_GetButtonBitmap(TSelf(wxRibbonButtonBar) pObject, int image_index,
+                                      TBool large);
+TBool wxRibbonButtonBar_GetButtonEnabled(TSelf(wxRibbonButtonBar) pObject, int button_id);
+void wxRibbonButtonBar_GetItemDropdownRect(TSelf(wxRibbonButtonBar) pObject, int button_id,
+                                           TRectOut(x, y, width, height));
+// Additive alias for the existing wxRibbonButtonBar_SetButtonTextMinWidth_String: the suffix the
+// inventory pairs with must start in upper case. Both export names stay.
+void wxRibbonButtonBar_SetButtonTextMinWidthLabel(TSelf(wxRibbonButtonBar) pObject, int button_id,
+                                                  TClass(wxString) label);
+TBool wxRibbonButtonBar_HasFocusableItems(TSelf(wxRibbonButtonBar) pObject);
+TBool wxRibbonButtonBar_FocusFirstItem(TSelf(wxRibbonButtonBar) pObject);
+TBool wxRibbonButtonBar_FocusLastItem(TSelf(wxRibbonButtonBar) pObject);
+TBool wxRibbonButtonBar_FocusNextItem(TSelf(wxRibbonButtonBar) pObject, TBool forward);
+void wxRibbonButtonBar_ClearFocusedItem(TSelf(wxRibbonButtonBar) pObject);
+void wxRibbonButtonBar_ActivateFocusedItem(TSelf(wxRibbonButtonBar) pObject, TBool dropdown);
+
+TClassDefExtend(wxRibbonToolBar,
+                wxRibbonControl) void wxRibbonToolBar_ToggleTool(TSelf(wxRibbonToolBar) pObject,
+                                                                 int tool_id, TBool checked);
+void wxRibbonToolBar_GetToolDropdownRect(TSelf(wxRibbonToolBar) pObject, int tool_id,
+                                         TRectOut(x, y, width, height));
+TBool wxRibbonToolBar_HasFocusableItems(TSelf(wxRibbonToolBar) pObject);
+TBool wxRibbonToolBar_FocusFirstItem(TSelf(wxRibbonToolBar) pObject);
+TBool wxRibbonToolBar_FocusLastItem(TSelf(wxRibbonToolBar) pObject);
+TBool wxRibbonToolBar_FocusNextItem(TSelf(wxRibbonToolBar) pObject, TBool forward);
+void wxRibbonToolBar_ClearFocusedItem(TSelf(wxRibbonToolBar) pObject);
+void wxRibbonToolBar_ActivateFocusedItem(TSelf(wxRibbonToolBar) pObject, TBool dropdown);
+
+// The art-provider metric surface: pure virtual in the base, but every installed provider answers
+// it through the vtable, so a port can read and adjust the metrics a control draws with.
+TClassDef(wxRibbonArtProvider) long wxRibbonArtProvider_GetFlags(TSelf(wxRibbonArtProvider)
+                                                                     pObject);
+int wxRibbonArtProvider_GetMetric(TSelf(wxRibbonArtProvider) pObject, int id);
+void wxRibbonArtProvider_SetFlags(TSelf(wxRibbonArtProvider) pObject, long flags);
+void wxRibbonArtProvider_SetMetric(TSelf(wxRibbonArtProvider) pObject, int id, int new_value);
+void wxRibbonArtProvider_UpdateColoursFromSystem(TSelf(wxRibbonArtProvider) pObject);
+
+TClassDef(wxRibbonXmlHandler) void wxRibbonXmlHandler_AddStyle(TSelf(wxRibbonXmlHandler) pObject,
+                                                               TClass(wxString) name, int value);
+void wxRibbonXmlHandler_AddWindowStyles(TSelf(wxRibbonXmlHandler) pObject);

@@ -385,7 +385,10 @@ struct WrapParam
     const std::vector<TsFFIParam> ffi_params = ExpandParamToTsFFI(param);
     for (const auto& fpar: ffi_params)
     {
-        result.push_back({ fpar.name, TsRuntimeType(fpar.native_type), fpar.name, false });
+        // A parameter named after a reserved word (`arguments` in wxTaskBarJumpListItem's
+        // SetArguments) is a syntax error in a class body, which is always strict mode.
+        const std::string escaped_name = TsEscapeName(fpar.name.empty() ? "value" : fpar.name);
+        result.push_back({ escaped_name, TsRuntimeType(fpar.native_type), escaped_name, false });
     }
     return result;
 }
@@ -442,6 +445,12 @@ static std::set<std::pair<std::string, std::string>> s_registry_return_sites;
 // EmitClassFile() and consumed when that file's import block is written.
 static std::set<std::string> s_registry_return_types;
 static bool s_uses_class_registry = false;
+
+// Per-file: wrapped classes named by a *re-emitted inherited* overload.  A class that
+// re-declares an inherited member under a different C signature repeats the ancestor's
+// signatures as overrides, and those declarations name the ancestor's return type.  No
+// declaration of the class's own names it, so the import block has to learn it from here.
+static std::set<std::string> s_inherited_return_types;
 
 [[nodiscard]] static bool IsDeniedWrappedReturn(const std::string& owner,
                                                 const std::string& returned)
@@ -1904,6 +1913,21 @@ static void EmitOverloadSet(std::ostream& output, const std::string& declared_na
     // must stay visible under the same name.
     for (const auto& overload: overloads)
     {
+        // An inherited declaration's return type has to be imported by the caller's import
+        // block: the class has no declaration of its own that names it.
+        {
+            const std::string& returned = overload.return_type;
+            static constexpr std::string_view NULLABLE_SUFFIX = " | null";
+            std::string core = returned;
+            if (core.ends_with(NULLABLE_SUFFIX))
+            {
+                core.resize(core.size() - NULLABLE_SUFFIX.size());
+            }
+            if (wrapped_classes.contains(core))
+            {
+                s_inherited_return_types.insert(std::move(core));
+            }
+        }
         output << "  override " << resolution.name << "(";
         bool first = true;
         for (const auto& wpar: overload.params)
@@ -4089,6 +4113,7 @@ void TypeScriptEmitter::EmitClassFile(
 {
     // The import block at the end of this function consumes this per-file state.
     s_registry_return_types.clear();
+    s_inherited_return_types.clear();
     s_uses_class_registry = false;
 
     // Find the nearest wrapped ancestor for extends-based inheritance.
@@ -4365,6 +4390,20 @@ void TypeScriptEmitter::EmitClassFile(
     {
         // A class file never imports itself, and the extends target is imported above.
         if (imported_class == cls.name || imported_class == parent_name)
+        {
+            continue;
+        }
+        output << "import { " << imported_class << " } from \"" << TsClassImportPath(imported_class)
+               << "\";\n";
+    }
+    // A re-emitted inherited declaration names its ancestor's wrapped-class return.  A denied
+    // return keeps the type-only import the owning class writes, which the registry loop below
+    // emits.
+    for (const std::string& imported_class: s_inherited_return_types)
+    {
+        if (imported_class == cls.name || imported_class == parent_name ||
+            return_imports.contains(imported_class) ||
+            IsDeniedWrappedReturn(cls.name, imported_class))
         {
             continue;
         }

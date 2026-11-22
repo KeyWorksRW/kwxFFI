@@ -44,4 +44,25 @@ extern "C"
     {
         delete self;
     }
+
+    // GetCredentials() returns wxWebCredentials by value.  It crosses in component form: the
+    // caller owns the wxString and wxSecretValue and each is written through.
+    EXPORT void wxCredentialEntryDialog_GetCredentials(wxCredentialEntryDialog* self,
+                                                       wxString* user_out,
+                                                       wxSecretValue* password_out)
+    {
+        if (self == nullptr)
+        {
+            return;
+        }
+        const wxWebCredentials credentials = self->GetCredentials();
+        if (user_out != nullptr)
+        {
+            *user_out = credentials.GetUser();
+        }
+        if (password_out != nullptr)
+        {
+            *password_out = credentials.GetPassword();
+        }
+    }
 }

@@ -126,4 +126,34 @@ extern "C"
         return false;
 #endif
     }
+
+    // Phase 6 R6: the swap-interval pair wxGLCanvasBase declares (wx/glcanvas.h:280,298) and
+    // wxGLContextBase::IsOK (wx/glcanvas.h:203).
+    EXPORT int wxGLCanvas_GetSwapInterval([[maybe_unused]] wxGLCanvas* pObject)
+    {
+#if wxUSE_GLCANVAS
+        return pObject == nullptr ? 0 : static_cast<int>(pObject->GetSwapInterval());
+#else
+        return 0;
+#endif
+    }
+
+    EXPORT int wxGLCanvas_SetSwapInterval([[maybe_unused]] wxGLCanvas* pObject,
+                                          [[maybe_unused]] int interval)
+    {
+#if wxUSE_GLCANVAS
+        return pObject == nullptr ? 0 : static_cast<int>(pObject->SetSwapInterval(interval));
+#else
+        return 0;
+#endif
+    }
+
+    EXPORT int wxGLContext_IsOK([[maybe_unused]] wxGLContext* pObject)
+    {
+#if wxUSE_GLCANVAS
+        return pObject == nullptr ? 0 : (pObject->IsOK() ? 1 : 0);
+#else
+        return 0;
+#endif
+    }
 }

@@ -388,7 +388,7 @@ public:
     void SetEnterResult(int result) { m_drop_hook.result = result; }
     void SetDragOverResult(int result) { m_drop_hook.result = result; }
 
-    int GetDropResult() const { return m_drop_hook.def; }
+    int GetDropResult() const { return m_drop_hook.result; }
 };
 
 class kwxDragDataObject : public wxDataObjectSimple
@@ -490,7 +490,7 @@ public:
     void SetDragOverResult(int result) { m_drop_hook.result = result; }
     void SetDropTextResult(int result) { m_drop_hook.result = result; }
 
-    int GetDropResult() const { return m_drop_hook.def; }
+    int GetDropResult() const { return m_drop_hook.result; }
     const wxString& GetDropText() const { return m_drop_hook.text; }
 };
 
@@ -570,7 +570,7 @@ public:
     void SetDragOverResult(int result) { m_drop_hook.result = result; }
     void SetDropFilesResult(int result) { m_drop_hook.result = result; }
 
-    int GetDropResult() const { return m_drop_hook.def; }
+    int GetDropResult() const { return m_drop_hook.result; }
     const wxArrayString& GetDropFiles() const { return m_drop_hook.files; }
 };
 
@@ -851,7 +851,7 @@ public:
 
     void* GetPreviewCanvas() { return (void*) m_previewCanvas; }
 
-    void* GetControlBar() { return (void*) m_controlBar; }
+    wxPreviewControlBar* GetControlBar() { return m_controlBar; }
 
     void* GetPrintPreview() { return (void*) m_printPreview; }
 };

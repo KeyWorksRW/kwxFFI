@@ -13,6 +13,8 @@
 #include <wx/dvrenderers.h>
 
 #include <cstdint>
+#include <istream>
+#include <ostream>
 #include <unordered_set>
 
 // The class definitions live in include/kwx_helper_hooks.h; that header now
@@ -43,6 +45,7 @@
 kwxAppConsole::kwxAppConsole(void* pObject) : wxAppConsole()
 {
     m_object = pObject;
+    m_on_init_func = nullptr;
     m_on_cmd_line_parsed_func = nullptr;
     m_on_init_cmd_line_func = nullptr;
     m_on_exit_func = nullptr;
@@ -55,6 +58,15 @@ kwxAppConsole::kwxAppConsole(void* pObject) : wxAppConsole()
     m_on_unhandled_exception_func = nullptr;
     m_rethrow_stored_exception_func = nullptr;
     m_create_traits_func = nullptr;
+}
+
+bool kwxAppConsole::OnInit()
+{
+    if (!m_on_init_func)
+    {
+        return wxAppConsole::OnInit();
+    }
+    return m_on_init_func(m_object) != 0;
 }
 
 bool kwxAppConsole::OnCmdLineParsed(wxCmdLineParser& parser)
@@ -194,9 +206,11 @@ wxAppTraits* kwxAppConsole::CreateTraits()
 kwxApp::kwxApp(void* pObject) : wxApp()
 {
     m_object = pObject;
+    m_on_init_func = nullptr;
     m_on_cmd_line_parsed_func = nullptr;
     m_on_init_cmd_line_func = nullptr;
     m_on_exit_func = nullptr;
+    m_on_run_func = nullptr;
     m_filter_event_func = nullptr;
     m_get_class_info_func = nullptr;
     m_on_assert_failure_func = nullptr;
@@ -206,6 +220,24 @@ kwxApp::kwxApp(void* pObject) : wxApp()
     m_store_current_exception_func = nullptr;
     m_on_exception_in_main_loop_func = nullptr;
     m_rethrow_stored_exception_func = nullptr;
+}
+
+bool kwxApp::OnInit()
+{
+    if (!m_on_init_func)
+    {
+        return wxApp::OnInit();
+    }
+    return m_on_init_func(m_object) != 0;
+}
+
+int kwxApp::OnRun()
+{
+    if (!m_on_run_func)
+    {
+        return wxApp::OnRun();
+    }
+    return m_on_run_func(m_object);
 }
 
 bool kwxApp::OnCmdLineParsed(wxCmdLineParser& parser)
@@ -1813,6 +1845,10 @@ kwxDocument::kwxDocument(void* pObject, wxDocument* parent) : wxDocument(parent)
     m_on_create_hook_data = nullptr;
     m_on_open_document_hook = nullptr;
     m_on_open_document_hook_data = nullptr;
+    m_load_object_hook = nullptr;
+    m_load_object_hook_data = nullptr;
+    m_save_object_hook = nullptr;
+    m_save_object_hook_data = nullptr;
     m_published = false;
     m_result_bool = false;
 }
@@ -1915,6 +1951,26 @@ bool kwxDocument::OnOpenDocument(const wxString& filename)
         return wxDocument::OnOpenDocument(filename);
     }
     return m_on_open_document_func(m_object, (void*) &filename) != 0;
+}
+
+std::istream& kwxDocument::LoadObject(std::istream& stream)
+{
+    if (m_load_object_hook)
+    {
+        m_load_object_hook(m_load_object_hook_data, &stream, nullptr);
+        return stream;
+    }
+    return wxDocument::LoadObject(stream);
+}
+
+std::ostream& kwxDocument::SaveObject(std::ostream& stream)
+{
+    if (m_save_object_hook)
+    {
+        m_save_object_hook(m_save_object_hook_data, &stream, nullptr);
+        return stream;
+    }
+    return wxDocument::SaveObject(stream);
 }
 
 // ---------------------------------------------------------------------------
@@ -2627,6 +2683,11 @@ extern "C"
         delete self;
     }
 
+    EXPORT void kwxAppConsole_SetOnOnInit(kwxAppConsole* self, void* pFunction)
+    {
+        self->SetOnOnInit(pFunction);
+    }
+
     EXPORT void kwxAppConsole_SetOnOnCmdLineParsed(kwxAppConsole* self, void* pFunction)
     {
         self->SetOnOnCmdLineParsed(pFunction);
@@ -2695,6 +2756,14 @@ extern "C"
     // a kwxAppConsole, so the checked cast below does nothing when the receiver is
     // the wrong helper -- the unchecked cast it replaces wrote the callback pointer
     // into unrelated memory, which crashed the process during shutdown.
+
+    EXPORT void wxAppConsole_SetOnOnInit(wxAppConsole* self, void* pFunction)
+    {
+        if (kwxAppConsole* helper = dynamic_cast<kwxAppConsole*>(self))
+        {
+            helper->SetOnOnInit(pFunction);
+        }
+    }
 
     EXPORT void wxAppConsole_SetOnOnCmdLineParsed(wxAppConsole* self, void* pFunction)
     {
@@ -2837,6 +2906,96 @@ extern "C"
         return self->Yield();
     }
 
+    // Callable base implementations (plan section 6.2).  A port that overrides one
+    // of these virtuals writes the sample's `wxApp::OnInit()` base call; the
+    // exports below run the wxWidgets implementation through a qualified call, so a
+    // kwxAppConsole override (the callback plumbing) is not re-entered.  The same
+    // implementation is exported under the base-class name, matching the dual
+    // <Base>_/kwx<Base>_ spelling the portability matrix resolves an override row
+    // to.
+
+    EXPORT int wxAppConsole_OnInit(wxAppConsole* self)
+    {
+        return self->wxAppConsole::OnInit();
+    }
+
+    EXPORT int wxAppConsole_OnExit(wxAppConsole* self)
+    {
+        return self->wxAppConsole::OnExit();
+    }
+
+    EXPORT int wxAppConsole_OnRun(wxAppConsole* self)
+    {
+        return self->wxAppConsole::OnRun();
+    }
+
+    EXPORT int wxAppConsole_OnCmdLineParsed(wxAppConsole* self, wxCmdLineParser* parser)
+    {
+        return self->wxAppConsole::OnCmdLineParsed(*parser);
+    }
+
+    EXPORT void wxAppConsole_OnInitCmdLine(wxAppConsole* self, wxCmdLineParser* parser)
+    {
+        self->wxAppConsole::OnInitCmdLine(*parser);
+    }
+
+    EXPORT int wxAppConsole_FilterEvent(wxAppConsole* self, wxEvent* event)
+    {
+        return self->wxAppConsole::FilterEvent(*event);
+    }
+
+    EXPORT void wxAppConsole_OnAssertFailure(wxAppConsole* self, char* file, int line, char* func,
+                                             char* cond, char* msg)
+    {
+        const wxString file_text = file != nullptr ? wxString::FromUTF8(file) : wxString();
+        const wxString func_text = func != nullptr ? wxString::FromUTF8(func) : wxString();
+        const wxString cond_text = cond != nullptr ? wxString::FromUTF8(cond) : wxString();
+        const wxString msg_text = msg != nullptr ? wxString::FromUTF8(msg) : wxString();
+        self->wxAppConsole::OnAssertFailure(file_text.c_str(), line, func_text.c_str(),
+                                            cond_text.c_str(), msg_text.c_str());
+    }
+
+    EXPORT int wxAppConsoleBase_OnInit(wxAppConsoleBase* self)
+    {
+        return self->wxAppConsoleBase::OnInit();
+    }
+
+    EXPORT int wxAppConsoleBase_OnExit(wxAppConsoleBase* self)
+    {
+        return self->wxAppConsoleBase::OnExit();
+    }
+
+    EXPORT int wxAppConsoleBase_OnRun(wxAppConsoleBase* self)
+    {
+        return self->wxAppConsoleBase::OnRun();
+    }
+
+    EXPORT int wxAppConsoleBase_OnCmdLineParsed(wxAppConsoleBase* self, wxCmdLineParser* parser)
+    {
+        return self->wxAppConsoleBase::OnCmdLineParsed(*parser);
+    }
+
+    EXPORT void wxAppConsoleBase_OnInitCmdLine(wxAppConsoleBase* self, wxCmdLineParser* parser)
+    {
+        self->wxAppConsoleBase::OnInitCmdLine(*parser);
+    }
+
+    EXPORT int wxAppConsoleBase_FilterEvent(wxAppConsoleBase* self, wxEvent* event)
+    {
+        return self->wxAppConsoleBase::FilterEvent(*event);
+    }
+
+    EXPORT void wxAppConsoleBase_OnAssertFailure(wxAppConsoleBase* self, char* file, int line,
+                                                 char* func, char* cond, char* msg)
+    {
+        const wxString file_text = file != nullptr ? wxString::FromUTF8(file) : wxString();
+        const wxString func_text = func != nullptr ? wxString::FromUTF8(func) : wxString();
+        const wxString cond_text = cond != nullptr ? wxString::FromUTF8(cond) : wxString();
+        const wxString msg_text = msg != nullptr ? wxString::FromUTF8(msg) : wxString();
+        self->wxAppConsoleBase::OnAssertFailure(file_text.c_str(), line, func_text.c_str(),
+                                                cond_text.c_str(), msg_text.c_str());
+    }
+
     // kwxApp ------------------------------------------------------------------
 
 #if KWX_HAVE_APP_HOOK
@@ -2849,6 +3008,16 @@ extern "C"
     EXPORT void kwxApp_Delete(kwxApp* self)
     {
         delete self;
+    }
+
+    EXPORT void kwxApp_SetOnOnInit(kwxApp* self, void* pFunction)
+    {
+        self->SetOnOnInit(pFunction);
+    }
+
+    EXPORT void kwxApp_SetOnOnRun(kwxApp* self, void* pFunction)
+    {
+        self->SetOnOnRun(pFunction);
     }
 
     EXPORT void kwxApp_SetOnOnCmdLineParsed(kwxApp* self, void* pFunction)
@@ -2927,6 +3096,18 @@ extern "C"
     EXPORT void kwxApp_Delete(kwxApp* self)
     {
         wxUnusedVar(self);
+    }
+
+    EXPORT void kwxApp_SetOnOnInit(kwxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
+    }
+
+    EXPORT void kwxApp_SetOnOnRun(kwxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
     }
 
     EXPORT void kwxApp_SetOnOnCmdLineParsed(kwxApp* self, void* pFunction)
@@ -4335,6 +4516,137 @@ extern "C"
         static_cast<kwxRendererNative*>(self)->SetOnGetVersion(pFunction);
     }
 
+    // Callable renderer methods (plan section 6.2).  The render sample obtains the
+    // renderer from wxRendererNative::Get() and calls these public virtuals on it, so
+    // the receiver is wxRendererNative -- the declaring class -- and each export is a
+    // direct call on self.  It dispatches to whatever renderer is installed; it is not
+    // the kwxRendererNative delegate.  The override mechanism for the renderer stays
+    // the SetOnDrawHeaderButton/SetOnGetVersion family plus wxDelegateRendererNative
+    // (plan section 6.2), which is why no SetOn* is added for these.
+
+    EXPORT int wxRendererNative_DrawHeaderButton(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                 int left, int top, int width, int height,
+                                                 int flags, int sort_arrow,
+                                                 wxHeaderButtonParams* params)
+    {
+        return self->DrawHeaderButton(win, *dc, wxRect(left, top, width, height), flags,
+                                      static_cast<wxHeaderSortIconType>(sort_arrow), params);
+    }
+
+    EXPORT int wxRendererNative_GetHeaderButtonHeight(wxRendererNative* self, wxWindow* win)
+    {
+        return self->GetHeaderButtonHeight(win);
+    }
+
+    EXPORT void wxRendererNative_DrawTreeItemButton(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                    int left, int top, int width, int height,
+                                                    int flags)
+    {
+        self->DrawTreeItemButton(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawCheckBox(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                              int left, int top, int width, int height, int flags)
+    {
+        self->DrawCheckBox(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawCheckMark(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                               int left, int top, int width, int height, int flags)
+    {
+        self->DrawCheckMark(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT wxSize* wxRendererNative_GetCheckBoxSize(wxRendererNative* self, wxWindow* win,
+                                                    int flags)
+    {
+        return new wxSize(self->GetCheckBoxSize(win, flags));
+    }
+
+    EXPORT wxSize* wxRendererNative_GetCheckMarkSize(wxRendererNative* self, wxWindow* win)
+    {
+        return new wxSize(self->GetCheckMarkSize(win));
+    }
+
+    EXPORT wxSize* wxRendererNative_GetExpanderSize(wxRendererNative* self, wxWindow* win)
+    {
+        return new wxSize(self->GetExpanderSize(win));
+    }
+
+    EXPORT void wxRendererNative_DrawCollapseButton(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                    int left, int top, int width, int height,
+                                                    int flags)
+    {
+        self->DrawCollapseButton(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT wxSize* wxRendererNative_GetCollapseButtonSize(wxRendererNative* self, wxWindow* win,
+                                                          wxReadOnlyDC* dc)
+    {
+        return new wxSize(self->GetCollapseButtonSize(win, *dc));
+    }
+
+    EXPORT void wxRendererNative_DrawItemSelectionRect(wxRendererNative* self, wxWindow* win,
+                                                       wxDC* dc, int left, int top, int width,
+                                                       int height, int flags)
+    {
+        self->DrawItemSelectionRect(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawChoice(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                            int left, int top, int width, int height, int flags)
+    {
+        self->DrawChoice(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawTextCtrl(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                              int left, int top, int width, int height, int flags)
+    {
+        self->DrawTextCtrl(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawRadioBitmap(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                 int left, int top, int width, int height,
+                                                 int flags)
+    {
+        self->DrawRadioBitmap(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawTitleBarBitmap(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                    int left, int top, int width, int height,
+                                                    int button, int flags)
+    {
+#ifdef wxHAS_DRAW_TITLE_BAR_BITMAP
+        self->DrawTitleBarBitmap(win, *dc, wxRect(left, top, width, height),
+                                 static_cast<wxTitleBarButton>(button), flags);
+#else
+        wxUnusedVar(self);
+        wxUnusedVar(win);
+        wxUnusedVar(dc);
+        wxUnusedVar(left);
+        wxUnusedVar(top);
+        wxUnusedVar(width);
+        wxUnusedVar(height);
+        wxUnusedVar(button);
+        wxUnusedVar(flags);
+#endif
+    }
+
+    EXPORT void wxRendererNative_DrawGauge(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                           int left, int top, int width, int height, int value,
+                                           int max_value, int flags)
+    {
+        self->DrawGauge(win, *dc, wxRect(left, top, width, height), value, max_value, flags);
+    }
+
+    EXPORT void wxRendererNative_DrawItemText(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                              wxString* text, int left, int top, int width,
+                                              int height, int align, int flags, int ellipsize_mode)
+    {
+        self->DrawItemText(win, *dc, *text, wxRect(left, top, width, height), align, flags,
+                           static_cast<wxEllipsizeMode>(ellipsize_mode));
+    }
+
     // kwxModalDialogHook -----------------------------------------------------
 
     EXPORT void* kwxModalDialogHook_Create(void* pObject)
@@ -4649,6 +4961,16 @@ extern "C"
         self->SetOnOpenDocumentResult(result != 0);
     }
 
+    EXPORT void kwxDocument_SetOnLoadObjectWithData(kwxDocument* self, void* pFunction, void* data)
+    {
+        self->SetOnLoadObjectWithData(pFunction, data);
+    }
+
+    EXPORT void kwxDocument_SetOnSaveObjectWithData(kwxDocument* self, void* pFunction, void* data)
+    {
+        self->SetOnSaveObjectWithData(pFunction, data);
+    }
+
     // Chaining exports: qualified calls, because a plain virtual call would re-enter
     // the override above and recurse.
 
@@ -4773,6 +5095,16 @@ extern "C"
         static_cast<kwxDocument*>(self)->SetOnOpenDocumentResult(result != 0);
     }
 
+    EXPORT void wxDocument_SetOnLoadObjectWithData(wxDocument* self, void* pFunction, void* data)
+    {
+        static_cast<kwxDocument*>(self)->SetOnLoadObjectWithData(pFunction, data);
+    }
+
+    EXPORT void wxDocument_SetOnSaveObjectWithData(wxDocument* self, void* pFunction, void* data)
+    {
+        static_cast<kwxDocument*>(self)->SetOnSaveObjectWithData(pFunction, data);
+    }
+
     EXPORT int wxDocument_OnCreateBase(wxDocument* self, wxString* path, long flags)
     {
         return self->wxDocument::OnCreate(*path, flags);
@@ -4796,6 +5128,37 @@ extern "C"
     EXPORT void* wxDocument_CreateWithParent(void* pObject, wxDocument* parent)
     {
         return (void*) new kwxDocument(pObject, parent);
+    }
+
+    // Callable base implementations under the wxDocument names the sample uses
+    // (`wxDocument::LoadObject(...)`).  Each is a qualified call, so neither a
+    // kwxDocument override nor an installed hook is re-entered.
+
+    EXPORT int wxDocument_OnCreate(wxDocument* self, wxString* path, long flags)
+    {
+        return self->wxDocument::OnCreate(*path, flags);
+    }
+
+    EXPORT int wxDocument_OnOpenDocument(wxDocument* self, wxString* filename)
+    {
+        return self->wxDocument::OnOpenDocument(*filename);
+    }
+
+    EXPORT void wxDocument_Modify(wxDocument* self, int modified)
+    {
+        self->wxDocument::Modify(modified != 0);
+    }
+
+    EXPORT void* wxDocument_LoadObject(wxDocument* self, void* stream)
+    {
+        return static_cast<void*>(
+            &self->wxDocument::LoadObject(*static_cast<std::istream*>(stream)));
+    }
+
+    EXPORT void* wxDocument_SaveObject(wxDocument* self, void* stream)
+    {
+        return static_cast<void*>(
+            &self->wxDocument::SaveObject(*static_cast<std::ostream*>(stream)));
     }
 
     // kwxView ----------------------------------------------------------------
@@ -4894,6 +5257,23 @@ extern "C"
     EXPORT void wxView_SetOnCloseResult(wxView* self, int result)
     {
         static_cast<kwxView*>(self)->SetOnCloseResult(result != 0);
+    }
+
+    // Callable base implementations under the wxView names the sample uses.  Both are
+    // qualified, so a kwxView override (and its hook) is bypassed.
+    EXPORT int wxView_OnClose(wxView* self, int deleteWindow)
+    {
+        return self->wxView::OnClose(deleteWindow != 0);
+    }
+
+    EXPORT int wxView_OnCreate(wxView* self, wxDocument* document, long flags)
+    {
+        return self->wxView::OnCreate(document, flags) ? 1 : 0;
+    }
+
+    EXPORT void wxView_OnUpdate(wxView* self, wxView* sender, wxObject* hint)
+    {
+        self->wxView::OnUpdate(sender, hint);
     }
 
     // kwxFileSystemHandler ---------------------------------------------------
@@ -5324,6 +5704,14 @@ extern "C"
                                                                wxMouseEvent* event)
     {
         return self->CallBaseProcessLeftDown(*event);
+    }
+
+    // The wxPopupTransientWindow name the sample uses.  Qualified, so an override in
+    // any derived object (including kwxPopupTransientWindow) is bypassed.
+    EXPORT int wxPopupTransientWindow_ProcessLeftDown(wxPopupTransientWindow* self,
+                                                      wxMouseEvent* event)
+    {
+        return self->wxPopupTransientWindow::ProcessLeftDown(*event) ? 1 : 0;
     }
 
     EXPORT void kwxPopupTransientWindow_CallBaseOnDismiss(kwxPopupTransientWindow* self)

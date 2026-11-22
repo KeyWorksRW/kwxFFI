@@ -49,6 +49,7 @@
 #include <wx/html/htmlpars.h>
 #include <wx/html/winpars.h>
 #include <wx/htmllbox.h>
+#include <wx/listctrl.h>
 #include <wx/log.h>
 #include <wx/modalhook.h>
 #include <wx/nativewin.h>
@@ -66,6 +67,7 @@
 #include <wx/window.h>
 #include <wx/wizard.h>
 
+#include <bit>
 #include <string>
 
 // ---------------------------------------------------------------------------
@@ -97,6 +99,7 @@ class kwxAppConsole : public wxAppConsole
 {
 private:
     void* m_object;
+    kwxAppConsoleBoolFunc m_on_init_func;
     kwxAppConsoleParserFunc m_on_cmd_line_parsed_func;
     kwxAppConsoleParserFunc m_on_init_cmd_line_func;
     kwxAppConsoleExitFunc m_on_exit_func;
@@ -113,6 +116,7 @@ private:
 public:
     explicit kwxAppConsole(void* pObject);
 
+    void SetOnOnInit(void* pFunction) { m_on_init_func = (kwxAppConsoleBoolFunc) pFunction; }
     void SetOnOnCmdLineParsed(void* pFunction)
     {
         m_on_cmd_line_parsed_func = (kwxAppConsoleParserFunc) pFunction;
@@ -157,6 +161,7 @@ public:
     }
 
 protected:
+    bool OnInit() override;
     bool OnCmdLineParsed(wxCmdLineParser& parser) override;
     void OnInitCmdLine(wxCmdLineParser& parser) override;
     int OnExit() override;
@@ -193,9 +198,11 @@ class kwxApp : public wxApp
 {
 private:
     void* m_object;
+    kwxAppConsoleBoolFunc m_on_init_func;
     kwxAppConsoleParserFunc m_on_cmd_line_parsed_func;
     kwxAppConsoleParserFunc m_on_init_cmd_line_func;
     kwxAppConsoleExitFunc m_on_exit_func;
+    kwxAppConsoleExitFunc m_on_run_func;
     kwxAppEventFunc m_filter_event_func;
     kwxObjectClassInfoFunc m_get_class_info_func;
     kwxAppConsoleAssertFunc m_on_assert_failure_func;
@@ -209,6 +216,8 @@ private:
 public:
     explicit kwxApp(void* pObject);
 
+    void SetOnOnInit(void* pFunction) { m_on_init_func = (kwxAppConsoleBoolFunc) pFunction; }
+    void SetOnOnRun(void* pFunction) { m_on_run_func = (kwxAppConsoleExitFunc) pFunction; }
     void SetOnOnCmdLineParsed(void* pFunction)
     {
         m_on_cmd_line_parsed_func = (kwxAppConsoleParserFunc) pFunction;
@@ -253,9 +262,11 @@ public:
     }
 
 protected:
+    bool OnInit() override;
     bool OnCmdLineParsed(wxCmdLineParser& parser) override;
     void OnInitCmdLine(wxCmdLineParser& parser) override;
     int OnExit() override;
+    int OnRun() override;
     int FilterEvent(wxEvent& event) override;
     wxClassInfo* GetClassInfo() const override;
     void OnAssertFailure(const wxChar* file, int line, const wxChar* func, const wxChar* cond,
@@ -1427,9 +1438,10 @@ typedef int (*kwxDocumentCreateFunc)(void* pObject, void* path, long flags);
 typedef int (*kwxDocumentBoolFunc)(void* pObject);
 typedef void (*kwxDocumentModifyFunc)(void* pObject, int modified);
 
-// LoadObject() and SaveObject() are absent on purpose: their signatures take
-// std::istream& / std::ostream& (wx/docview.h:101-105), which cannot cross a
-// fixed extern "C" boundary; they are recorded as not-representable.
+// LoadObject() and SaveObject() take std::istream& / std::ostream& (wx/docview.h:
+// 101-105).  A stream reference has no C shape, so the installer is the WithData
+// form and the stream address travels as arg1; a hook that installs one replaces the
+// base implementation and must load/save the document's own state.
 // The library-wide uniform thunk, void (*)(void* data, void* arg1, void* arg2).  A
 // late-bound backend can install only this shape, so every value-returning typed
 // callback above has a WithData twin that is checked before it.
@@ -1460,6 +1472,10 @@ private:
     void* m_on_create_hook_data;
     kwxDocumentHookFn m_on_open_document_hook;
     void* m_on_open_document_hook_data;
+    kwxDocumentHookFn m_load_object_hook;
+    void* m_load_object_hook_data;
+    kwxDocumentHookFn m_save_object_hook;
+    void* m_save_object_hook_data;
 
     // Set by the Set...Result members and cleared before every hook call, so only
     // the call in flight can answer; IsModified() is const, hence mutable.
@@ -1522,6 +1538,18 @@ public:
         m_on_open_document_hook = (kwxDocumentHookFn) pFunction;
         m_on_open_document_hook_data = data;
     }
+    // The stream address is arg1; there is no typed twin because std::istream /
+    // std::ostream have no C shape.  A hook replaces the base implementation.
+    void SetOnLoadObjectWithData(void* pFunction, void* data)
+    {
+        m_load_object_hook = (kwxDocumentHookFn) pFunction;
+        m_load_object_hook_data = data;
+    }
+    void SetOnSaveObjectWithData(void* pFunction, void* data)
+    {
+        m_save_object_hook = (kwxDocumentHookFn) pFunction;
+        m_save_object_hook_data = data;
+    }
 
     void SetDoOpenDocumentResult(bool result)
     {
@@ -1557,6 +1585,8 @@ protected:
     void Modify(bool modified) override;
     bool OnCreate(const wxString& path, long flags) override;
     bool OnOpenDocument(const wxString& filename) override;
+    std::istream& LoadObject(std::istream& stream) override;
+    std::ostream& SaveObject(std::ostream& stream) override;
 };
 
 // ---------------------------------------------------------------------------
@@ -2303,11 +2333,14 @@ public:
     {
         if (!m_get_count_hook)
         {
-            return 0;
+            // Base fallback: the concrete list model knows its own size
+            // (wxDataViewVirtualListModel::m_size / wxDataViewIndexListModel::m_hash), so an
+            // unhooked scripted model reports the initialSize it was constructed with.
+            return TModel::GetCount();
         }
         ResetInFlight();
         m_get_count_hook(m_get_count_hook_data, nullptr, nullptr);
-        return m_published ? m_result_uint : 0;
+        return m_published ? m_result_uint : TModel::GetCount();
     }
 
     // A port publishes the attribute with SetGetAttrByRowAttr, which copies it and
@@ -2817,6 +2850,125 @@ public:
 #if wxUSE_ACCESSIBILITY
     wxString GetAccessibleDescription() const override;
 #endif
+};
+
+// ---------------------------------------------------------------------------
+// wxListCtrl item callbacks
+// ---------------------------------------------------------------------------
+
+// wxListCtrlBase's per-item callbacks are protected virtuals used only by a virtual
+// (wxLC_VIRTUAL) list control, so a foreign language cannot override them in C++.
+// kwxListCtrl forwards the four wxWidgets calls the listctrl sample overrides to the
+// uniform three-pointer callback ABI:
+//
+//     void (*)(void* data, void* arg1, void* arg2)
+//
+// arg1 is the item index and arg2 the column index, each as (void*)(intptr_t)value, and
+// GetPendingItem()/GetPendingColumn() report the same values in typed form (the
+// kwxVarVScrollHelper and kwxDataViewRowModel precedent).  A value-returning callback
+// publishes its answer with the matching Set<Hook>Result() before it returns; publishing is
+// the signal that the hook answered.  An unset hook keeps the wxListCtrl behaviour: the
+// override calls the base implementation, which a callback can also chain to through the
+// Call<Hook>Base() forwarders.  The exported wxListCtrl_OnGetItem* functions in
+// kwx_hook_exports.h are the same base fallbacks reachable from any wxListCtrl.
+typedef void (*kwxListCtrlHookFn)(void* data, void* arg1, void* arg2);
+
+class kwxListCtrl : public wxListCtrl
+{
+private:
+    void* m_object;
+
+    kwxListCtrlHookFn m_get_item_text_hook;
+    void* m_get_item_text_data;
+    kwxListCtrlHookFn m_get_item_is_checked_hook;
+    void* m_get_item_is_checked_data;
+    kwxListCtrlHookFn m_get_item_column_image_hook;
+    void* m_get_item_column_image_data;
+    kwxListCtrlHookFn m_get_item_attr_hook;
+    void* m_get_item_attr_data;
+
+    // In-flight block.  The wxWidgets calls are const, so the state their callbacks read
+    // back is mutable.
+    mutable bool m_published;
+    mutable long m_pending_item;
+    mutable long m_pending_column;
+    mutable wxString m_result_text;
+    mutable bool m_result_checked;
+    mutable int m_result_image;
+    mutable wxItemAttr* m_result_attr;
+
+    void ResetInFlight() const;
+
+public:
+    kwxListCtrl(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                const wxSize& size, long style);
+
+    void SetOnGetItemTextWithData(void* pFunction, void* data)
+    {
+        m_get_item_text_hook = std::bit_cast<kwxListCtrlHookFn>(pFunction);
+        m_get_item_text_data = data;
+    }
+    void SetOnGetItemIsCheckedWithData(void* pFunction, void* data)
+    {
+        m_get_item_is_checked_hook = std::bit_cast<kwxListCtrlHookFn>(pFunction);
+        m_get_item_is_checked_data = data;
+    }
+    void SetOnGetItemColumnImageWithData(void* pFunction, void* data)
+    {
+        m_get_item_column_image_hook = std::bit_cast<kwxListCtrlHookFn>(pFunction);
+        m_get_item_column_image_data = data;
+    }
+    void SetOnGetItemAttrWithData(void* pFunction, void* data)
+    {
+        m_get_item_attr_hook = std::bit_cast<kwxListCtrlHookFn>(pFunction);
+        m_get_item_attr_data = data;
+    }
+
+    long GetPendingItem() const { return m_pending_item; }
+    long GetPendingColumn() const { return m_pending_column; }
+
+    // Publishing is itself the signal that the hook answered, so an empty string, false,
+    // -1 and a null attribute are real answers.
+    void SetGetItemTextResult(const wxString& text)
+    {
+        m_result_text = text;
+        m_published = true;
+    }
+    void SetGetItemIsCheckedResult(bool result)
+    {
+        m_result_checked = result;
+        m_published = true;
+    }
+    void SetGetItemColumnImageResult(int result)
+    {
+        m_result_image = result;
+        m_published = true;
+    }
+    // Borrowed: the attribute must outlive the call that reads it back.
+    void SetGetItemAttrResult(wxItemAttr* attr)
+    {
+        m_result_attr = attr;
+        m_published = true;
+    }
+
+    // The base fallbacks a callback chains to.  The qualified call always runs
+    // wxListCtrlBase's implementation, never this override.
+    wxString CallGetItemTextBase(long item, long column) const
+    {
+        return wxListCtrl::OnGetItemText(item, column);
+    }
+    bool CallGetItemIsCheckedBase(long item) const { return wxListCtrl::OnGetItemIsChecked(item); }
+    int CallGetItemColumnImageBase(long item, long column) const
+    {
+        return wxListCtrl::OnGetItemColumnImage(item, column);
+    }
+    wxItemAttr* CallGetItemAttrBase(long item) const { return wxListCtrl::OnGetItemAttr(item); }
+
+protected:
+    wxString OnGetItemText(long item, long column) const override;
+    bool OnGetItemIsChecked(long item) const override;
+    int OnGetItemColumnImage(long item, long column) const override;
+    wxItemAttr* OnGetItemAttr(long item) const override;
 };
 
 #if defined(_MSC_VER)

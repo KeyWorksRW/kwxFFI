@@ -23,6 +23,7 @@
 #include "lang/lang_rust.h"
 #include "lang/lang_typescript.h"
 #include "profile.h"
+#include "sample_scan.h"
 #include "wx_header_index.h"
 
 #include <algorithm>
@@ -112,223 +113,6 @@ namespace
         }
         const size_t end = text.find_last_not_of(" \t\r\n");
         return std::string(text.substr(begin, end - begin + 1));
-    }
-
-    // Blank comments while preserving byte offsets, so a position in the cleaned text maps to the
-    // same line in the original file.
-    [[nodiscard]] std::string StripComments(std::string_view text)
-    {
-        enum class State
-        {
-            code,
-            line_comment,
-            block_comment,
-            string_literal,
-            char_literal
-        };
-
-        std::string cleaned(text);
-        State state = State::code;
-        for (size_t index = 0; index < cleaned.size(); ++index)
-        {
-            const char current = cleaned[index];
-            const char next = (index + 1 < cleaned.size()) ? cleaned[index + 1] : '\0';
-            if (current == '\n')
-            {
-                if (state == State::line_comment)
-                {
-                    state = State::code;
-                }
-                continue;
-            }
-            switch (state)
-            {
-                case State::code:
-                    if (current == '/' && next == '/')
-                    {
-                        cleaned[index] = ' ';
-                        state = State::line_comment;
-                    }
-                    else if (current == '/' && next == '*')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[++index] = ' ';
-                        state = State::block_comment;
-                    }
-                    else if (current == '"')
-                    {
-                        state = State::string_literal;
-                    }
-                    else if (current == '\'')
-                    {
-                        state = State::char_literal;
-                    }
-                    break;
-
-                case State::line_comment:
-                    cleaned[index] = ' ';
-                    break;
-
-                case State::block_comment:
-                    if (current == '*' && next == '/')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[++index] = ' ';
-                        state = State::code;
-                    }
-                    else
-                    {
-                        cleaned[index] = ' ';
-                    }
-                    break;
-
-                case State::string_literal:
-                    if (current == '\\' && next != '\0')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[++index] = ' ';
-                    }
-                    else if (current == '"')
-                    {
-                        state = State::code;
-                    }
-                    else
-                    {
-                        cleaned[index] = ' ';
-                    }
-                    break;
-
-                case State::char_literal:
-                    if (current == '\\' && next != '\0')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[++index] = ' ';
-                    }
-                    else if (current == '\'')
-                    {
-                        state = State::code;
-                    }
-                    else
-                    {
-                        cleaned[index] = ' ';
-                    }
-                    break;
-            }
-        }
-        return cleaned;
-    }
-
-    // Blank `#if 0` regions while preserving byte offsets and line numbers.  A sample keeps
-    // optional code under `#if 0` (dataview.cpp:863-867 gates a call to the wx 3.2
-    // wxDataViewColumn::SetAsSortKey, which wxWidgets 3.3 no longer declares); scanning it as
-    // demand reports a symbol the sample itself does not compile.
-    [[nodiscard]] std::string StripDisabledBlocks(std::string_view text)
-    {
-        struct Frame
-        {
-            bool own_disabled;
-            bool constant;
-        };
-
-        std::vector<Frame> frames;
-        std::string cleaned(text);
-        size_t line_begin = 0;
-        while (line_begin <= cleaned.size())
-        {
-            size_t line_end = cleaned.find('\n', line_begin);
-            if (line_end == std::string::npos)
-            {
-                line_end = cleaned.size();
-            }
-            const std::string trimmed =
-                TrimText(std::string_view(cleaned).substr(line_begin, line_end - line_begin));
-            bool was_disabled = false;
-            for (const Frame& frame: frames)
-            {
-                was_disabled = was_disabled || frame.own_disabled;
-            }
-
-            if (trimmed.starts_with('#'))
-            {
-                size_t scan = 1;
-                while (scan < trimmed.size() &&
-                       std::isspace(static_cast<unsigned char>(trimmed[scan])) != 0)
-                {
-                    ++scan;
-                }
-                const size_t token_begin = scan;
-                while (scan < trimmed.size() &&
-                       std::isalpha(static_cast<unsigned char>(trimmed[scan])) != 0)
-                {
-                    ++scan;
-                }
-                const std::string token = trimmed.substr(token_begin, scan - token_begin);
-                const std::string rest = TrimText(std::string_view(trimmed).substr(scan));
-
-                if (token == "if" || token == "ifdef" || token == "ifndef")
-                {
-                    bool own_disabled = false;
-                    bool constant = false;
-                    if (token == "if")
-                    {
-                        if (rest == "0")
-                        {
-                            own_disabled = true;
-                            constant = true;
-                        }
-                        else if (rest == "1")
-                        {
-                            constant = true;
-                        }
-                    }
-                    frames.push_back(Frame { .own_disabled = own_disabled, .constant = constant });
-                }
-                else if (token == "else")
-                {
-                    if (!frames.empty() && frames.back().constant)
-                    {
-                        frames.back().own_disabled = !frames.back().own_disabled;
-                    }
-                }
-                else if (token == "elif")
-                {
-                    if (!frames.empty() && frames.back().constant)
-                    {
-                        frames.back().own_disabled = rest != "1";
-                    }
-                }
-                else if (token == "endif")
-                {
-                    if (!frames.empty())
-                    {
-                        frames.pop_back();
-                    }
-                }
-            }
-
-            bool now_disabled = false;
-            for (const Frame& frame: frames)
-            {
-                now_disabled = now_disabled || frame.own_disabled;
-            }
-            if (was_disabled || now_disabled)
-            {
-                for (size_t index = line_begin; index < line_end; ++index)
-                {
-                    if (cleaned[index] != '\r')
-                    {
-                        cleaned[index] = ' ';
-                    }
-                }
-            }
-
-            if (line_end >= cleaned.size())
-            {
-                break;
-            }
-            line_begin = line_end + 1;
-        }
-        return cleaned;
     }
 
     [[nodiscard]] int LineNumberAt(const std::vector<size_t>& line_starts, size_t position)
@@ -608,6 +392,68 @@ namespace
         return false;
     }
 
+    // Borrowed wx-object accessors (a return of `wxX*` or `const wxX&`) that the sample corpus
+    // declares itself and that **no wx header** declares under any class.
+    // `CollectSampleDeclarations` records such a name in `borrowed_wx_accessors` so a wrapping hole
+    // is not hidden by a same-named sample helper (GetDockArt shadows wxAuiManager::GetDockArt).
+    // The names below were read from the declaration; none is a wx member, so the call executes the
+    // sample's own code and a port reimplements the accessor instead of calling a wrapper. The
+    // declaration line is the evidence, and the list is deliberately explicit rather than inferred
+    // from the return type: a name that later becomes real wx demand must be removed here and
+    // wrapped.
+    [[nodiscard]] bool IsSampleLocalBorrowedAccessor(const std::string& method)
+    {
+        static const std::unordered_map<std::string, std::string_view> SAMPLE_LOCAL = {
+            // `MyFrame::GetDockArt()` in aui/auidemo.cpp:1153 returns m_mgr.GetArtProvider();
+            // wxAuiManager declares GetArtProvider, not GetDockArt.
+            { "GetDockArt", "aui/auidemo.cpp:1153" },
+            // `MyApp::GetDialer()` in dialup/nettest.cpp:61 (returns wxDialUpManager*).
+            { "GetDialer", "dialup/nettest.cpp:61" },
+            // `FontCanvas::GetTextFont()` at font/font.cpp:145 and the FontWindow forwarding
+            // accessor at :172 (return const wxFont&).
+            { "GetTextFont", "font/font.cpp:145" },
+            // `MyApp::GetBackgroundBitmap()` in dragimag/dragimag.h:54 (returns const wxBitmap&).
+            { "GetBackgroundBitmap", "dragimag/dragimag.h:54" },
+            // `MyCanvas::GetDisplayList()` in dragimag/dragimag.h:94 (returns wxList&).
+            { "GetDisplayList", "dragimag/dragimag.h:94" },
+            // `ExecFrame::GetLogListBox()` in exec/exec.cpp:138 (returns wxListBox*).
+            { "GetLogListBox", "exec/exec.cpp:138" },
+            // `MyPanel::GetCal()` in calendar/calendar.cpp:91 (returns wxCalendarCtrlBase*).
+            { "GetCal", "calendar/calendar.cpp:91" },
+            // `MyCanvas::GetPngBitmap()` in image/canvas.h:25 (returns const wxBitmap&).
+            { "GetPngBitmap", "image/canvas.h:25" },
+            // `MyApp::GetTestFont()` in printing/printing.h:26 (returns wxFont&).
+            { "GetTestFont", "printing/printing.h:26" },
+            // `MyApp::GetPrinting()` in richtext/richtext.cpp:215 (returns wxRichTextPrinting*).
+            { "GetPrinting", "richtext/richtext.cpp:215" },
+            // `MyTreeItemData::GetDesc()` in treectrl/treetest.h:47 (returns const wxString&).
+            { "GetDesc", "treectrl/treetest.h:47" },
+            // `MyWizard::GetFirstPage()` in wizard/wizard.cpp:101 (returns wxWizardPage*);
+            // wxWizard declares no GetFirstPage in wx 3.3.
+            { "GetFirstPage", "wizard/wizard.cpp:101" },
+            // `MyApp::CreateChildFrame()` in docview/docview.h:54 (returns wxFrame*).
+            { "CreateChildFrame", "docview/docview.h:54" },
+            // `MyApp::GetMainWindowEditMenu()` in docview/docview.h:60 (returns wxMenu*).
+            { "GetMainWindowEditMenu", "docview/docview.h:60" },
+            // `MyFrame::GetAdvancedHtmlHelpController()` in help/demo.cpp:110.
+            { "GetAdvancedHtmlHelpController", "help/demo.cpp:110" },
+            // `MyFrame::GetMSHtmlHelpController()` in help/demo.cpp:113.
+            { "GetMSHtmlHelpController", "help/demo.cpp:113" },
+            // `MyFrame::GetBestHelpController()` in help/demo.cpp:116.
+            { "GetBestHelpController", "help/demo.cpp:116" },
+            // `Node::Key()` in regtest/regtest.cpp:137 (returns wxRegKey&). wxUIAction::Key takes
+            // (int,int,bool) and is unrelated; no sample calls it.
+            { "Key", "regtest/regtest.cpp:137" },
+            // `MyRichTextCtrl::FindTable()` in richtext/richtext.cpp:185; wxRichTextCtrl and
+            // wxRichTextBuffer declare no FindTable in wx 3.3.
+            { "FindTable", "richtext/richtext.cpp:185" },
+            // `wxCodeReaderCallback::GetConstructorString()` in xti/codereadercallback.cpp:128;
+            // it is a helper of the extended-RTTI sample, not a wx header member.
+            { "GetConstructorString", "xti/codereadercallback.cpp:128" },
+        };
+        return SAMPLE_LOCAL.contains(method);
+    }
+
     // A C++-only construct a sample names through a macro. Tagging these `non-portable` keeps the
     // ledger honest: they are not missing exports, they cannot cross a C boundary at all.
     [[nodiscard]] bool IsNonPortableMacro(std::string_view token)
@@ -631,6 +477,47 @@ namespace
         {
             if (token.starts_with(prefix))
             {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Non-wx interfaces the samples reach through an unknown receiver: COM/ActiveX (including
+    // the MSAA accessibility methods) and the C++ standard library's containers and exception
+    // type. Plan section 3 classifies these `non-portable`, never a wx gap.
+    [[nodiscard]] bool IsVettedNonWxMethod(std::string_view method, std::string_view& note)
+    {
+        if (method == "QueryInterface")
+        {
+            note = "COM interface method (IUnknown::QueryInterface)";
+            return true;
+        }
+        if (method == "LoadInHelper")
+        {
+            // webview/cef_process_helper.cpp:53 calls CefScopedLibraryLoader::LoadInHelper.
+            // CEF is a platform integration library, not part of wxWidgets.
+            note = "CEF library loader, not a wxWidgets symbol";
+            return true;
+        }
+        if (method.starts_with("get_acc") || method.starts_with("put_acc") ||
+            method.starts_with("get_") || method.starts_with("put_"))
+        {
+            note = "COM/ActiveX accessor";
+            return true;
+        }
+        static constexpr std::string_view STL_METHODS[] = {
+            "pop_back", "pop_front", "push_front", "emplace_front", "shrink_to_fit", "capacity",
+            "reserve", "what", "release", "get_allocator",
+            // typetest/typetest.cpp:155 calls std::ofstream::close (lower case); wxFile uses
+            // the capitalised Close(), which is exported.
+            "close"
+        };
+        for (const std::string_view stl_method: STL_METHODS)
+        {
+            if (method == stl_method)
+            {
+                note = "C++ standard-library member";
                 return true;
             }
         }
@@ -704,6 +591,556 @@ namespace
                               return left.path.generic_string() < right.path.generic_string();
                           });
         return files;
+    }
+
+    // -------------------------------------------------------------------------
+    // Sample declarations
+    // -------------------------------------------------------------------------
+
+    // Names the sample corpus itself declares. A member of a class the corpus declares is
+    // demand on the port, not on the library: `wxArtBrowserDialog` and `wxMediaPlayerFrame`
+    // are sample-local types even though they carry the `wx` prefix, and
+    // `GetSelectedBitmapSize` or `setFailed` are their members. Without this index the scanner
+    // reads such a call through an unknown receiver as untyped wx demand and reports it as
+    // `uncertain` (plan section 4.1: attribute by evidence, never by guesswork).
+    struct SampleDeclarations
+    {
+        std::unordered_set<std::string> classes;
+        std::unordered_set<std::string> functions;
+        // Names whose declaration returns a wx object by pointer or reference. They are sample
+        // declarations, but the name is the wx accessor they shadow, so the classifier must not
+        // use them to suppress a row (see ReturnsWxBorrowedObject).
+        std::unordered_set<std::string> borrowed_wx_accessors;
+    };
+
+    [[nodiscard]] bool IsIdentifierStart(char character)
+    {
+        return std::isalpha(static_cast<unsigned char>(character)) != 0 || character == '_';
+    }
+
+    // Reads one identifier at `position`; sets `end_position` past its last character.
+    [[nodiscard]] std::string_view ReadIdentifier(std::string_view text, size_t position,
+                                                  size_t& end_position)
+    {
+        size_t end = position;
+        while (end < text.size() && IsWordChar(text[end]))
+        {
+            ++end;
+        }
+        end_position = end;
+        return text.substr(position, end - position);
+    }
+
+    [[nodiscard]] size_t FindMatchingBrace(std::string_view text, size_t open_position)
+    {
+        int depth = 0;
+        for (size_t position = open_position; position < text.size(); ++position)
+        {
+            if (text[position] == '{')
+            {
+                ++depth;
+            }
+            else if (text[position] == '}')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    return position;
+                }
+            }
+        }
+        return std::string_view::npos;
+    }
+
+    [[nodiscard]] size_t FindMatchingParenthesis(std::string_view text, size_t open_position)
+    {
+        int depth = 0;
+        for (size_t position = open_position; position < text.size(); ++position)
+        {
+            if (text[position] == '(')
+            {
+                ++depth;
+            }
+            else if (text[position] == ')')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    return position;
+                }
+            }
+        }
+        return std::string_view::npos;
+    }
+
+    // Tokens that decorate a declaration before the name: the wx DLL import/export macros
+    // (`class WXDLLIMPEXP_CORE wxArtBrowserDialog`), compiler attributes, and the class
+    // `final` specifier.
+    [[nodiscard]] bool IsDeclarationDecoration(std::string_view token)
+    {
+        return token.starts_with("WXDLL") || token.starts_with("WXEXPORT") ||
+               token.starts_with("wxDL") || token.starts_with("WX_DECLARE") ||
+               token == "__declspec" || token == "__attribute__" || token == "alignas" ||
+               token == "final";
+    }
+
+    [[nodiscard]] size_t SkipDeclarationDecorations(std::string_view text, size_t position)
+    {
+        while (true)
+        {
+            position = SkipSpaces(text, position);
+            if (position >= text.size() || !IsIdentifierStart(text[position]))
+            {
+                return position;
+            }
+            size_t token_end = position;
+            const std::string_view token = ReadIdentifier(text, position, token_end);
+            if (!IsDeclarationDecoration(token))
+            {
+                return position;
+            }
+            position = SkipSpaces(text, token_end);
+            if ((token == "__declspec" || token == "__attribute__" || token == "alignas") &&
+                position < text.size() && text[position] == '(')
+            {
+                const size_t closing = FindMatchingParenthesis(text, position);
+                if (closing == std::string_view::npos)
+                {
+                    return position;
+                }
+                position = closing + 1;
+            }
+        }
+    }
+
+    // One `class`/`struct`/`union`/`enum` declaration whose keyword ends at `keyword_end`.
+    // The name is recorded only when the corpus defines the type (a `{ ... }` body): a
+    // forward declaration (`class WXDLLIMPEXP_FWD_CORE wxListCtrl;`) must not make a wx class
+    // look sample-local, which would hide a real demand row.
+    void CollectClassDefinition(std::string_view text, size_t keyword_end, bool is_enum,
+                                SampleDeclarations& declarations,
+                                std::vector<std::pair<size_t, size_t>>& bodies)
+    {
+        size_t scan = SkipSpaces(text, keyword_end);
+        if (is_enum && scan < text.size() && IsIdentifierStart(text[scan]))
+        {
+            size_t token_end = scan;
+            const std::string_view token = ReadIdentifier(text, scan, token_end);
+            if (token == "class" || token == "struct")
+            {
+                scan = SkipSpaces(text, token_end);
+            }
+        }
+        scan = SkipDeclarationDecorations(text, scan);
+        if (scan >= text.size() || !IsIdentifierStart(text[scan]))
+        {
+            return;  // anonymous, or a keyword with no name
+        }
+        size_t name_end = scan;
+        const std::string_view name = ReadIdentifier(text, scan, name_end);
+
+        size_t probe = name_end;
+        int parenthesis_depth = 0;
+        size_t body_open = std::string_view::npos;
+        while (probe < text.size())
+        {
+            const char character = text[probe];
+            if (character == '(')
+            {
+                ++parenthesis_depth;
+            }
+            else if (character == ')')
+            {
+                if (parenthesis_depth == 0)
+                {
+                    return;  // an unmatched `)` means we are inside a function signature
+                }
+                --parenthesis_depth;
+            }
+            else if (parenthesis_depth == 0)
+            {
+                if (character == '{')
+                {
+                    body_open = probe;
+                    break;
+                }
+                if (character == ';' || character == '=')
+                {
+                    return;  // a forward declaration, a variable, or an initializer
+                }
+            }
+            ++probe;
+        }
+        if (body_open == std::string_view::npos)
+        {
+            return;
+        }
+        const size_t body_close = FindMatchingBrace(text, body_open);
+        if (body_close == std::string_view::npos)
+        {
+            return;
+        }
+        declarations.classes.insert(std::string(name));
+        bodies.emplace_back(body_open + 1, body_close);
+    }
+
+    // The identifier immediately before `end`, skipping trailing non-word characters.
+    [[nodiscard]] std::string_view LastIdentifierBefore(std::string_view text, size_t begin,
+                                                        size_t end)
+    {
+        size_t identifier_end = end;
+        while (identifier_end > begin && !IsWordChar(text[identifier_end - 1]))
+        {
+            --identifier_end;
+        }
+        size_t identifier_begin = identifier_end;
+        while (identifier_begin > begin && IsWordChar(text[identifier_begin - 1]))
+        {
+            --identifier_begin;
+        }
+        return text.substr(identifier_begin, identifier_end - identifier_begin);
+    }
+
+    // `typedef struct {...} Y;` and `typedef enum {...} Color;` (with or without a tag name).
+    // Only a typedef of a class-like type names a sample-local type; an alias such as
+    // `typedef wxDialog MyDialog;` aliases a wx class and must not hide its demand.
+    void CollectTypedef(std::string_view text, size_t typedef_end, SampleDeclarations& declarations,
+                        std::vector<std::pair<size_t, size_t>>& bodies)
+    {
+        const size_t scan = SkipSpaces(text, typedef_end);
+        if (scan >= text.size() || !IsIdentifierStart(text[scan]))
+        {
+            return;
+        }
+        size_t keyword_end = scan;
+        const std::string_view keyword = ReadIdentifier(text, scan, keyword_end);
+        const bool is_enum = keyword == "enum";
+        if (keyword != "struct" && keyword != "union" && keyword != "enum" && keyword != "class")
+        {
+            return;
+        }
+
+        int brace_depth = 0;
+        int parenthesis_depth = 0;
+        size_t statement_end = std::string_view::npos;
+        for (size_t position = keyword_end; position < text.size(); ++position)
+        {
+            const char character = text[position];
+            if (character == '{')
+            {
+                ++brace_depth;
+            }
+            else if (character == '}')
+            {
+                if (brace_depth > 0)
+                {
+                    --brace_depth;
+                }
+            }
+            else if (character == '(')
+            {
+                ++parenthesis_depth;
+            }
+            else if (character == ')')
+            {
+                if (parenthesis_depth > 0)
+                {
+                    --parenthesis_depth;
+                }
+            }
+            else if (character == ';' && brace_depth == 0 && parenthesis_depth == 0)
+            {
+                statement_end = position;
+                break;
+            }
+        }
+        if (statement_end == std::string_view::npos)
+        {
+            return;
+        }
+
+        size_t cursor = SkipSpaces(text, keyword_end);
+        if (is_enum && cursor < text.size() && IsIdentifierStart(text[cursor]))
+        {
+            size_t token_end = cursor;
+            const std::string_view token = ReadIdentifier(text, cursor, token_end);
+            if (token == "class" || token == "struct")
+            {
+                cursor = SkipSpaces(text, token_end);
+            }
+        }
+        cursor = SkipDeclarationDecorations(text, cursor);
+
+        const size_t body_open = text.find('{', cursor);
+        const size_t body_close =
+            (body_open != std::string_view::npos && body_open < statement_end) ?
+                FindMatchingBrace(text, body_open) :
+                std::string_view::npos;
+        if (body_close != std::string_view::npos && body_close < statement_end)
+        {
+            if (cursor < body_open && IsIdentifierStart(text[cursor]))
+            {
+                size_t tag_end = cursor;
+                const std::string_view tag_name = ReadIdentifier(text, cursor, tag_end);
+                if (tag_end <= body_open)
+                {
+                    declarations.classes.insert(std::string(tag_name));
+                }
+            }
+            bodies.emplace_back(body_open + 1, body_close);
+            const std::string_view alias =
+                LastIdentifierBefore(text, body_close + 1, statement_end);
+            if (!alias.empty())
+            {
+                declarations.classes.insert(std::string(alias));
+            }
+            return;
+        }
+
+        // No body: `typedef struct Foo Bar;` names the alias only. The tag is a forward
+        // declaration, which does not make it sample-local.
+        const std::string_view alias = LastIdentifierBefore(text, keyword_end, statement_end);
+        if (!alias.empty() && alias != "const")
+        {
+            declarations.classes.insert(std::string(alias));
+        }
+    }
+
+    [[nodiscard]] bool IsNonFunctionWord(std::string_view word)
+    {
+        static constexpr std::string_view WORDS[] = {
+            "if",       "for",           "while",   "switch",   "return", "sizeof",
+            "decltype", "static_assert", "catch",   "new",      "delete", "throw",
+            "noexcept", "typeid",        "alignof", "operator", "do",     "else"
+        };
+        for (const std::string_view candidate: WORDS)
+        {
+            if (word == candidate)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A preprocessor macro spelled in upper case, optionally behind the `wx` prefix
+    // (`wxDECLARE_EVENT_TABLE`). Such a token names a macro, never a function.
+    [[nodiscard]] bool IsMacroLikeName(std::string_view name)
+    {
+        const std::string_view rest = name.starts_with("wx") ? name.substr(2) : name;
+        if (rest.empty())
+        {
+            return false;
+        }
+        bool has_upper = false;
+        for (const char character: rest)
+        {
+            if (std::islower(static_cast<unsigned char>(character)) != 0)
+            {
+                return false;
+            }
+            if (std::isupper(static_cast<unsigned char>(character)) != 0)
+            {
+                has_upper = true;
+            }
+        }
+        return has_upper;
+    }
+
+    // True when the declaration immediately before `name_position` returns a wx class by
+    // pointer or reference (`wxAuiDockArt* GetDockArt()`, `const wxFont& GetTextFont()`). Such
+    // a declaration is a borrowed view into wx state, and its name is the wx accessor it
+    // shadows, so it is not evidence that the name is the port's own helper. The names the plan
+    // records as real wx demand reached through an untyped receiver (GetDockArt,
+    // GetBackgroundBitmap, GetItem, GetLast, ...) stay rows this way.
+    [[nodiscard]] bool ReturnsWxBorrowedObject(std::string_view text, size_t range_begin,
+                                               size_t name_position,
+                                               const WxHeaderIndex& header_index)
+    {
+        size_t declaration_begin = name_position;
+        while (declaration_begin > range_begin)
+        {
+            const char character = text[declaration_begin - 1];
+            if (character == ';' || character == '{' || character == '}')
+            {
+                break;
+            }
+            --declaration_begin;
+        }
+        size_t declaration_end = name_position;
+        while (declaration_end > declaration_begin &&
+               std::isspace(static_cast<unsigned char>(text[declaration_end - 1])) != 0)
+        {
+            --declaration_end;
+        }
+        if (declaration_end == declaration_begin ||
+            (text[declaration_end - 1] != '*' && text[declaration_end - 1] != '&'))
+        {
+            return false;
+        }
+        for (size_t position = declaration_begin; position < declaration_end;)
+        {
+            if (!IsIdentifierStart(text[position]))
+            {
+                ++position;
+                continue;
+            }
+            size_t word_end = position;
+            const std::string_view word = ReadIdentifier(text, position, word_end);
+            if (header_index.classes.contains(std::string(word)))
+            {
+                return true;
+            }
+            position = word_end;
+        }
+        return false;
+    }
+
+    // Identifiers at declaration position (brace depth zero within the range) immediately
+    // followed by `(`. For a class body that is the member-declaration list; for the whole
+    // file it is the file-scope function declarations. A call inside an inline body sits at a
+    // positive depth, so it is not mistaken for a declaration.
+    void CollectDeclaredFunctions(std::string_view text, size_t range_begin, size_t range_end,
+                                  const WxHeaderIndex& header_index,
+                                  SampleDeclarations& declarations)
+    {
+        int depth = 0;
+        for (size_t position = range_begin; position < range_end; ++position)
+        {
+            const char character = text[position];
+            if (character == '{')
+            {
+                ++depth;
+                continue;
+            }
+            if (character == '}')
+            {
+                if (depth > 0)
+                {
+                    --depth;
+                }
+                continue;
+            }
+            if (depth != 0 || !IsIdentifierStart(character))
+            {
+                continue;
+            }
+            if (position > range_begin && IsWordChar(text[position - 1]))
+            {
+                continue;
+            }
+            size_t word_end = position;
+            const std::string_view word = ReadIdentifier(text, position, word_end);
+            const size_t after = SkipSpaces(text, word_end);
+            if (after >= range_end || text[after] != '(')
+            {
+                continue;
+            }
+            if (IsNonFunctionWord(word) || IsMacroLikeName(word))
+            {
+                continue;
+            }
+            size_t before = position;
+            while (before > range_begin &&
+                   std::isspace(static_cast<unsigned char>(text[before - 1])) != 0)
+            {
+                --before;
+            }
+            if (before > range_begin)
+            {
+                const char previous = text[before - 1];
+                if (previous == '.' || previous == '>' || previous == '~')
+                {
+                    continue;
+                }
+                if (previous == ':' && before >= range_begin + 2 && text[before - 2] == ':')
+                {
+                    continue;
+                }
+            }
+            declarations.functions.insert(std::string(word));
+            if (ReturnsWxBorrowedObject(text, range_begin, position, header_index))
+            {
+                declarations.borrowed_wx_accessors.insert(std::string(word));
+            }
+            position = word_end - 1;
+        }
+    }
+
+    [[nodiscard]] SampleDeclarations CollectSampleDeclarations(const std::vector<SampleFile>& files,
+                                                               const WxHeaderIndex& header_index)
+    {
+        SampleDeclarations declarations;
+        std::vector<std::pair<size_t, size_t>> bodies;
+        for (const SampleFile& file: files)
+        {
+            const std::ifstream input(file.path, std::ios::binary);
+            if (!input.is_open())
+            {
+                continue;
+            }
+            std::ostringstream buffer;
+            buffer << input.rdbuf();
+            const std::string text = kwxgen::sample_scan::StripComments(
+                kwxgen::sample_scan::StripDisabledBlocks(buffer.str()));
+            const std::string_view view(text);
+
+            bodies.clear();
+            for (size_t position = 0; position + 3 < view.size(); ++position)
+            {
+                if (!IsIdentifierStart(view[position]))
+                {
+                    continue;
+                }
+                if (position > 0 && IsWordChar(view[position - 1]))
+                {
+                    continue;
+                }
+                size_t word_end = position;
+                const std::string_view word = ReadIdentifier(view, position, word_end);
+                if (word == "typedef")
+                {
+                    CollectTypedef(view, word_end, declarations, bodies);
+                }
+                else if (word == "class" || word == "struct" || word == "union" || word == "enum")
+                {
+                    CollectClassDefinition(view, word_end, word == "enum", declarations, bodies);
+                }
+                else if (word.starts_with("WX_PG_DECLARE_"))
+                {
+                    // wxPropertyGrid's property-class macros declare a class from their first
+                    // argument, so `WX_PG_DECLARE_ARRAYSTRING_PROPERTY_WITH_VALIDATOR_WITH_DECL
+                    // (wxDirsProperty, ...)` (propgrid/sampleprops.h:101) never reaches
+                    // CollectClassDefinition. Recording the class makes its member calls
+                    // (`wxDirsProperty::OnCustomStringEdit`, sampleprops.cpp:282) sample-local
+                    // instead of a receiver known only to the scanner.
+                    const size_t paren = SkipSpaces(view, word_end);
+                    if (paren < view.size() && view[paren] == '(')
+                    {
+                        const size_t argument = SkipSpaces(view, paren + 1);
+                        if (argument < view.size() && IsIdentifierStart(view[argument]))
+                        {
+                            size_t argument_end = argument;
+                            const std::string_view class_name =
+                                ReadIdentifier(view, argument, argument_end);
+                            declarations.classes.insert(std::string(class_name));
+                        }
+                    }
+                }
+                else
+                {
+                    continue;
+                }
+                position = word_end - 1;
+            }
+
+            CollectDeclaredFunctions(view, 0, view.size(), header_index, declarations);
+            for (const auto& [body_begin, body_end]: bodies)
+            {
+                CollectDeclaredFunctions(view, body_begin, body_end, header_index, declarations);
+            }
+        }
+        return declarations;
     }
 
     // One variable declaration: `wxButton* ok = ...`, a parameter `wxCommandEvent& event`, or
@@ -1302,6 +1739,64 @@ namespace
         std::string detail;
     };
 
+    // One class that publicly declares a method name, with the declaration itself.
+    struct HeaderMethodOwner
+    {
+        std::string class_name;
+        const WxHeaderMember* member = nullptr;
+    };
+
+    // Every public method name the wx headers declare, keyed by name and carrying the class
+    // that declares it. Used only when the call site offers no receiver type: when exactly one
+    // class declares the name, the call can be attributed from the declaration itself rather
+    // than left as a guess (plan section 4.1).
+    using HeaderMethodOwners = std::unordered_map<std::string, std::vector<HeaderMethodOwner>>;
+
+    [[nodiscard]] HeaderMethodOwners BuildHeaderMethodOwners(const WxHeaderIndex& index)
+    {
+        HeaderMethodOwners owners;
+        for (const auto& [class_name, header_class]: index.classes)
+        {
+            for (const WxHeaderMember& member: header_class.members)
+            {
+                if (member.kind != "method" && member.kind != "static-method" &&
+                    member.kind != "virtual-method")
+                {
+                    continue;
+                }
+                owners[member.name].push_back(
+                    HeaderMethodOwner { .class_name = class_name, .member = &member });
+            }
+        }
+        return owners;
+    }
+
+    // The one class declaring `name`, or nothing when no class or several classes do. A virtual
+    // declaration is preferred so the owner is `hook`; its line number is the evidence.
+    [[nodiscard]] std::optional<HeaderMethodOwner>
+        UniqueHeaderMethodOwner(const HeaderMethodOwners& owners, const std::string& name)
+    {
+        const HeaderMethodOwners::const_iterator found = owners.find(name);
+        if (found == owners.end() || found->second.empty())
+        {
+            return std::nullopt;
+        }
+        const std::string& class_name = found->second.front().class_name;
+        const HeaderMethodOwner* chosen = &found->second.front();
+        for (const HeaderMethodOwner& owner: found->second)
+        {
+            if (owner.class_name != class_name)
+            {
+                return std::nullopt;  // several classes declare it: no attribution
+            }
+            if (chosen->member->kind != "virtual-method" && owner.member->kind == "virtual-method")
+            {
+                chosen = &owner;
+            }
+        }
+        return *chosen;
+    }
+
     // Header declaration lookup with a per-class cache: CollectPublicMembers walks the whole
     // wx base chain, which must happen once per receiver class, not once per call site.
     struct HeaderMemberLookup
@@ -1530,6 +2025,12 @@ int RunAuditSamples(const AuditOptions& options)
     std::println(stderr, "Scanning {:L} source files in {:L} samples...", files.size(),
                  scanned_samples.size());
 
+    // First pass: the types and functions the corpus declares itself, shared lexical layer and
+    // `--only-sample` filtering included (CollectSampleFiles already applied the filter).
+    const SampleDeclarations sample_declarations = CollectSampleDeclarations(files, header_index);
+    std::println(stderr, "  sample declarations: {:L} classes, {:L} functions",
+                 sample_declarations.classes.size(), sample_declarations.functions.size());
+
     struct RowKey
     {
         std::string sample;
@@ -1569,6 +2070,7 @@ int RunAuditSamples(const AuditOptions& options)
 
     // Classifier closures -------------------------------------------------
     HeaderMemberLookup header_lookup { .index = header_index };
+    const HeaderMethodOwners header_method_owners = BuildHeaderMethodOwners(header_index);
     const auto classify_method = [&](const std::string& language,
                                      const Occurrence& occurrence) -> std::optional<Resolution>
     {
@@ -1587,6 +2089,14 @@ int RunAuditSamples(const AuditOptions& options)
 
         if (!receiver.empty())
         {
+            // A type the sample corpus declares itself (`wxArtBrowserDialog`,
+            // `wxMediaPlayerFrame`): its members are the port's own code, not wx demand. A
+            // forward declaration never reaches this set, so a wx class stays a wx class.
+            if (sample_declarations.classes.contains(receiver))
+            {
+                return std::nullopt;
+            }
+
             // A known receiver type binds the call to that class's chain; a wrapper on some other
             // class is not evidence that this receiver has the member.
             if (IsMethodOnModelChain(surface, receiver, method))
@@ -1615,6 +2125,20 @@ int RunAuditSamples(const AuditOptions& options)
                                               declaring_class + ":" +
                                               std::to_string(member->line) };
             }
+            // The receiver type is known but no wx header declares the member. When the receiver
+            // class itself exists only in the headers, that class-level gap is the real finding
+            // (plan section 4.1, e.g. wxScrolledCanvas has no model block).
+            const std::map<std::string, WxHeaderClass>::const_iterator header_class =
+                header_index.classes.find(receiver);
+            if (!surface.class_names.contains(receiver) &&
+                header_class != header_index.classes.end())
+            {
+                return Resolution { .owner = std::string(OWNER_C_SURFACE),
+                                    .detail = occurrence.location + " " + receiver +
+                                              " declared in " + header_class->second.header + ":" +
+                                              std::to_string(header_class->second.line) +
+                                              ", absent from the model" };
+            }
             // The receiver type is known but no wx header declares the member: a sample-local
             // helper or an STL member on a custom type. It needs triage, not a wrapper.
             return Resolution { .owner = std::string(OWNER_UNCERTAIN),
@@ -1626,6 +2150,51 @@ int RunAuditSamples(const AuditOptions& options)
         if (surface.method_names.contains(method))
         {
             return std::nullopt;
+        }
+
+        // A function the corpus declares itself, on no wx header and in no model class, is the
+        // port's own helper (`setFailed`, `UploadReport`), not library demand. A declaration that
+        // returns a wx object by pointer or reference is excluded: its name is the wx accessor it
+        // shadows (`GetDockArt`, `GetTextFont`), which the plan records as real wx demand.
+        // A wx-object accessor the corpus itself declares is normally kept as demand, because
+        // its name may be the wx accessor it shadows (GetDockArt). When no wx header declares the
+        // name at all, the sample's own accessor is the only implementation: a port reimplements
+        // it, so the call is not a library gap. The declaration evidence is in the table above.
+        if (IsSampleLocalBorrowedAccessor(method))
+        {
+            return std::nullopt;
+        }
+
+        if (sample_declarations.functions.contains(method) &&
+            !sample_declarations.borrowed_wx_accessors.contains(method) &&
+            !header_method_owners.contains(method) && !surface.method_names.contains(method))
+        {
+            return std::nullopt;
+        }
+
+        // A name the plan records as never-wx (COM/ActiveX, the standard library) outranks a
+        // same-named declaration on an internal wx class: `what` is std::exception::what, not
+        // wxDbgHelpDLL::what, and `get_acc*` are MSAA accessors, not wx methods.
+        std::string_view note;
+        if (IsVettedNonWxMethod(method, note))
+        {
+            return Resolution { .owner = std::string(OWNER_NON_PORTABLE),
+                                .detail = occurrence.location + " " + std::string(note) };
+        }
+
+        // Exactly one wx class declares the name: attribute the call to that declaration instead
+        // of leaving a guess. The class and line are the evidence.
+        const std::optional<HeaderMethodOwner> header_owner =
+            UniqueHeaderMethodOwner(header_method_owners, method);
+        if (header_owner.has_value() && header_owner->member != nullptr)
+        {
+            const std::string owner = (header_owner->member->kind == "virtual-method") ?
+                                          std::string(OWNER_HOOK) :
+                                          std::string(OWNER_C_SURFACE);
+            return Resolution { .owner = owner,
+                                .detail = occurrence.location + " declared on " +
+                                          header_owner->class_name + ":" +
+                                          std::to_string(header_owner->member->line) };
         }
 
         return Resolution { .owner = std::string(OWNER_UNCERTAIN),
@@ -1804,7 +2373,8 @@ int RunAuditSamples(const AuditOptions& options)
         }
         std::ostringstream buffer;
         buffer << input.rdbuf();
-        const std::string text = StripComments(StripDisabledBlocks(buffer.str()));
+        const std::string text = kwxgen::sample_scan::StripComments(
+            kwxgen::sample_scan::StripDisabledBlocks(buffer.str()));
         const std::vector<size_t> line_starts = BuildLineStarts(text);
         const std::string file_label = file.path.generic_string();
 

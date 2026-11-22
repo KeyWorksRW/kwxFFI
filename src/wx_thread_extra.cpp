@@ -9,6 +9,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <memory>
 #include <tuple>
 #include <unordered_map>
 
@@ -366,6 +367,25 @@ extern "C"
         return self->GetDetails(index);
     }
 
+    EXPORT kwxDynamicLibraryList* wxDynamicLibrary_ListLoaded()
+    {
+        return new kwxDynamicLibraryList();
+    }
+
+    EXPORT void* wxDynamicLibrary_MSWGetModuleHandle([[maybe_unused]] wxString* name,
+                                                     [[maybe_unused]] void* address)
+    {
+#if defined(__WINDOWS__)
+        if (name == nullptr)
+        {
+            return nullptr;
+        }
+        return wxDynamicLibrary::MSWGetModuleHandle(*name, address);
+#else
+        return nullptr;
+#endif
+    }
+
     // -----------------------------------------------------------------------
     // wxMutex
     // -----------------------------------------------------------------------
@@ -427,5 +447,117 @@ extern "C"
     EXPORT void wxThread_Sleep(unsigned long milliseconds)
     {
         wxThread::Sleep(milliseconds);
+    }
+    // ---- Phase 6 residual wave R8a -----------------------------------------
+
+    EXPORT int wxThread_GetKind(wxThread* self)
+    {
+        return self == nullptr ? 0 : static_cast<int>(self->GetKind());
+    }
+
+    EXPORT int wxThread_IsDetached(wxThread* self)
+    {
+        return self != nullptr && self->IsDetached();
+    }
+
+    EXPORT int wxThread_Kill(wxThread* self)
+    {
+        return self == nullptr ? 0 : static_cast<int>(self->Kill());
+    }
+
+    EXPORT void* wxThread_MSWGetHandle(wxThread* self)
+    {
+#if defined(__WXMSW__)
+        return self == nullptr ? nullptr : static_cast<void*>(self->MSWGetHandle());
+#else
+        std::ignore = self;
+        return nullptr;
+#endif
+    }
+
+    EXPORT int wxThread_IsMain()
+    {
+        return wxThread::IsMain() ? 1 : 0;
+    }
+
+    EXPORT int wxThread_SetConcurrency(size_t level)
+    {
+        return wxThread::SetConcurrency(level) ? 1 : 0;
+    }
+
+    EXPORT int wxThread_SetNameForCurrent(wxString* name)
+    {
+        return (name != nullptr && wxThread::SetNameForCurrent(*name)) ? 1 : 0;
+    }
+
+    EXPORT wxThread* wxThread_This()
+    {
+        return wxThread::This();
+    }
+
+    EXPORT void wxThread_Yield()
+    {
+        wxThread::Yield();
+    }
+
+    EXPORT int wxSemaphore_IsOk(wxSemaphore* self)
+    {
+        return self != nullptr && self->IsOk();
+    }
+
+    EXPORT int wxSemaphore_TryWait(wxSemaphore* self)
+    {
+        return self == nullptr ? 0 : static_cast<int>(self->TryWait());
+    }
+
+    EXPORT wxDynamicLibrary* wxDynamicLibrary_CreateFromName(wxString* libname, int flags)
+    {
+        if (libname == nullptr)
+        {
+            return nullptr;
+        }
+        std::unique_ptr<wxDynamicLibrary> library =
+            std::make_unique<wxDynamicLibrary>(*libname, flags);
+        if (library->IsLoaded())
+        {
+            RememberLibraryName(library.get(), *libname);
+        }
+        return library.release();
+    }
+
+    EXPORT void* wxDynamicLibrary_GetByOrdinal(wxDynamicLibrary* self, int ordinal)
+    {
+        return self == nullptr ? nullptr : self->GetByOrdinal(ordinal);
+    }
+
+    EXPORT void* wxDynamicLibrary_GetLibHandle(wxDynamicLibrary* self)
+    {
+        return self == nullptr ? nullptr : static_cast<void*>(self->GetLibHandle());
+    }
+
+    EXPORT void* wxDynamicLibrary_GetSymbolAorW(wxDynamicLibrary* self, wxString* name)
+    {
+        return (self == nullptr || name == nullptr) ? nullptr : self->GetSymbolAorW(*name);
+    }
+
+    EXPORT void* wxDynamicLibrary_RawGetSymbol(wxDynamicLibrary* self, wxString* name)
+    {
+        return (self == nullptr || name == nullptr) ? nullptr : self->RawGetSymbol(*name);
+    }
+
+    EXPORT char* wxDynamicLibrary_GetPluginsDirectory()
+    {
+        return ::wxStrdup(wxDynamicLibrary::GetPluginsDirectory().utf8_str());
+    }
+
+    EXPORT void* wxDynamicLibrary_GetProgramHandle()
+    {
+        return static_cast<void*>(wxDynamicLibrary::GetProgramHandle());
+    }
+
+    EXPORT void* wxDynamicLibrary_RawLoad(wxString* libname, int flags)
+    {
+        return libname == nullptr ? nullptr :
+                                    static_cast<void*>(wxDynamicLibrary::RawLoad(*libname, flags));
     }
 }

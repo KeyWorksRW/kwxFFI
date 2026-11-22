@@ -59,7 +59,7 @@ inline std::string TsEscapeName(const std::string& name)
         name == "implements" || name == "private" || name == "protected" || name == "public" ||
         name == "abstract" || name == "declare" || name == "override" || name == "readonly" ||
         name == "satisfies" || name == "as" || name == "namespace" || name == "async" ||
-        name == "await")
+        name == "await" || name == "arguments" || name == "eval")
     {
         return name + "_";
     }

@@ -44,6 +44,12 @@ int wxRegEx_Replace(TSelf(wxRegEx) pObject, TClass(wxString) text, TClass(wxStri
 int wxRegEx_ReplaceAll(TSelf(wxRegEx) pObject, TClass(wxString) text, TClass(wxString) replacement);
 int wxRegEx_ReplaceFirst(TSelf(wxRegEx) pObject, TClass(wxString) text,
                          TClass(wxString) replacement);
+// Escapes the regular-expression metacharacters of `str`; the result is a dup'ed UTF-8
+// TString. ConvertFromBasic translates a POSIX basic regular expression into an extended
+// one using the same lifetime rules.
+TString wxRegEx_QuoteMeta(TClass(wxString) str);
+TString wxRegEx_ConvertFromBasic(TClass(wxString) basic_expr);
+TClassOwned(wxVersionInfo) wxRegEx_GetLibraryVersionInfo();
 
 // ---------------------------------------------------------------------------
 // wxXmlDocument
@@ -75,6 +81,20 @@ void wxXmlDocument_SetFileType(TSelf(wxXmlDocument) pObject, int file_type);
 void wxXmlDocument_AppendToProlog(TSelf(wxXmlDocument) pObject, TClass(wxXmlNode) node);
 TBool wxXmlDocument_AppendChild(TSelf(wxXmlDocument) pObject, TClass(wxXmlNode) child);
 TBool wxXmlDocument_IsOk(TSelf(wxXmlDocument) pObject);
+
+// Doctype, end-of-line string and library version.  wxXmlDoctype is a value type, so its
+// components cross as separate accessors instead of a struct return (docs/expressiveness.md:
+// nested types get a scalar component form).  GetDoctypeString is wxXmlDoctype::GetFullString,
+// the complete "<!DOCTYPE ...>" text.
+TString wxXmlDocument_GetDoctypeRootName(TSelf(wxXmlDocument) pObject);
+TString wxXmlDocument_GetDoctypeSystemId(TSelf(wxXmlDocument) pObject);
+TString wxXmlDocument_GetDoctypePublicId(TSelf(wxXmlDocument) pObject);
+TString wxXmlDocument_GetDoctypeString(TSelf(wxXmlDocument) pObject);
+TString wxXmlDocument_GetEOL(TSelf(wxXmlDocument) pObject);
+// DetachDocumentNode hands the whole in-memory tree (and the nodes under it) to the caller.
+TClassOwned(wxXmlNode) wxXmlDocument_DetachDocumentNode(TSelf(wxXmlDocument) pObject);
+void wxXmlDocument_UnShare(TSelf(wxXmlDocument) pObject);
+TClassOwned(wxVersionInfo) wxXmlDocument_GetLibraryVersionInfo();
 
 // wxXmlNode already has a complete block in `include/kwx_core_extra.h` (create/delete, type,
 // name, content, attributes, children, siblings, parent, line number and conversion flags).

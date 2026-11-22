@@ -675,6 +675,35 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
         return result;
     }
 
+    // Input array of object pointers: `TArrayObject(n, tp, p)` is `int n, TClass(tp)* p`,
+    // i.e. a count plus a table of object pointers the caller keeps alive.  cgo maps the
+    // `void**` table to *unsafe.Pointer, so both layers pass the raw pointer through (the
+    // same shape as TArrayObjectOutVoid below).
+    if (param.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = SplitMacroArg(param.macro_arg);
+        if (names.size() < 3)
+        {
+            std::println(stderr, "Warning: TArrayObject macro_arg '{}' has fewer than 3 components",
+                         param.macro_arg);
+            return result;
+        }
+        const std::string count_name = ParamName(names[0], reserved_name);
+        const std::string data_name = ParamName(names[2], reserved_name);
+
+        if (layer == GoParamLayer::Glue)
+        {
+            result.push_back({ count_name, "int", "C.int(" + count_name + ")", "", "", false });
+            result.push_back({ data_name, "unsafe.Pointer", "(*unsafe.Pointer)(" + data_name + ")",
+                               "", "", true });
+            return result;
+        }
+
+        result.push_back({ count_name, "int", "", "", "", false });
+        result.push_back({ data_name, "unsafe.Pointer", "", "", "", true });
+        return result;
+    }
+
     if (param.macro_name == "TArrayObjectOutVoid")
     {
         const std::string name =

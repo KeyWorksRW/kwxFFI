@@ -264,6 +264,175 @@ This document records key architectural and design decisions made for the kwxFFI
 
 ---
 
+## Decision: Sample-scan receiver visibility: two policies, deliberately
+
+**Date**: 2026-11-21
+
+**Context**: `audit-samples` and `sample-gate` read the same C++ sample trees but answer opposite questions. The audit asks "which demanded symbol is not wrapped anywhere?" and must record every call site it can see. The gate asks "does this sample compile against the generated binding?" and must type a receiver before it can claim a method is missing. Both originally resolved a call against a file-wide last-declaration-wins map, which let one function's local shadow another's. Phase 3 gave them one shared lexical layer; that raised the follow-up question of whether their receiver-visibility algorithms should also be unified.
+
+**Decision**: Keep two receiver-visibility policies, documented here so neither looks accidental.
+
+- **The audit's rule** (`kwxgen/src/audit_samples.cpp`, `LocalReceiverTypeAt` :601-626, applied with the model-resolution guard at :1361-1370 and the unknown-receiver branch at :1408-1416): a call is attributed to a declaration in the innermost enclosing brace block, or to a parameter declared between the enclosing function's signature separator and its body brace. A function-local type wins only when the model resolves the member on it; otherwise the pre-existing file-wide last-wins type is used. When nothing resolves, the receiver is unknown and the occurrence is recorded `owner=uncertain`.
+- **The gate's rule** (`kwxgen/src/sample_scan.h`, `ReceiverDecl` / `ReceiverTypeAt`): a call is attributed by chain prefix over the full brace path. A declaration is visible only when its enclosing-brace chain is a prefix of the call site's chain; an empty chain — file-scope global, function parameter, class or struct member — is visible everywhere. There is no fallback: an unknown receiver is recorded as an advisory `// NOTE method … (receiver type unknown)` and is non-blocking.
+
+**Rationale**:
+
+1. **The bias is opposite because the failure modes are opposite.** The ledger must never lose a demanded symbol: if a local type does not prove the member, the audit falls back to the file-wide type rather than discarding a name, and an unresolvable name still becomes an `uncertain` row for triage. The compile gate must never invent a binding: if it cannot see a declaration, it must not borrow one from another function, so it records the omission as an advisory note instead of asserting a missing wrapper.
+2. **The rules were fixed by measurement, not by symmetry.** The audit's local rule removed mis-attributed rows without turning a previously resolved call into a new row (that is why the fallback exists). The gate's block-chain rule removed 16 false rows in the richtext sample and added none (`plan_state.md:218`). Each change was justified by its own instrument's output.
+3. **Unifying them would make a delta unattributable.** One shared visibility algorithm would move both instruments' numbers in a single step, with no way to say whether a change came from the ledger or the gate, or from the lexical layer or the receiver rule. Keeping the algorithms separate keeps each measurement attributable to one edit.
+
+**Implications**:
+
+- A class member is attributed in the audit only through the file-wide fallback: the audit records a declaration's innermost brace block, and a member declared at class-body scope sits in a different block from the member function that uses it, so the local rule cannot resolve it. That is not a defect; it is the fallback doing its job.
+- The gate's advisory notes are not ledger rows. A `receiver type unknown` note documents that the gate declined to type a receiver; it is non-blocking and never enters the demand ledger.
+- Only the lexical layer is shared (`kwxgen/src/sample_scan.h`): `StripComments`, `StripDisabledBlocks`, `CollectReceiverTypes` and `ReceiverTypeAt` live in one place, so comment/literal/`#if 0` handling can no longer diverge between the instruments. The audit keeps its own `ReceiverDecl`/`LocalReceiverTypeAt` and the gate uses the shared chain-prefix form.
+- A future change to either visibility rule must be measured on its own instrument and recorded in `.private/plan_state.md`; changing both at once is what this decision forbids.
+
+**Status**: Accepted
+
+---
+
+## Decision: Mixin links stay a hand-maintained table
+
+**Date**: 2026-11-21
+
+**Context**: `BuildMixinMap` in `kwxgen/src/class_parser.cpp` pairs interface mixins with their consumers because `include/kwx_classes.h`'s single-parent model cannot express a second base. Phase 4 added `mixin-report`, which derives header-reachable bases and prints the pairs the table does not hold. The question was whether that derivation should replace the table.
+
+**Decision**: Keep the link table hand-maintained. `mixin-report` produces candidates for review; it never edits the table and never fails a build on a candidate.
+
+**Rationale**:
+
+1. **The header index is evidence, not truth.** It is a text-level scan, not a C++ front end, and carries three structural limits:
+   - `wx_header_index.cpp:360-384` harvests every `wx[A-Z]…` identifier after the class colon as a base, so a base template yields its arguments as direct bases — `wxWindowWithItems<wxControl, wxItemContainer>` reports both arguments as bases of its consumers.
+   - It keeps one block per class name, so a class declared in both `wx/msw/` and `wx/generic/` headers is indexed from whichever block was parsed.
+   - It cannot see the platform-conditional inheritance the table deliberately omits (`class_parser.cpp:772-774`: `wxSpinCtrl` and `wxSpinCtrlDouble` inherit `wxTextEntry` only on some platforms and are excluded on purpose).
+2. **Two specific blind spots make derivation unsafe on its own.** The index cannot express `wxRichTextCtrl` -> `wxTextEntryBase` reached through `wxTextCtrlIface`, and it cannot see the kwx consumers `kwxListViewComboPopup` and `kwxTreeCtrlComboPopup`, which exist only in this project's headers. A derived table would silently drop both.
+3. **Link order is output.** The order of entries in the table determines the emitted method order for every consumer, so a derived order would churn every generated file even where the link set is identical. A hand-maintained table is appended to and never re-sorted.
+4. **The measured drift is one reviewable candidate.** Two runs of `mixin-report` are byte-identical (`sha256 c073cd742c02b86780e107a17c5db57a240a0c78072e8c35a5388cf78601b292`) and print:
+
+```text
+MIXIN-SUMMARY mixins=4 links=21 candidates=1
+MIXIN-CANDIDATE wxItemContainer	wxItemContainerImmutable	wx/ctrlsub.h:33
+```
+
+   That single candidate is the whole of the header-reachable drift; it is evidence to review, not a link to add automatically.
+
+**Implications**:
+
+- `mixin-report` plus `tests/checks/mixin_report.py` (`EXPECTED_CANDIDATES = 1`) fails loudly when the candidate set changes, and the failure message instructs the reader to decide whether the candidate needs a `BuildMixinMap` link before updating the constant and `.private/plan_state.md`.
+- `TestMixinMap()` / `CheckMixinMapTargets()` in `tests/unit/parsers_test.cpp` pins all 21 links by name, so a dropped link fails a named check rather than an aggregate count.
+- A new link is still added by hand, with header evidence and a measured `absent_rows` delta, and appended at the end of its consumer list.
+
+**Status**: Accepted
+
+---
+
+## Decision: Member-inventory exclusion status is chain-scoped
+
+**Date**: 2026-11-21
+
+**Context**: `kwxgen member-inventory` lists every public member declaration a class's wx headers carry, including the declarations it inherits, and classifies each row `wrapped`, `excluded` or `absent`. The wrapped half of that classification was already chain-aware: `ModelLookup::For` (`kwxgen/src/member_inventory.cpp:134-201`) walks `parsed_ffi.parent_map` and then `parsed_ffi.mixin_map` and collects every export that wraps a declaration anywhere on the chain. The excluded half was exact-class only: `ExclusionLedger::Lookup` matched `(class, member)` and then the `*` row, so a row recorded on a base class or mixin never applied to a derived class's inherited declaration, even though `CollectPublicMembers` deliberately puts that declaration in the derived class's row set.
+
+The defect is reproducible: `wxCollapsibleHeaderCtrl` reported `GetHWND` as `absent`/`unexplained`, while `include/gen/kwx_exclusions.tsv:521` records `wxWindow\tGetHWND\tplatform-absent\t...` and `wxWindow` is an ancestor of `wxCollapsibleHeaderCtrl`. Such a class's absent rows were dominated by `wxWindowMSW` internals (`MSW*`, `Handle*`, `Do*`, `WX*`) — declarations excluded on the class that declares them. Because every derived class repeats its bases' declarations, each excluded base member reappeared as a false `absent` once per derived class. That is the deferral recorded in `.private/p6_progress.md:2156-2158`, which was worked around with about 1,200 explicit per-class ledger rows.
+
+**Decision**: Exclusion status is resolved along the declaration's inheritance chain. `ExclusionLedger::LookupInChain` (`kwxgen/src/member_inventory.cpp:65-113`) walks the class itself, then its parent, then its mixins, breadth-first, in the same order `ModelLookup::For` uses, and returns the reason recorded by the nearest chain class that has a ledger row for the member; the `*` row remains the last resort. The class that supplied the reason is returned through an out-parameter for diagnostics only — the TSV gains no column. The row loop (`:766-773`) calls this lookup in place of the exact-class one. A non-empty reason still means `PairResult::not_expressible`, and the row becomes `excluded` with that reason. Unchanged: the TSV header and columns, `PairDeclaration`, the C-shape rules, the `Create` static-factory special case, the destructor pairing, the `not_expressible` fallback, and the `--require-covered` exit codes.
+
+**Rationale**:
+
+1. **The measured delta.** For the 752-class demand set, `absent_rows` falls **9,153 -> 6,111** (-3,042). All 3,042 rows that changed from `absent` to `excluded` resolve to a ledger row on a class in that demanded class's ancestor set (built from `parent_map`/`mixin_map`); 0 are unattributable and 0 rely on the `*` row. `excluded` rows rise 43,976 -> 46,929 (+2,953) and `wrapped` rows rise 41,407 -> 41,496 (+89); the three counts reconcile exactly: -3,042 absent, +89 wrapped, +2,953 excluded. `wxCollapsibleHeaderCtrl/GetHWND` now reads `excluded`/`platform-absent`. **Precedence rule (measured in the same round, not an optional refinement):** a real export always wins over a ledger row, so pairing is evaluated first into a trial copy of the pairing state, the trial is committed only when the declaration pairs `wrapped`, and the chain ledger classifies only declarations that no export pairs. Without that order an ancestor's by-name ledger row masked 179 genuinely wrapped derived declarations; with it, all 179 regain `wrapped` and a further 89 declarations that a same-name row had also masked pair with their exports.
+
+2. **Both halves of the classification now share one inheritance model.** The wrapped side walks `parent_map` then `mixin_map`; the excluded side now walks the same edges in the same order, so a future change to the chain (a new mixin link, a corrected parent) moves both measurements together instead of leaving one stale.
+
+3. **No assertion was relaxed.** A member that no ancestor resolves still counts as `absent` and still fails `--require-covered`: the command still exits 1 on the remaining 6,111 rows. Of the 752 demanded classes, 327 had zero absent rows before and every one still has zero (37 more classes became fully covered). The C surface, `include/gen/kwx_exclusions.tsv`, `tests/` and every generated tree are untouched — this is an instrument correction, not a checker weakening.
+
+**Implications**:
+
+- Most of the ~1,200 explicit per-class ledger rows written as a workaround are now redundant for inherited declarations. They are left in place: removing them is a ledger edit and belongs to its own measured round.
+- The ledger is keyed by `(class, member)` with no kind or signature dimension, so a by-name row still covers every declaration of that name on a class, including an override that does have an export. The precedence rule above makes that harmless for the `wrapped` status (an export always wins), but it is why §3's `exclusion_policy.py` must not treat a by-name ledger row as an error merely because some declaration of the same name is wrapped: the row exists for the declarations that cannot cross (base constructor groups such as `wxInputStream\twxInputStream\tinternal`, `wxSizer\twxSizer\tinternal`, `wxPGEditor\twxPGEditor\tnon-portable`; 65 distinct rows plus 20 `*` wildcards). A kind- or signature-aware ledger key would remove the coarseness if it ever produces a wrong report.
+- The `*` wildcard rows still apply only after the whole chain, so they can never shadow a class-specific row.
+- A future change to this rule must re-run `member-inventory --classes demand --require-covered` and record the `absent_rows` delta in `.private/plan_state.md` (plan §0).
+
+**Status**: Accepted; supersedes the deliberate deferral recorded in `.private/p6_progress.md:2156-2158`.
+
+---
+
+## Decision: Behaviour probes never run in-process
+
+**Date**: 2026-11-21
+
+**Context**: Phase 7 runs 1,132 behaviour probes against `lib/shared/Release/kwxFFI.dll` to prove that each exported class factory, getter, setter, owned return and hook works at runtime. This wx Release build compiles `wxASSERT` in (`build/_deps/wxwidgets-src/include/wx/debug.h:42-44`; the build's `setup.h` does not lower `wxDEBUG_LEVEL`), and the default handler calls `ShowAssertDialog()`, which is `::MessageBox(nullptr, ...)` on MSW (`build/_deps/wxwidgets-src/src/common/appbase.cpp:1333`). With no user to click it, that box blocks forever, and its text goes to `wxMessageOutputDebug`, so captured stdout/stderr is usually empty. The first shadow pass showed the shape of the problem: of 1,196 cases, 16 hit the parent's hard timeout, 59 recorded an assert, 82 failed to produce a report and 3 crashed. Booting a GUI application does not remove the hazard: once a `wxApp` is current, the default log target is a GUI target whose `wxLogError` opens the same modal box.
+
+**Decision**: Every behaviour probe runs in a child process owned by `tests/checks/_probe_run.py`, whose `subprocess.run(timeout=…)` is the only hard timeout. The orchestrating process never imports `ctypes`, never loads the library and never starts a subprocess itself. The child installs `expSetAssertMode(1)` before its first library call, boots `kwxLogUseStderr` -> `kwxApp_Create` -> `kwxConsoleInitialize`, re-attaches the stderr log target after `wxEntryStart` deletes the pre-init one, runs exactly one case and leaves through `os._exit(0)`. `surface_rules` is the static half and never loads the library at all.
+
+**Rationale**:
+
+1. **The failure is unbounded, not slow.** An in-process assert cannot be timed out, cancelled or interrupted: the thread is inside a native modal loop, so the orchestrator would hang with no result and no diagnostic. Only a process boundary can bound it, and `subprocess.run(timeout=…)` already kills and reaps the child.
+2. **The measured result.** After the child protocol and the mode-1 recorder landed, the same corpus at 1,132 cases produced PASS 1,132, every `FAIL_*` 0 and 0 recorded asserts. The 16 timeouts, 59 asserts and 82 report failures of the first shadow pass were all harness/boot defects, not product defects, which is exactly the class of problem a process boundary makes visible instead of fatal.
+3. **A booted GUI app does not make logging safe.** `wxEntryStart` deletes the log target installed before initialization (`wxwidgets-src/src/common/init.cpp:411-417`) and leaves none active; the next `wxLog` call would create the app traits' GUI target and open a modal box. Re-attaching stderr after initialization is therefore part of the protocol, not an optimisation.
+4. **Exit 78 is a contract, not a retry.** A child that cannot resolve `expSetAssertMode` exits 78 and writes `{"skipped": "assert-control-missing"}`; the parent maps that to `SKIP` and `surface_fidelity` exits 77 when the whole run skipped. Retrying an old library would only repeat the same missing symbol.
+
+**Implications**:
+
+- `surface_fidelity` exits 77 when no library is found and never loads one itself; every call goes through `run_case`, so an assert or a crash costs one bounded child, never the run.
+- `assert_mode` 1 is the default for every case; `assert_mode` 2 is permitted only with a non-empty `assert_reason`, and `surface_rules` fails a mode-2 case without one and a mode-0 case at all.
+- Per-case overhead is a process start plus a GUI boot (about 0.2 s on this machine); 1,132 cases at `--jobs 8` finish in about 35 s, and no child is left running because the parent owns the timeout and the child writes its own pid beside the report.
+- A change to the probe protocol must keep the three Phase 1 exports (`expSetAssertMode`, `expTakeAssertReport`, `expTriggerAssertForTest`) and the 78 sentinel intact; `tests/README.md` carries the operator-facing version of this rule.
+
+**Status**: Accepted
+
+---
+
+## Decision: The Go sample gate builds one package per run
+
+**Date**: 2026-11-22
+
+**Context**: `kwxgen sample-gate --lang go --compile` emitted one reference file per sample into a single shared `<out>/go/` directory, and then assembled a Go package from every `*.go` file in that directory for each sample. The directory compounded: when the third sample was built, its package also carried the earlier samples' references, and because those references declare the same package-level identifiers the package failed on a redeclaration of `_gate_m<n>` that named a sample unrelated to the one under test. It also ran one cgo build per sample. A cold cgo build of the generated glue (18,777 symbols) measures 1,267 s and 1,346 s on this machine, so building per sample across the enumerated 98-sample corpus would cost about 34 hours of wall time and would report cross-sample collisions as per-sample failures.
+
+**Decision**: The Go adapter builds exactly one package per `sample-gate` invocation. `BuildGoPackage` (`kwxgen/src/sample_gate.cpp`) assembles `out_root/go_package` from the current run's references only (`language_dir` is cleaned of `sample_gate_*` files before emission, so an `--out` reuse cannot carry an earlier run in), copies the consumer's hand-written runtime files, writes `go.mod`, sets `CGO_CFLAGS`, and runs `go build -gcflags=-e ./...` once under `RunProcessWithBudget(..., adapter.compile_budget_seconds)` — 1,800 s in `tests/sample_gate/go.json`. Diagnostics are attributed to a sample by the exact filename `sample_gate_<sample>_sample_gate_gen.go` in the raw toolchain output; a package-level error that names no reference marks every reference in the run failed, because it is not evidence that any individual reference is sound. `-gcflags=-e` removes the compiler's 10-error cutoff so diagnostics from later references are still emitted. The checker gives this row a 3,600 s wall-clock budget through `LANGUAGE_TIMEOUTS` in `tests/checks/sample_gate.py`.
+
+**Rationale**:
+
+1. **One build is what the compiler can do.** Every reference in a run shares one generated binding package, so compiling that package once type-checks every reference in it; per-sample builds recompiled the same 18,777-symbol glue once per sample. Measured on this machine: single-sample 1,238 s, `--only-sample minimal,splash` 1,240.5 s, and an `--out` reuse run 1,254.1 s. The second sample is effectively free because the build count, not the sample count, sets the wall time.
+2. **Filename attribution is exact, not heuristic.** The reference filename is deterministic (`sample_gate_<sample>_sample_gate_gen.go`), so a diagnostic line maps to exactly one sample by substring, and a line that names no reference is reported as package-level rather than credited to whichever sample happened to be current.
+3. **The failure direction is conservative.** When the package fails without naming a reference, every selected reference is reported failed. Reporting them as passing because "nothing named them" would hide the one failure that matters most — a package-level break in the generated glue, which no individual reference caused but every individual reference depends on.
+4. **`-gcflags=-e` is required for correct attribution.** Without it `go build` stops after 10 errors per package, so later references never reach the compiler and would be reported as passing on the strength of not being mentioned.
+
+**Implications**:
+
+- A Go gate run costs one cold cgo build regardless of `--only-sample` size. The checker's 3,600 s budget covers the measured 1,267 s with headroom for a slower machine; it is a measured budget, not a relaxed assertion — `EXPECT_ALL_PASS`, every threshold and `tests/sample_gate/go.json` are unchanged, and the adapter's own 1,800 s `compile_budget_seconds` still governs the build.
+- Diagnostics stay bounded: `--compiler-lines` (default 25, ceiling 200) per sample and 1,000 lines per run, with full toolchain output in `<out>/compiler_logs/go_*.log`. A red run prints the log path; read the log rather than raising the caps.
+- A package-level failure is visible as `[FAIL] go (generated binding package)` followed by one `MISSING <sample> go compile: the generated binding package was rejected` row per selected reference.
+- A future adapter that builds one aggregate artifact for a whole selection should follow the same shape: one artifact per run, exact-filename attribution, and conservative failure propagation.
+
+**Status**: Accepted
+
+---
+
+## Decision: Sample-gate references are locale-independent
+
+**Date**: 2026-11-22
+
+**Context**: `kwxgen/src/main.cpp:1083` installs the host locale with `std::locale::global(std::locale(""))` so `{:L}` message formatting matches the user's environment. A default-constructed `std::ostringstream` inherits that global locale, so every stream in `kwxgen/src/sample_gate.cpp` that serialised a `size_t` counter into emitted source applied the locale's thousands separator. Under an English (United States) locale the reference for the `drawing` sample contained `var _gate_drawing_m1,000 = ...`, and `_gate_drawing_m1,000` is not a valid identifier in TypeScript, Rust or Go. Every sample with more than 999 demanded items (`drawing`, `widgets`, `splash`) therefore produced a reference that TypeScript, Rust or Go could not compile, for a reason unrelated to the surface.
+
+**Decision**: The six reference emitters — `EmitTypeScriptReference`, `EmitGoReference`, `EmitRustReference`, `EmitJuliaReference`, `EmitLuaReference`, `EmitFortranReference` — imbue `std::locale::classic()` on their own `std::ostringstream` before the first insertion, so emitted source is byte-identical regardless of the host locale. The global locale itself is left untouched: `kwxgen/src/class_parser.cpp:844`, `kwxgen/src/exports_gen.cpp:136` and `kwxgen/src/verify.cpp:121` each construct their own `std::locale("")` for `{:L}` output and do not depend on changing the global. `tests/checks/sample_gate.py` gains `check_reference_identifiers`, which emits the `drawing` reference for TypeScript, Go and Rust without `--compile` and fails on any line matching `[A-Za-z0-9_],\d{3}\b`.
+
+**Rationale**:
+
+1. **The defect is locale-dependent, so it hides on a test host with a locale that groups nothing.** Fixing it at the six emitters makes the output a property of the generator instead of the machine it runs on. `sample_gate.cpp`'s remaining four `std::ostringstream` uses (`ReadTextFile`-style buffers at :929 and :2563, and the child-process log buffers at :1907 and :2003) only copy file bytes with `<< rdbuf()` and serialise no number, so they do not imbue and their output is unaffected.
+2. **No identifier may carry a separator.** The counters are not only formatting — they are part of the identifier text (`_gate_c<n>`, `_gate_t<n>`, `_gate_m<n>`, `_gate_<sample>_t<n>`), so a separator is a syntax error, not a cosmetic difference. It has to be impossible, not merely unlikely.
+3. **The fix stays local.** Touching the global at `main.cpp:1083` would change `{:L}` message formatting for the rest of the tool, and the three commands that want the host locale would then have to re-install it. Imbuing the six streams changes exactly the six streams whose output is source code.
+4. **The guard is cheap and permanent.** `check_reference_identifiers` runs three no-`--compile` invocations of `--only-sample drawing` (one reference per language) and inspects the emitted text. `drawing`'s four-digit counters make it non-vacuous; a stream that started grouping again fails the check by name and line.
+
+**Implications**:
+
+- A new reference emitter, or any stream that serialises a number into generated source, must imbue `std::locale::classic()`; `check_reference_identifiers` covers TypeScript, Go and Rust, the three backends where the counters become identifiers.
+- The locale fix does not change what the gate demands or how it classifies a sample: the same classes, members, factories and MISSING rows are emitted, now with legal identifier text.
+- `EXPECT_ALL_PASS`, `LANGUAGE_TIMEOUTS`, every adapter budget and `tests/expected/symbols.sha256` are unchanged by this decision.
+
+**Status**: Accepted
+
+---
+
 <!-- Template for future decisions:
 
 ## Decision: [Title]

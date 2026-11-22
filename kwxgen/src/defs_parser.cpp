@@ -9,10 +9,12 @@
 
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <regex>
 #include <string>
+#include <system_error>
 
-std::vector<ConstantDecl> ParseDefs(const std::filesystem::path& filePath)
+std::vector<ConstantDecl> ParseDefsFile(const std::filesystem::path& filePath)
 {
     std::vector<ConstantDecl> results;
     std::ifstream file(filePath);
@@ -74,6 +76,24 @@ std::vector<ConstantDecl> ParseDefs(const std::filesystem::path& filePath)
             decl.return_type = "void*";
             results.push_back(std::move(decl));
         }
+    }
+    return results;
+}
+
+std::vector<ConstantDecl> ParseDefs(const std::filesystem::path& filePath)
+{
+    std::vector<ConstantDecl> results = ParseDefsFile(filePath);
+
+    // The generated companion lives in `gen/<stem>_gen.cpp` beside the hand-written file.
+    // Absence is normal before the first `surface-gen` run.
+    const std::filesystem::path companion =
+        filePath.parent_path() / "gen" / (filePath.stem().string() + "_gen.cpp");
+    std::error_code exists_error;
+    if (std::filesystem::is_regular_file(companion, exists_error))
+    {
+        std::vector<ConstantDecl> generated = ParseDefsFile(companion);
+        results.insert(results.end(), std::make_move_iterator(generated.begin()),
+                       std::make_move_iterator(generated.end()));
     }
     return results;
 }

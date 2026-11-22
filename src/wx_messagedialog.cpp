@@ -121,4 +121,21 @@ extern "C"
     {
         delete self;
     }
+    // ---- Phase 6 residual wave R8a ----
+    EXPORT char* wxRichMessageDialog_GetCheckBoxText(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? nullptr : ::wxStrdup(self->GetCheckBoxText().utf8_str());
+    }
+    EXPORT char* wxRichMessageDialog_GetDetailedText(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? nullptr : ::wxStrdup(self->GetDetailedText().utf8_str());
+    }
+    EXPORT int wxRichMessageDialog_GetFooterIcon(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? 0 : self->GetFooterIcon();
+    }
+    EXPORT char* wxRichMessageDialog_GetFooterText(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? nullptr : ::wxStrdup(self->GetFooterText().utf8_str());
+    }
 }

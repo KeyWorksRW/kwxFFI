@@ -18,6 +18,7 @@
 #include "lang/lang_rust.h"
 #include "lang/lang_typescript.h"
 #include "model.h"
+#include "sample_scan.h"
 #include "wx_header_index.h"
 
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
@@ -57,14 +59,86 @@ namespace
 {
 
     constexpr int SKIP_EXIT_CODE = 77;
-    constexpr size_t MAX_COMPILER_LINES = 25;
+    constexpr int DEFAULT_DIAGNOSTIC_LINES = 25;
+    constexpr int DIAGNOSTIC_LINES_CEILING = 200;
+    constexpr size_t TOTAL_PRINTED_DIAGNOSTIC_LINES = 1000;
 
     constexpr std::array<std::string_view, 6> GATE_LANGUAGES { "fortran", "go",   "julia",
                                                                "lua",     "rust", "typescript" };
 
     // -------------------------------------------------------------------------
-    // Text helpers.  The audit command keeps its own copies file-local; the gate needs
-    // the same offset-preserving comment stripper so a reported line matches the sample.
+    // Bounded diagnostics.  Per-sample output is capped by --compiler-lines, the whole run by
+    // TOTAL_PRINTED_DIAGNOSTIC_LINES; the complete toolchain output always goes to
+    // <out>/compiler_logs/ so a bounded stdout never hides a diagnostic.
+    // -------------------------------------------------------------------------
+
+    struct DiagnosticPrinter
+    {
+        size_t per_sample_limit = static_cast<size_t>(DEFAULT_DIAGNOSTIC_LINES);
+        size_t total_limit = TOTAL_PRINTED_DIAGNOSTIC_LINES;
+        size_t printed = 0;
+        size_t suppressed = 0;
+        fs::path log_dir;
+
+        void Print(std::string_view line)
+        {
+            if (printed < total_limit)
+            {
+                std::println(stderr, "    {}", line);
+                ++printed;
+                return;
+            }
+            ++suppressed;
+        }
+
+        void ReportSuppressed() const
+        {
+            if (suppressed != 0)
+            {
+                std::println(stderr,
+                             "    ({} more diagnostic line(s) suppressed; full output in {})",
+                             suppressed, log_dir.generic_string());
+            }
+        }
+    };
+
+    // Writes the complete toolchain output to <out_root>/compiler_logs/<lang>_<label>.log with
+    // CRLF normalised to LF.  Returns the absolute log path, or an empty path when the log
+    // cannot be written.
+    // NOLINTNEXTLINE(bugprone-identical-type-multi-param): lang/label are distinct key parts
+    [[nodiscard]] fs::path WriteCompilerLog(const fs::path& out_root, std::string_view lang,
+                                            std::string_view label, std::string_view output)
+    {
+        std::error_code error_code;
+        const fs::path log_dir = fs::absolute(out_root / "compiler_logs", error_code);
+        if (!fs::create_directories(log_dir, error_code) && error_code)
+        {
+            return {};
+        }
+        const fs::path log_path = log_dir / (std::string(lang) + "_" + std::string(label) + ".log");
+
+        std::string normalised;
+        normalised.reserve(output.size());
+        for (const char character: output)
+        {
+            if (character != '\r')
+            {
+                normalised += character;
+            }
+        }
+
+        std::ofstream log_file(log_path, std::ios::binary | std::ios::trunc);
+        if (!log_file.is_open())
+        {
+            return {};
+        }
+        log_file << normalised;
+        return log_path;
+    }
+
+    // -------------------------------------------------------------------------
+    // Text helpers.  Comment, literal and `#if 0` stripping lives in `sample_scan` so both
+    // sample instruments read the same input.
     // -------------------------------------------------------------------------
 
     [[nodiscard]] bool IsWordChar(char character)
@@ -81,97 +155,6 @@ namespace
         }
         const size_t end = text.find_last_not_of(" \t\r\n");
         return std::string(text.substr(begin, end - begin + 1));
-    }
-
-    [[nodiscard]] std::string StripComments(std::string_view text)
-    {
-        enum class State
-        {
-            code,
-            line_comment,
-            block_comment,
-            string_literal,
-            char_literal
-        };
-
-        std::string cleaned(text);
-        State state = State::code;
-        for (size_t index = 0; index < cleaned.size(); ++index)
-        {
-            const char character = cleaned[index];
-            const char next = (index + 1 < cleaned.size()) ? cleaned[index + 1] : '\0';
-            switch (state)
-            {
-                case State::code:
-                    if (character == '/' && next == '/')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[index + 1] = ' ';
-                        ++index;
-                        state = State::line_comment;
-                    }
-                    else if (character == '/' && next == '*')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[index + 1] = ' ';
-                        ++index;
-                        state = State::block_comment;
-                    }
-                    else if (character == '"')
-                    {
-                        state = State::string_literal;
-                    }
-                    else if (character == '\'')
-                    {
-                        state = State::char_literal;
-                    }
-                    break;
-                case State::line_comment:
-                    if (character == '\n')
-                    {
-                        state = State::code;
-                    }
-                    else
-                    {
-                        cleaned[index] = ' ';
-                    }
-                    break;
-                case State::block_comment:
-                    if (character == '*' && next == '/')
-                    {
-                        cleaned[index] = ' ';
-                        cleaned[index + 1] = ' ';
-                        ++index;
-                        state = State::code;
-                    }
-                    else if (character != '\n')
-                    {
-                        cleaned[index] = ' ';
-                    }
-                    break;
-                case State::string_literal:
-                    if (character == '\\')
-                    {
-                        ++index;
-                    }
-                    else if (character == '"')
-                    {
-                        state = State::code;
-                    }
-                    break;
-                case State::char_literal:
-                    if (character == '\\')
-                    {
-                        ++index;
-                    }
-                    else if (character == '\'')
-                    {
-                        state = State::code;
-                    }
-                    break;
-            }
-        }
-        return cleaned;
     }
 
     [[nodiscard]] std::vector<size_t> BuildLineStarts(std::string_view text)
@@ -269,10 +252,38 @@ namespace
         std::vector<std::string> compile_flags;      // fortran: gfortran flags
         std::vector<std::string> include_paths;      // extra include paths (go cgo)
         std::vector<std::string> clear_environment;  // environment names set empty for the child
+        // Members the consumer's hand-written runtime supplies instead of a generated wrapper
+        // (Go's wx/event.go implements EvtHandler.Bind/Unbind idiomatically).
+        std::map<std::string, std::vector<std::string>> consumer_members;
+        // Consumer-owned hand-written runtime files that the emitter deliberately does not
+        // generate (Go's wx/types.go, event.go, app.go, xpm.go).  A real consumer build has
+        // them, so the isolated gate package must stage the same files to be a fair test.
+        // {kwx_root} in consumer_files_root expands to the current working directory.
+        std::string consumer_files_root;
+        std::vector<std::string> consumer_files;
         int skip_return_code = SKIP_EXIT_CODE;
         int compile_budget_seconds = 300;
         std::string module_layout;
         std::string notes;
+    };
+
+    // One generated Go reference, kept so the single package build can attribute a toolchain
+    // line back to the sample whose file named it.
+    struct GoReference
+    {
+        std::string sample;
+        fs::path path;
+    };
+
+    // The outcome of the one `go build` a gate run performs.
+    struct GoPackageResult
+    {
+        int exit_code = 0;
+        bool timed_out = false;
+        std::string output;
+        std::map<std::string, std::vector<std::string>> failures;
+        std::vector<std::string> unattributed;
+        fs::path log_path;
     };
 
     [[nodiscard]] bool LoadAdapter(const fs::path& adapters_dir, const std::string& language,
@@ -633,215 +644,9 @@ namespace
         occurrences.push_back(occurrence);
     }
 
-    // One declared name and the chain of brace blocks enclosing it (outermost first).  A name
-    // is visible at a call site when that chain is a prefix of the call site's chain -- so a
-    // declaration in an enclosing block stays visible inside a nested one -- while a declaration
-    // in a sibling function is not.  The chain is empty for a file-scope global, a function
-    // parameter (its parameter list precedes the body brace) and a class/struct member.  A
-    // file-wide last-wins map made one function's local shadow another's: `wxImage image;` in a
-    // later handler was read as the `wxRichTextImage* image` of an earlier one, so the gate
-    // demanded a wxRichTextImage wrapper for wxImage::GetType.
-    struct ReceiverDecl
-    {
-        size_t position;
-        std::vector<size_t> block_path;
-        std::string name;
-        std::string type;
-    };
-
-    using ReceiverTypes = std::vector<ReceiverDecl>;
-
-    // True when `brace` opens a class or struct body rather than a function body or a nested
-    // block: the nearest class/struct keyword before it is on the same statement.
-    [[nodiscard]] bool IsClassBodyBrace(const std::string& text, size_t brace)
-    {
-        size_t walk = brace;
-        while (walk > 0 && std::isspace(static_cast<unsigned char>(text[walk - 1])) != 0)
-        {
-            --walk;
-        }
-        if (walk > 0 && text[walk - 1] == ')')
-        {
-            return false;
-        }
-        size_t begin = walk;
-        while (begin > 0 && text[begin - 1] != ';' && text[begin - 1] != '{' &&
-               text[begin - 1] != '}')
-        {
-            --begin;
-        }
-        const std::string statement = text.substr(begin, walk - begin);
-        return statement.find("class ") != std::string::npos ||
-               statement.find("struct ") != std::string::npos;
-    }
-
-    [[nodiscard]] ReceiverTypes CollectReceiverTypes(const std::string& text,
-                                                     const WxHeaderIndex& header_index)
-    {
-        ReceiverTypes receiver_types;
-        std::vector<size_t> blocks;
-        for (size_t position = 0; position + 2 < text.size(); ++position)
-        {
-            if (text[position] == '{')
-            {
-                blocks.push_back(position);
-                continue;
-            }
-            if (text[position] == '}')
-            {
-                if (!blocks.empty())
-                {
-                    blocks.pop_back();
-                }
-                continue;
-            }
-            if (text[position] != 'w' || text[position + 1] != 'x')
-            {
-                continue;
-            }
-            if (position > 0 && IsWordChar(text[position - 1]))
-            {
-                continue;
-            }
-            size_t end = position + 2;
-            while (end < text.size() && IsWordChar(text[end]))
-            {
-                ++end;
-            }
-            if (end == position + 2 ||
-                std::isupper(static_cast<unsigned char>(text[position + 2])) == 0)
-            {
-                continue;
-            }
-            const std::string class_name = text.substr(position, end - position);
-            if (!header_index.classes.contains(class_name))
-            {
-                continue;
-            }
-            size_t scan = SkipSpaces(text, end);
-            while (scan < text.size() && (text[scan] == '*' || text[scan] == '&'))
-            {
-                scan = SkipSpaces(text, scan + 1);
-            }
-            if (text.compare(scan, 5, "const") == 0 && scan + 5 < text.size() &&
-                std::isspace(static_cast<unsigned char>(text[scan + 5])) != 0)
-            {
-                scan = SkipSpaces(text, scan + 5);
-            }
-            if (scan >= text.size() ||
-                !(std::isalpha(static_cast<unsigned char>(text[scan])) != 0 || text[scan] == '_'))
-            {
-                continue;
-            }
-            size_t name_end = scan;
-            while (name_end < text.size() && IsWordChar(text[name_end]))
-            {
-                ++name_end;
-            }
-            const std::string name = text.substr(scan, name_end - scan);
-            const size_t after = SkipSpaces(text, name_end);
-            if (after < text.size() &&
-                (text[after] == ';' || text[after] == '=' || text[after] == ',' ||
-                 text[after] == ')' || text[after] == ':' || text[after] == '{'))
-            {
-                // A class/struct member is reachable from every member function of the class.
-                std::vector<size_t> block_path = blocks;
-                if (!block_path.empty() && IsClassBodyBrace(text, block_path.back()))
-                {
-                    block_path.clear();
-                }
-                receiver_types.push_back(ReceiverDecl { .position = position,
-                                                        .block_path = std::move(block_path),
-                                                        .name = name,
-                                                        .type = class_name });
-            }
-        }
-        // `auto* const ruler = new wxStaticText(...)` — infer from the initializer.
-        for (size_t position = 0;;)
-        {
-            position = text.find("new ", position);
-            if (position == std::string::npos)
-            {
-                break;
-            }
-            const size_t scan = SkipSpaces(text, position + 4);
-            size_t end = scan;
-            while (end < text.size() && IsWordChar(text[end]))
-            {
-                ++end;
-            }
-            const std::string class_name = text.substr(scan, end - scan);
-            const size_t after = SkipSpaces(text, end);
-            if (after < text.size() && text[after] == '(' &&
-                header_index.classes.contains(class_name))
-            {
-                // Walk back over `= ` to the declared name.
-                size_t cursor = position;
-                while (cursor > 0 &&
-                       std::isspace(static_cast<unsigned char>(text[cursor - 1])) != 0)
-                {
-                    --cursor;
-                }
-                if (cursor > 0 && text[cursor - 1] == '=')
-                {
-                    --cursor;
-                    while (cursor > 0 &&
-                           std::isspace(static_cast<unsigned char>(text[cursor - 1])) != 0)
-                    {
-                        --cursor;
-                    }
-                    size_t begin = cursor;
-                    while (begin > 0 && IsWordChar(text[begin - 1]))
-                    {
-                        --begin;
-                    }
-                    if (begin < cursor)
-                    {
-                        // The inferred name is recorded at file scope: an `auto` declaration
-                        // spells no class, and these names are unique per sample file.
-                        receiver_types.push_back(
-                            ReceiverDecl { .position = position,
-                                           .block_path = {},
-                                           .name = text.substr(begin, cursor - begin),
-                                           .type = class_name });
-                    }
-                }
-            }
-            position = end;
-        }
-        std::ranges::stable_sort(receiver_types, {}, &ReceiverDecl::position);
-        return receiver_types;
-    }
-
-    // The type to use for `name` at `call_position`: the nearest preceding declaration whose
-    // block chain is a prefix of the call site's chain (see ReceiverDecl).
-    [[nodiscard]] std::string ReceiverTypeAt(const ReceiverTypes& receiver_types,
-                                             const std::string& name, size_t call_position,
-                                             const std::vector<size_t>& call_path)
-    {
-        std::string type;
-        for (const ReceiverDecl& declaration: receiver_types)
-        {
-            if (declaration.position >= call_position)
-            {
-                break;
-            }
-            if (declaration.name != name)
-            {
-                continue;
-            }
-            if (declaration.block_path.size() <= call_path.size() &&
-                std::equal(declaration.block_path.begin(), declaration.block_path.end(),
-                           call_path.begin()))
-            {
-                type = declaration.type;
-            }
-        }
-        return type;
-    }
-
     void ScanSampleText(const std::string& text, const std::string& file_label,
-                        const WxHeaderIndex& header_index, const ReceiverTypes& receiver_types,
+                        const WxHeaderIndex& header_index,
+                        const std::vector<kwxgen::sample_scan::ReceiverDecl>& receiver_types,
                         std::vector<Occurrence>& occurrences)
     {
         const std::vector<size_t> line_starts = BuildLineStarts(text);
@@ -894,7 +699,8 @@ namespace
             const std::string name = ReceiverNameBefore(text, position);
             if (!name.empty() && name != "this")
             {
-                receiver = ReceiverTypeAt(receiver_types, name, position, call_blocks);
+                receiver = kwxgen::sample_scan::ReceiverTypeAt(receiver_types, name, position,
+                                                               call_blocks);
             }
             if (receiver.empty())
             {
@@ -1204,6 +1010,17 @@ namespace
 
     [[nodiscard]] std::string FortranModule(const std::string& class_name)
     {
+        // Must match FortranClassModuleName: wx_string is the hand-written string runtime,
+        // so the generated wxString wrappers live in wx_string_methods; wx_app is the
+        // conventional consumer lifecycle module, so the wrappers live in wx_app_methods.
+        if (class_name == "wxString")
+        {
+            return "wx_string_methods";
+        }
+        if (class_name == "wxApp")
+        {
+            return "wx_app_methods";
+        }
         return "wx_" + SnakeCase(WithoutWxPrefix(class_name));
     }
 
@@ -1307,7 +1124,11 @@ namespace
         {
             if (factory)
             {
-                return ContainsToken(tree.all_text, "func New" + GoTypeName(class_name) + "(");
+                // The emitter names a plain constructor New<Type> and a named one
+                // New<Type><Suffix> (CreateDefault -> NewIconDefault).
+                const std::string suffix = member.starts_with("Create") ? member.substr(6) : member;
+                return ContainsToken(tree.all_text,
+                                     "func New" + GoTypeName(class_name) + suffix + "(");
             }
             return ContainsToken(tree.all_text,
                                  "func (o *" + GoTypeName(class_name) + ") " + member + "(");
@@ -1335,7 +1156,10 @@ namespace
                 return false;
             }
             const std::string symbol = c_func.empty() ? member : c_func;
-            return ContainsToken(*file, "function " + symbol + "(");
+            // Julia emits a parameterless factory as the short form `symbol() = ccall(...)`,
+            // so both the long `function symbol(` and the short `symbol(` spellings count.
+            return ContainsToken(*file, "function " + symbol + "(") ||
+                   ContainsToken(*file, "\n" + symbol + "(");
         }
         if (language == "lua")
         {
@@ -1352,6 +1176,83 @@ namespace
                    ContainsToken(tree.all_text, FortranProcedure(class_name, member));
         }
         return true;
+    }
+
+    // The exclusion ledger is the authority `audit-samples --require-zero` uses: a demanded
+    // symbol with a ledger row is not a surface gap. `sample-gate` reads the same ledger so the
+    // two instruments cannot disagree about a `language-native` spelling (`wxString.empty`), a
+    // template class (`wxCustomBackgroundWindow`) or an `internal`/`platform-absent` member.
+    // The lookup walks the same class chain as the gate's own member resolution.
+    struct ExclusionRows
+    {
+        std::map<std::pair<std::string, std::string>, std::string> rows;
+    };
+
+    [[nodiscard]] ExclusionRows LoadExclusionRows(const fs::path& path)
+    {
+        ExclusionRows ledger;
+        std::ifstream input(path);
+        if (!input.is_open())
+        {
+            return ledger;
+        }
+        std::string line;
+        while (std::getline(input, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+            if (line.empty() || line.starts_with('#'))
+            {
+                continue;
+            }
+            const size_t first_tab = line.find('\t');
+            const size_t second_tab = (first_tab == std::string::npos) ?
+                                          std::string::npos :
+                                          line.find('\t', first_tab + 1);
+            if (second_tab == std::string::npos)
+            {
+                continue;
+            }
+            const std::string class_name = line.substr(0, first_tab);
+            const std::string member = line.substr(first_tab + 1, second_tab - first_tab - 1);
+            ledger.rows[{ class_name, member }] = "excluded";
+        }
+        return ledger;
+    }
+
+    [[nodiscard]] bool IsExcludedInChain(const ExclusionRows& ledger, const GateModel& model,
+                                         const std::string& class_name, const std::string& member)
+    {
+        std::vector<std::string> pending { class_name };
+        std::set<std::string> visited;
+        while (!pending.empty())
+        {
+            std::string current = pending.front();  // NOLINT(misc-const-correctness)
+            pending.erase(pending.begin());
+            if (current.empty() || !visited.insert(current).second)
+            {
+                continue;
+            }
+            if (ledger.rows.contains({ current, member }) || ledger.rows.contains({ current, "*" }))
+            {
+                return true;
+            }
+            const std::unordered_map<std::string, std::string>::const_iterator parent =
+                model.parent_of.find(current);
+            if (parent != model.parent_of.end() && !parent->second.empty())
+            {
+                pending.push_back(parent->second);
+            }
+            const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixins =
+                model.mixins_of.find(current);
+            if (mixins != model.mixins_of.end())
+            {
+                pending.insert(pending.end(), mixins->second.begin(), mixins->second.end());
+            }
+        }
+        return ledger.rows.contains({ "*", member });
     }
 
     // The wx headers decide whether a demanded name is a real surface gap or a sample-local
@@ -1399,6 +1300,10 @@ namespace
         std::string c_func_name;
         const FunctionDecl* declaration = nullptr;
         DemandStatus status = DemandStatus::resolved;
+        // A demanded symbol the exclusion ledger classifies (language-native, non-portable,
+        // internal, platform-absent, deprecated-dead) is not a surface gap. It is skipped when
+        // the reference is emitted, exactly as `audit-samples --require-zero` accepts it.
+        bool excluded = false;
         std::string detail;
         size_t argc_at_call_site = 0;
     };
@@ -1432,6 +1337,8 @@ namespace
                                                       const GeneratedTree& tree)
     {
         std::ostringstream out;
+        // The global locale groups thousands (_gate_m1,000), which is not an identifier.
+        out.imbue(std::locale::classic());
         out << "// kwxgen sample-gate reference for sample \"" << demand.sample << "\".\n";
         out << "// Generated file: the sample is the source of truth, not this file.\n";
         out << "// Every demanded class and member is named below; a missing binding\n";
@@ -1441,6 +1348,10 @@ namespace
         std::map<std::string, std::string> factory_names;  // short class name -> factory
         for (const DemandItem& item: demand.items)
         {
+            if (item.excluded)
+            {
+                continue;
+            }
             if (item.kind == "class" && item.status != DemandStatus::missing_class)
             {
                 classes.insert(item.symbol);
@@ -1487,6 +1398,10 @@ namespace
         size_t counter = 0;
         for (const DemandItem& item: demand.items)
         {
+            if (item.excluded)
+            {
+                continue;
+            }
             out << "// " << item.kind << " " << item.receiver;
             if (item.kind != "class")
             {
@@ -1555,9 +1470,38 @@ namespace
         return out.str();
     }
 
-    [[nodiscard]] std::string EmitGoReference(const SampleDemand& demand)
+    // A Go identifier fragment for a sample name: anything outside [A-Za-z0-9_] becomes '_',
+    // a leading digit is escaped with '_', and an empty name becomes "sample".
+    [[nodiscard]] std::string GoIdentifierFragment(std::string_view text)
     {
+        std::string fragment;
+        fragment.reserve(text.size() + 1);
+        for (const char character: text)
+        {
+            const bool valid =
+                std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
+            fragment += (valid ? character : '_');
+        }
+        if (fragment.empty())
+        {
+            return "sample";
+        }
+        if (std::isdigit(static_cast<unsigned char>(fragment.front())) != 0)
+        {
+            fragment = "_" + fragment;
+        }
+        return fragment;
+    }
+
+    [[nodiscard]] std::string EmitGoReference(const SampleDemand& demand,
+                                              std::string_view identifier_namespace)
+    {
+        // Every emitted identifier carries the sample's namespace so several references can
+        // share one Go package without redeclaring _gate_m<n>.
+        const std::string prefix = "_gate_" + GoIdentifierFragment(identifier_namespace);
         std::ostringstream out;
+        // The global locale groups thousands (_gate_m1,000), which is not an identifier.
+        out.imbue(std::locale::classic());
         out << "package wx\n\n// kwxgen sample-gate reference for sample \"" << demand.sample
             << "\".\n// Generated file: the sample is the source of truth, not this file.\n\n";
         out << "import \"unsafe\"\n\nvar _ = unsafe.Pointer(nil)\n\n";
@@ -1565,6 +1509,10 @@ namespace
         size_t counter = 0;
         for (const DemandItem& item: demand.items)
         {
+            if (item.excluded)
+            {
+                continue;
+            }
             out << "// " << item.kind << " " << item.receiver;
             if (item.kind != "class")
             {
@@ -1573,16 +1521,24 @@ namespace
             out << " at " << item.location << "\n";
             if (item.kind == "class")
             {
-                out << "var _gate_t" << counter++ << " *" << GoTypeName(item.symbol) << "\n";
+                out << "var " << prefix << "_t" << counter++ << " *" << GoTypeName(item.symbol)
+                    << "\n";
                 continue;
             }
             if (item.kind == "factory")
             {
-                out << "var _gate_f" << counter++ << " = New" << GoTypeName(item.receiver) << "\n";
+                // Name the factory the same way BindingExportsMember detected it: a plain
+                // constructor is New<Type>, a named one is New<Type><Suffix>
+                // (CreateDefault -> NewBrushDefault).  The demand stores the model method
+                // name, so strip the Create prefix exactly as the detector does.
+                const std::string suffix =
+                    item.symbol.starts_with("Create") ? item.symbol.substr(6) : item.symbol;
+                out << "var " << prefix << "_f" << counter++ << " = New"
+                    << GoTypeName(item.receiver) << suffix << "\n";
                 continue;
             }
-            out << "var _gate_m" << counter++ << " = (*" << GoTypeName(item.receiver) << ")."
-                << item.symbol << "\n";
+            out << "var " << prefix << "_m" << counter++ << " = (*" << GoTypeName(item.receiver)
+                << ")." << item.symbol << "\n";
         }
         return out.str();
     }
@@ -1590,6 +1546,8 @@ namespace
     [[nodiscard]] std::string EmitRustReference(const SampleDemand& demand)
     {
         std::ostringstream out;
+        // The global locale groups thousands (_gate_m1,000), which is not an identifier.
+        out.imbue(std::locale::classic());
         out << "// kwxgen sample-gate reference for sample \"" << demand.sample << "\".\n";
         out << "// Generated file: the sample is the source of truth, not this file.\n\n";
         out << "#![allow(non_snake_case, dead_code, unused_variables, unused_imports)]\n\n";
@@ -1599,6 +1557,10 @@ namespace
         size_t counter = 0;
         for (const DemandItem& item: demand.items)
         {
+            if (item.excluded)
+            {
+                continue;
+            }
             out << "    // " << item.kind << " " << item.receiver;
             if (item.kind != "class")
             {
@@ -1640,6 +1602,8 @@ namespace
     [[nodiscard]] std::string EmitJuliaReference(const SampleDemand& demand)
     {
         std::ostringstream out;
+        // The global locale groups thousands (_gate_m1,000), which is not an identifier.
+        out.imbue(std::locale::classic());
         out << "# kwxgen sample-gate reference for sample \"" << demand.sample << "\".\n";
         out << "# Generated file: the sample is the source of truth, not this file.\n\n";
         out << "libkwxFFI = \"kwxFFI\"\n";
@@ -1647,6 +1611,10 @@ namespace
 
         for (const DemandItem& item: demand.items)
         {
+            if (item.excluded)
+            {
+                continue;
+            }
             const std::string symbol = JuliaSymbolName(item);
             out << "# " << item.kind << " " << item.receiver;
             if (item.kind != "class")
@@ -1674,14 +1642,27 @@ namespace
         return out.str();
     }
 
-    [[nodiscard]] std::string EmitLuaReference(const SampleDemand& demand)
+    [[nodiscard]] std::string EmitLuaReference(const SampleDemand& demand,
+                                               const std::string& library_path)
     {
         std::ostringstream out;
+        // The global locale groups thousands (_gate_m1,000), which is not an identifier.
+        out.imbue(std::locale::classic());
         out << "-- kwxgen sample-gate reference for sample \"" << demand.sample << "\".\n";
         out << "-- Generated file: the sample is the source of truth, not this file.\n\n";
-        out << "local C = require(\"kwxffi_gen\")\n\n";
+        // The declarations live in kwxffi_gen; the symbols come from the shared library the
+        // gate links against. `ffi.C` does not resolve a library loaded after start-up on this
+        // LuaJIT/Windows build, so the reference indexes the `ffi.load` handle directly.
+        const std::string library = library_path.empty() ? "kwxFFI" : library_path;
+        out << "local ffi = require(\"ffi\")\n";
+        out << "require(\"kwxffi_gen\")\n";
+        out << "local C = ffi.load([[" << library << "]])\n\n";
         for (const DemandItem& item: demand.items)
         {
+            if (item.excluded)
+            {
+                continue;
+            }
             const std::string symbol = JuliaSymbolName(item);
             out << "assert(C." << symbol << " ~= nil, \"MISSING " << symbol << " for "
                 << item.receiver;
@@ -1696,9 +1677,9 @@ namespace
     }
 
     // Fortran dummy declaration for one wrapper parameter.
-    [[nodiscard]] std::string FortranDummyDeclaration(const Param& param, size_t index,
-                                                      const FortranTypeIndex& types,
-                                                      const GateModel& model)
+    [[maybe_unused]] [[nodiscard]] std::string
+        FortranDummyDeclaration(const Param& param, size_t index, const FortranTypeIndex& types,
+                                const GateModel& model)
     {
         const std::string name = "p" + std::to_string(index);
 
@@ -1755,165 +1736,48 @@ namespace
                                                    const GateModel& model)
     {
         std::ostringstream out;
+        // The global locale groups thousands (_gate_m1,000), which is not an identifier.
+        out.imbue(std::locale::classic());
         out << "! kwxgen sample-gate reference for sample \"" << demand.sample << "\".\n";
         out << "! Generated file: the sample is the source of truth, not this file.\n";
 
-        std::set<std::string> modules;
-        std::set<std::string> type_modules;
+        // The binding modules themselves are compiled first; this reference only has to prove
+        // that every demanded wrapper is exported. Naming each one in a `use ... only:` list is
+        // a compile-time existence check, and it avoids inventing dummy calls whose types would
+        // have to track the wrapper's own signature generator.
+        std::map<std::string, std::set<std::string>> module_procedures;
         for (const DemandItem& item: demand.items)
         {
-            if (item.kind == "class")
-            {
-                // A class token is proven by the factory call emitted below (or by the
-                // backend coverage check); a class with no wrapper module needs no module.
-                continue;
-            }
-            const std::string class_name = item.declaring.empty() ? item.receiver : item.declaring;
-            modules.insert(FortranModule(class_name));
-            // Import every class type the gate passes as a dummy.
-            if (item.declaration != nullptr)
-            {
-                for (const Param& param: item.declaration->params)
-                {
-                    if (param.macro_name == "TClass" || param.macro_name == "TClassOwned" ||
-                        param.macro_name == "TClassDef" || param.macro_name == "TSelf")
-                    {
-                        const std::string type_name =
-                            "wx" + ToLower(WithoutWxPrefix(param.macro_arg)) + "_t";
-                        const std::map<std::string, std::string>::const_iterator found =
-                            types.module_of_type.find(type_name);
-                        if (found != types.module_of_type.end())
-                        {
-                            type_modules.insert(found->second);
-                        }
-                    }
-                }
-            }
-            const std::string receiver_type = "wx" + ToLower(WithoutWxPrefix(item.receiver)) + "_t";
-            const std::map<std::string, std::string>::const_iterator found =
-                types.module_of_type.find(receiver_type);
-            if (found != types.module_of_type.end())
-            {
-                type_modules.insert(found->second);
-            }
-        }
-
-        out << "program kwx_sample_gate\n";
-        out << "    use, intrinsic :: iso_c_binding\n";
-        for (const std::string& module: modules)
-        {
-            out << "    use " << module << "\n";
-        }
-        for (const std::string& module: type_modules)
-        {
-            out << "    use " << module << "\n";
-        }
-        out << "    implicit none\n\n";
-        out << "contains\n";
-
-        size_t counter = 0;
-        for (const DemandItem& item: demand.items)
-        {
-            if (item.kind == "class")
+            if (item.excluded || item.kind == "class")
             {
                 continue;
             }
             const std::string declaring = item.declaring.empty() ? item.receiver : item.declaring;
-            const std::string procedure = FortranProcedure(declaring, item.symbol);
-            out << "\n    ! " << item.kind << " " << item.receiver;
-            if (item.kind != "class")
+            module_procedures[FortranModule(declaring)].insert(
+                FortranProcedure(declaring, item.symbol));
+        }
+
+        out << "program kwx_sample_gate\n";
+        out << "    use, intrinsic :: iso_c_binding\n";
+        for (const auto& [module, procedures]: module_procedures)
+        {
+            out << "    use " << module << ", only: ";
+            bool first = true;
+            for (const std::string& procedure: procedures)
             {
-                out << "." << item.symbol;
-            }
-            out << " at " << item.location;
-            if (item.declaration != nullptr)
-            {
-                out << " params: " << JoinedParamTypes(*item.declaration);
+                if (!first)
+                {
+                    out << ", ";
+                }
+                out << procedure;
+                first = false;
             }
             out << "\n";
-
-            // A dummy declaration with `intent(in)` is only legal for an argument of the
-            // procedure, so the dummy names are the procedure's argument list.  The gate
-            // never calls these procedures: gfortran type-checks them when it compiles them.
-            std::vector<std::string> arguments;
-            std::ostringstream declarations;
-            if (item.kind == "member" && item.declaration != nullptr &&
-                HasSelfParam(*item.declaration))
-            {
-                const std::string receiver_type =
-                    "wx" + ToLower(WithoutWxPrefix(item.receiver)) + "_t";
-                declarations << "        class(" << receiver_type << "), intent(in) :: self\n";
-                arguments.push_back("self");
-            }
-
-            if (item.declaration != nullptr)
-            {
-                size_t index = 0;
-                for (const Param& param: item.declaration->params)
-                {
-                    if (param.macro_name == "TSelf")
-                    {
-                        continue;
-                    }
-                    const size_t arity = ParamArity(param);
-                    for (size_t repeat = 0; repeat < arity; ++repeat)
-                    {
-                        declarations << "        "
-                                     << FortranDummyDeclaration(param, index++, types, model)
-                                     << "\n";
-                        arguments.push_back("p" + std::to_string(index - 1));
-                    }
-                }
-            }
-
-            std::string argument_list;
-            for (const std::string& argument: arguments)
-            {
-                if (!argument_list.empty())
-                {
-                    argument_list += ", ";
-                }
-                argument_list += argument;
-            }
-
-            out << "    subroutine gate_" << counter << "(" << argument_list << ")\n";
-            out << declarations.str();
-
-            const bool is_void =
-                item.declaration != nullptr && item.declaration->return_type == "void";
-            if (item.kind == "factory")
-            {
-                out << "        type(wx" << ToLower(WithoutWxPrefix(item.receiver))
-                    << "_t) :: gate_result\n";
-                out << "        gate_result = " << procedure << "(" << argument_list << ")\n";
-            }
-            else if (is_void)
-            {
-                out << "        call " << procedure << "(" << argument_list << ")\n";
-            }
-            else
-            {
-                const std::string return_type =
-                    item.declaration != nullptr ? item.declaration->return_type : "int";
-                if (return_type == "TBool")
-                {
-                    out << "        logical :: gate_result\n";
-                }
-                else if (return_type.starts_with("TClass") || return_type.starts_with("void") ||
-                         return_type == "TString")
-                {
-                    out << "        type(c_ptr) :: gate_result\n";
-                }
-                else
-                {
-                    out << "        integer(c_int) :: gate_result\n";
-                }
-                out << "        gate_result = " << procedure << "(" << argument_list << ")\n";
-            }
-            out << "    end subroutine gate_" << counter << "\n";
-            ++counter;
         }
-        out << "\nend program kwx_sample_gate\n";
+        out << "    implicit none\n";
+        out << "end program kwx_sample_gate\n";
+        std::ignore = types;
+        std::ignore = model;
         return out.str();
     }
 
@@ -2246,9 +2110,10 @@ namespace
                 {
                     arguments += flag + " ";
                 }
+                // `-c` is required: without it gfortran tries to link each module and fails.
                 arguments +=
-                    "-J " + Quote(module_dir.string()) + " -I " + Quote(module_dir.string()) + " " +
-                    Quote((source_dir / file_name).string()) + " -o " +
+                    "-c -J " + Quote(module_dir.string()) + " -I " + Quote(module_dir.string()) +
+                    " " + Quote((source_dir / file_name).string()) + " -o " +
                     Quote((module_dir / (fs::path(file_name).stem().string() + ".o")).string());
                 const CommandResult result =
                     RunProcessWithBudget(compiler, arguments, source_dir, 120);
@@ -2269,6 +2134,150 @@ namespace
         return true;
     }
 
+    // Builds one Go package for the whole run and attributes the toolchain's output back to
+    // the sample whose reference filename the line names.  `-gcflags=-e` removes the
+    // compiler's 10-error cutoff: without it later references would never be diagnosed and
+    // attribution would silently report them as passing.
+    [[nodiscard]] GoPackageResult BuildGoPackage(const std::vector<GoReference>& references,
+                                                 const SampleGateAdapter& adapter,
+                                                 const fs::path& out_root,
+                                                 const std::string& toolchain_exe,
+                                                 size_t diagnostic_limit)
+    {
+        GoPackageResult result;
+        if (references.empty())
+        {
+            return result;
+        }
+
+        // A deterministic package: nothing from an earlier run may survive the rebuild.
+        std::error_code error_code;
+        const fs::path package = out_root / "go_package";
+        fs::remove_all(package, error_code);
+        fs::create_directories(package, error_code);
+
+        // Phase 1 removed stale references before generation, so every *.go here belongs to
+        // this run's --only-sample selection.
+        const fs::path references_dir = references.front().path.parent_path();
+        for (const fs::directory_entry& entry: fs::directory_iterator(references_dir, error_code))
+        {
+            if (entry.is_regular_file(error_code) && entry.path().extension() == ".go")
+            {
+                std::ignore = fs::copy_file(entry.path(), package / entry.path().filename(),
+                                            fs::copy_options::overwrite_existing, error_code);
+            }
+        }
+
+        if (!adapter.consumer_files_root.empty())
+        {
+            std::string support_root = adapter.consumer_files_root;
+            const size_t marker = support_root.find("{kwx_root}");
+            if (marker != std::string::npos)
+            {
+                support_root.replace(marker, std::string("{kwx_root}").size(),
+                                     fs::current_path().generic_string());
+            }
+            for (const std::string& file_name: adapter.consumer_files)
+            {
+                const fs::path source = fs::path(support_root) / file_name;
+                if (!fs::exists(source))
+                {
+                    std::println(stderr,
+                                 "warning: go gate support file '{}' not found; the "
+                                 "generated package may not compile",
+                                 source.generic_string());
+                    continue;
+                }
+                std::ignore = fs::copy_file(source, package / file_name,
+                                            fs::copy_options::overwrite_existing, error_code);
+            }
+        }
+
+        {
+            std::ofstream module_file(package / "go.mod", std::ios::binary | std::ios::trunc);
+            module_file << "module samplegate\n\ngo 1.21\n";
+        }
+
+        std::string flags;
+        for (const std::string& include_path: adapter.include_paths)
+        {
+            std::string resolved = include_path;
+            const size_t marker = resolved.find("{kwx_root}");
+            if (marker != std::string::npos)
+            {
+                resolved.replace(marker, std::string("{kwx_root}").size(),
+                                 fs::current_path().generic_string());
+            }
+            if (!flags.empty())
+            {
+                flags += " ";
+            }
+            flags += "-I" + resolved;
+        }
+
+        CommandResult build;
+        {
+            const EnvironmentGuard guard(adapter.clear_environment);
+            if (!flags.empty())
+            {
+#if defined(_WIN32)
+                std::ignore = _putenv_s("CGO_CFLAGS", flags.c_str());
+#else
+                std::ignore = setenv("CGO_CFLAGS", flags.c_str(), 1);
+#endif
+            }
+            build = RunProcessWithBudget(toolchain_exe, "build -gcflags=-e ./...", package,
+                                         adapter.compile_budget_seconds);
+        }
+
+        result.exit_code = build.exit_code;
+        result.output = build.output;
+        if (result.exit_code == TIMEOUT_EXIT_CODE)
+        {
+            result.timed_out = true;
+            return result;
+        }
+        if (result.exit_code == 0)
+        {
+            return result;
+        }
+
+        // Attribution uses the exact reference filename, which Phase 1 makes unique per
+        // sample; every other line is package-level and is charged to no sample.
+        std::istringstream raw_output(result.output);
+        std::string raw_line;
+        while (std::getline(raw_output, raw_line))
+        {
+            const std::string line = TrimText(raw_line);
+            if (line.empty())
+            {
+                continue;
+            }
+            bool attributed = false;
+            for (const GoReference& reference: references)
+            {
+                if (line.contains("sample_gate_" + reference.sample + "_sample_gate_gen.go"))
+                {
+                    std::vector<std::string>& sample_lines = result.failures[reference.sample];
+                    // The print path never shows more than diagnostic_limit lines for a
+                    // single sample; the complete output goes to the log below.
+                    if (sample_lines.size() < diagnostic_limit)
+                    {
+                        sample_lines.push_back(line);
+                    }
+                    attributed = true;
+                    break;
+                }
+            }
+            if (!attributed)
+            {
+                result.unattributed.push_back(line);
+            }
+        }
+        result.log_path = WriteCompilerLog(out_root, "go", "package", result.output);
+        return result;
+    }
+
 }  // namespace
 
 // -------------------------------------------------------------------------
@@ -2281,6 +2290,12 @@ int RunSampleGate(const SampleGateOptions& options)
     const fs::path defs_file(options.defs_file);
     std::error_code absolute_error;
     const fs::path out_root = fs::absolute(options.out_dir, absolute_error);
+
+    // --compiler-lines is clamped to a sane range once; the ceiling keeps a pathological value
+    // from flooding stdout.
+    const size_t diagnostic_limit =
+        std::clamp<size_t>(static_cast<size_t>(std::max(options.compiler_lines, 1)),
+                           static_cast<size_t>(1), static_cast<size_t>(DIAGNOSTIC_LINES_CEILING));
 
     if (options.lang.empty())
     {
@@ -2385,6 +2400,29 @@ int RunSampleGate(const SampleGateOptions& options)
     std::println(stderr, "Parsing model...");
     const ParsedFFI parsed_ffi = LoadFfiModel(headers_dir, defs_file);
     const GateModel model = BuildGateModel(parsed_ffi);
+    const ExclusionRows exclusions = LoadExclusionRows(headers_dir / "gen" / "kwx_exclusions.tsv");
+
+    // The Lua gate runs under a standalone luajit.exe, so its reference must load the shared
+    // library explicitly; a consumer executable links kwxFFI statically instead.
+    std::string kwx_library_path;
+    {
+        const fs::path library_dir =
+            fs::absolute(headers_dir).parent_path() / "lib" / "shared" / "Release";
+        constexpr std::array<std::string_view, 3> LIBRARY_NAMES {
+            "kwxFFI.dll",
+            "libkwxFFI.so",
+            "libkwxFFI.dylib",
+        };
+        for (const std::string_view name: LIBRARY_NAMES)
+        {
+            const fs::path candidate = library_dir / name;
+            if (fs::exists(candidate))
+            {
+                kwx_library_path = candidate.generic_string();
+                break;
+            }
+        }
+    }
 
     // The backend's own view of what it wraps.
     std::vector<std::unique_ptr<LanguageEmitter>> emitters;
@@ -2426,6 +2464,23 @@ int RunSampleGate(const SampleGateOptions& options)
                      error_code.message());
         return 1;
     }
+    // Remove references left behind by an earlier run into the same --out: the Go package
+    // later copies every *.go in this directory, so a stale reference would redeclare a sample
+    // that is no longer selected.
+    {
+        std::error_code cleanup_error;
+        for (const fs::directory_entry& entry: fs::directory_iterator(language_dir, cleanup_error))
+        {
+            if (!entry.is_regular_file(cleanup_error))
+            {
+                continue;
+            }
+            if (entry.path().filename().string().starts_with("sample_gate_"))
+            {
+                std::ignore = fs::remove(entry.path(), cleanup_error);
+            }
+        }
+    }
     emitter->Generate(parsed_ffi, language_dir);
     const GeneratedTree tree = IndexGeneratedTree(language_dir);
     const FortranTypeIndex fortran_types =
@@ -2455,10 +2510,11 @@ int RunSampleGate(const SampleGateOptions& options)
                                  adapter.compile_flags, fortran_base_files, 4, build_error))
         {
             std::println(stderr, "  fortran: base modules failed to compile");
-            for (const std::string& line: CompilerErrorLines(build_error, MAX_COMPILER_LINES))
+            for (const std::string& line: CompilerErrorLines(build_error, diagnostic_limit))
             {
                 std::println(stderr, "    {}", line);
             }
+            std::ignore = WriteCompilerLog(out_root, options.lang, "base", build_error);
             fortran_base_ready = false;
         }
     }
@@ -2506,8 +2562,15 @@ int RunSampleGate(const SampleGateOptions& options)
                 }
                 std::ostringstream buffer;
                 buffer << input.rdbuf();
-                const std::string text = StripComments(buffer.str());
-                const ReceiverTypes receivers = CollectReceiverTypes(text, header_index);
+                const std::string text = kwxgen::sample_scan::StripComments(
+                    kwxgen::sample_scan::StripDisabledBlocks(buffer.str()));
+                const std::vector<kwxgen::sample_scan::ReceiverDecl> receivers =
+                    kwxgen::sample_scan::CollectReceiverTypes(
+                        text,
+                        [&header_index](std::string_view class_name)
+                        {
+                            return header_index.classes.contains(std::string(class_name));
+                        });
                 SampleSource& source = samples[sample];
                 source.sample = sample;
                 ScanSampleText(text, entry.path().generic_string(), header_index, receivers,
@@ -2527,6 +2590,11 @@ int RunSampleGate(const SampleGateOptions& options)
     size_t total_classes = 0;
     size_t failed_samples = 0;
     size_t compiled_samples = 0;
+    std::vector<GoReference> go_references;
+    // One printer for the whole run: per-sample output is bounded by --compiler-lines and the
+    // run by TOTAL_PRINTED_DIAGNOSTIC_LINES, so a green or red gate keeps stdout readable.
+    DiagnosticPrinter diagnostic_printer { .per_sample_limit = diagnostic_limit,
+                                           .log_dir = out_root / "compiler_logs" };
     std::vector<std::string> missing_lines;
     HeaderMemberCache header_members { .index = header_index };
 
@@ -2578,18 +2646,27 @@ int RunSampleGate(const SampleGateOptions& options)
                     item.detail = "class is not wrapped by " + options.lang;
                 }
                 // Anchor the class in the backends that are probed through the C export
-                // names (Julia, Lua): prefer the constructor, else any wrapped member.
-                const std::map<std::string,
-                               std::map<std::string, const FunctionDecl*>>::const_iterator
-                    class_entry = model.methods_of.find(occurrence.symbol);
-                if (class_entry != model.methods_of.end())
+                // names (Julia, Lua): prefer the constructor, else any exported member the
+                // class reaches along its chain. A class the sample only names as a parameter
+                // type (wxPaintEvent) has no constructor, and its parent's members still prove
+                // the type is reachable.
+                bool anchor_found = false;
+                for (const std::string& chain_class: ClassChain(model, occurrence.symbol))
                 {
+                    const std::map<std::string,
+                                   std::map<std::string, const FunctionDecl*>>::const_iterator
+                        class_entry = model.methods_of.find(chain_class);
+                    if (class_entry == model.methods_of.end())
+                    {
+                        continue;
+                    }
                     for (const auto& [name, function]: class_entry->second)
                     {
                         const std::string expected = occurrence.symbol + "_Create";
                         if (function->c_func_name == expected)
                         {
                             item.c_func_name = expected;
+                            anchor_found = true;
                             break;
                         }
                         if (item.c_func_name.empty())
@@ -2597,6 +2674,17 @@ int RunSampleGate(const SampleGateOptions& options)
                             item.c_func_name = function->c_func_name;
                         }
                     }
+                    if (anchor_found)
+                    {
+                        break;
+                    }
+                }
+                if (item.status == DemandStatus::missing_class &&
+                    IsExcludedInChain(exclusions, model, occurrence.symbol, occurrence.symbol))
+                {
+                    item.status = DemandStatus::resolved;
+                    item.excluded = true;
+                    item.detail.clear();
                 }
                 if (item.status == DemandStatus::missing_class)
                 {
@@ -2700,6 +2788,28 @@ int RunSampleGate(const SampleGateOptions& options)
 
             if (item.status != DemandStatus::resolved)
             {
+                const std::string consumer_class =
+                    item.declaring.empty() ? occurrence.receiver : item.declaring;
+                const std::map<std::string, std::vector<std::string>>::const_iterator consumer =
+                    adapter.consumer_members.find(consumer_class);
+                if (consumer != adapter.consumer_members.end() &&
+                    std::ranges::find(consumer->second, occurrence.symbol) !=
+                        consumer->second.end())
+                {
+                    item.status = DemandStatus::resolved;
+                    item.excluded = true;
+                    item.detail.clear();
+                }
+            }
+            if (item.status != DemandStatus::resolved &&
+                IsExcludedInChain(exclusions, model, occurrence.receiver, occurrence.symbol))
+            {
+                item.status = DemandStatus::resolved;
+                item.excluded = true;
+                item.detail.clear();
+            }
+            if (item.status != DemandStatus::resolved)
+            {
                 missing_lines.push_back("MISSING " + sample_name + " " + options.lang + " member " +
                                         occurrence.receiver + "." + occurrence.symbol + " at " +
                                         occurrence.location + ": " + item.detail);
@@ -2796,7 +2906,7 @@ int RunSampleGate(const SampleGateOptions& options)
         }
         else if (options.lang == "go")
         {
-            reference = EmitGoReference(demand);
+            reference = EmitGoReference(demand, sample_name);
             extension = "_sample_gate_gen.go";
         }
         else if (options.lang == "rust")
@@ -2811,7 +2921,7 @@ int RunSampleGate(const SampleGateOptions& options)
         }
         else if (options.lang == "lua")
         {
-            reference = EmitLuaReference(demand);
+            reference = EmitLuaReference(demand, kwx_library_path);
             extension = ".lua";
         }
         else
@@ -2865,6 +2975,13 @@ int RunSampleGate(const SampleGateOptions& options)
         }
 
         ++compiled_samples;
+        if (options.lang == "go")
+        {
+            // One package build covers every selected sample, so carry the reference to the
+            // package step instead of compiling it here.
+            go_references.push_back({ sample_name, reference_path });
+            continue;
+        }
         CommandResult result;
         if (options.lang == "typescript")
         {
@@ -2907,58 +3024,6 @@ int RunSampleGate(const SampleGateOptions& options)
             result = RunProcessWithBudget(toolchain_exe, "check --quiet", crate,
                                           adapter.compile_budget_seconds);
         }
-        else if (options.lang == "go")
-        {
-            const std::string module = "samplegate" + sample_name;
-            const fs::path package = out_root / (options.lang + "_" + sample_name);
-            fs::create_directories(package, error_code);
-            for (const fs::directory_entry& entry: fs::directory_iterator(language_dir, error_code))
-            {
-                if (entry.path().extension() == ".go")
-                {
-                    std::ignore = fs::copy_file(entry.path(), package / entry.path().filename(),
-                                                fs::copy_options::overwrite_existing, error_code);
-                }
-            }
-            {
-                std::ofstream module_file(package / "go.mod", std::ios::binary | std::ios::trunc);
-                module_file << "module " << module << "\n\ngo 1.21\n";
-            }
-            std::string flags;
-            for (const std::string& include_path: adapter.include_paths)
-            {
-                std::string resolved = include_path;
-                const size_t marker = resolved.find("{kwx_root}");
-                if (marker != std::string::npos)
-                {
-                    resolved.replace(marker, std::string("{kwx_root}").size(),
-                                     fs::current_path().generic_string());
-                }
-                if (!flags.empty())
-                {
-                    flags += " ";
-                }
-                flags += "-I" + resolved;
-            }
-            const EnvironmentGuard guard(adapter.clear_environment);
-            if (!flags.empty())
-            {
-#if defined(_WIN32)
-                std::ignore = _putenv_s("CGO_CFLAGS", flags.c_str());
-#else
-                std::ignore = setenv("CGO_CFLAGS", flags.c_str(), 1);
-#endif
-            }
-            result = RunProcessWithBudget(toolchain_exe, "build ./...", package,
-                                          adapter.compile_budget_seconds);
-            if (result.exit_code == TIMEOUT_EXIT_CODE)
-            {
-                std::println("SKIP({}: cgo build of the generated package did not finish within "
-                             "{} s)",
-                             options.lang, adapter.compile_budget_seconds);
-                return SKIP_EXIT_CODE;
-            }
-        }
         else if (options.lang == "fortran")
         {
             const fs::path module_dir = fortran_module_dir;
@@ -2977,7 +3042,9 @@ int RunSampleGate(const SampleGateOptions& options)
             }
             for (const std::string& file_name: needed)
             {
-                if (tree.FileNamed(file_name) != nullptr && !file_name.starts_with("wx_string"))
+                // Only the base string runtime is pre-built; class wrappers such as
+                // wx_string_client_data.f90 / wx_string_tokenizer.f90 must still be compiled.
+                if (tree.FileNamed(file_name) != nullptr && file_name != "wx_string.f90")
                 {
                     class_files.push_back(file_name);
                 }
@@ -2994,10 +3061,11 @@ int RunSampleGate(const SampleGateOptions& options)
                                           adapter.compile_flags, class_files, 3, build_error))
             {
                 std::println(stderr, "  fortran: class modules failed to compile");
-                for (const std::string& line: CompilerErrorLines(build_error, MAX_COMPILER_LINES))
+                for (const std::string& line: CompilerErrorLines(build_error, diagnostic_limit))
                 {
                     std::println(stderr, "    {}", line);
                 }
+                std::ignore = WriteCompilerLog(out_root, options.lang, sample_name, build_error);
                 result.exit_code = 1;
                 result.output = build_error;
             }
@@ -3013,7 +3081,7 @@ int RunSampleGate(const SampleGateOptions& options)
                 {
                     reference_arguments += flag + " ";
                 }
-                reference_arguments += "-I " + Quote(module_dir.string()) + " -J " +
+                reference_arguments += "-c -I " + Quote(module_dir.string()) + " -J " +
                                        Quote(module_dir.string()) + " -o " +
                                        Quote((module_dir / "sample_gate_ref.o").string()) + " " +
                                        Quote(reference_path.string());
@@ -3028,26 +3096,26 @@ int RunSampleGate(const SampleGateOptions& options)
             ++total_missing;
             std::println("  [FAIL] {} ({}) toolchain reported an error", sample_name, options.lang);
             const std::vector<std::string> diagnostics =
-                CompilerErrorLines(result.output, MAX_COMPILER_LINES);
+                CompilerErrorLines(result.output, diagnostic_limit);
             if (diagnostics.empty())
             {
                 std::istringstream raw_output(result.output);
                 std::string raw_line;
                 size_t printed = 0;
-                while (std::getline(raw_output, raw_line) && printed < MAX_COMPILER_LINES)
+                while (std::getline(raw_output, raw_line) && printed < diagnostic_limit)
                 {
-                    std::println(stderr, "    {}", TrimText(raw_line));
+                    diagnostic_printer.Print(TrimText(raw_line));
                     ++printed;
                 }
                 if (result.output.empty())
                 {
-                    std::println(stderr, "    (no diagnostic output; exit code {})",
-                                 result.exit_code);
+                    diagnostic_printer.Print("(no diagnostic output; exit code " +
+                                             std::to_string(result.exit_code) + ")");
                 }
             }
             for (const std::string& line: diagnostics)
             {
-                std::println(stderr, "    {}", line);
+                diagnostic_printer.Print(line);
             }
             missing_lines.push_back("MISSING " + sample_name + " " + options.lang +
                                     " compile: toolchain rejected the reference (see diagnostics)");
@@ -3057,6 +3125,93 @@ int RunSampleGate(const SampleGateOptions& options)
             std::println("  [PASS] {} ({})", sample_name, options.lang);
         }
     }
+
+    if (options.compile && !go_references.empty())
+    {
+        const GoPackageResult go_package =
+            BuildGoPackage(go_references, adapter, out_root, toolchain_exe, diagnostic_limit);
+
+        if (go_package.timed_out)
+        {
+            std::println("SKIP(go: cgo build of the generated package did not finish within "
+                         "{} s)",
+                         adapter.compile_budget_seconds);
+            return SKIP_EXIT_CODE;
+        }
+
+        if (go_package.exit_code == 0)
+        {
+            for (const GoReference& reference: go_references)
+            {
+                std::println("  [PASS] {} (go)", reference.sample);
+            }
+        }
+        else if (!go_package.failures.empty())
+        {
+            // Per-sample attribution: a reference whose filename appears in the toolchain
+            // output failed; every other reference is sound as far as the build can tell.
+            for (const GoReference& reference: go_references)
+            {
+                const std::map<std::string, std::vector<std::string>>::const_iterator
+                    sample_failures = go_package.failures.find(reference.sample);
+                if (sample_failures == go_package.failures.end() || sample_failures->second.empty())
+                {
+                    std::println("  [PASS] {} (go)", reference.sample);
+                    continue;
+                }
+                std::println("  [FAIL] {} (go) toolchain reported an error", reference.sample);
+                ++failed_samples;
+                ++total_missing;
+                missing_lines.push_back("MISSING " + reference.sample +
+                                        " go compile: toolchain rejected the reference (see "
+                                        "diagnostics)");
+                size_t printed_lines = 0;
+                for (const std::string& line: sample_failures->second)
+                {
+                    if (printed_lines >= diagnostic_limit)
+                    {
+                        break;
+                    }
+                    diagnostic_printer.Print(line);
+                    ++printed_lines;
+                }
+                diagnostic_printer.suppressed += sample_failures->second.size() - printed_lines;
+            }
+            if (!go_package.log_path.empty())
+            {
+                std::println("    log: {}", go_package.log_path.generic_string());
+            }
+        }
+        else
+        {
+            // No line named a reference, so the package itself was rejected.  That is not
+            // evidence that any reference is sound: charge every selected sample.
+            std::println("  [FAIL] go (generated binding package)");
+            size_t printed_lines = 0;
+            for (const std::string& line: go_package.unattributed)
+            {
+                if (printed_lines >= diagnostic_limit)
+                {
+                    break;
+                }
+                diagnostic_printer.Print(line);
+                ++printed_lines;
+            }
+            diagnostic_printer.suppressed += go_package.unattributed.size() - printed_lines;
+            for (const GoReference& reference: go_references)
+            {
+                ++failed_samples;
+                ++total_missing;
+                missing_lines.push_back("MISSING " + reference.sample +
+                                        " go compile: the generated binding package was rejected");
+            }
+            if (!go_package.log_path.empty())
+            {
+                std::println("    log: {}", go_package.log_path.generic_string());
+            }
+        }
+    }
+    diagnostic_printer.ReportSuppressed();
 
     std::println("");
     for (const std::string& line: missing_lines)

@@ -5,6 +5,12 @@
 // a plain C translation unit (e.g. the cgo preamble) sees the macro definition.
 #include "kwx_def.h"
 
+// Generated scaffold (`kwxgen surface-gen`). The files are empty until a class's
+// hand-written block is removed in the same change that adds it to
+// src/kwx_surface_classes.txt -- a class must never be declared twice. Never edit them by
+// hand; change the generator or src/kwx_surface_annotations.tsv.
+#include "gen/kwx_gen_classes.h"
+
 #include "kwx_accessible.h"
 #include "kwx_aui_serializer.h"
 #include "kwx_classes_sync.h"
@@ -32,11 +38,15 @@
 #include "kwx_propgrid_extra.h"
 #include "kwx_propgrid_hooks.h"
 #include "kwx_regex_xml_extra.h"
+#include "kwx_residual_a_extra.h"
 #include "kwx_ribbon_extra.h"
 #include "kwx_richtext.h"
 #include "kwx_richtext_hooks.h"
 #include "kwx_spec_residual.h"
+#include "kwx_stc_extra.h"
+#include "kwx_surface_residual_extra.h"
 #include "kwx_thread_extra.h"
+#include "kwx_value_extra.h"
 #include "kwx_xrc_extra.h"
 
 // Classes named only by a TClass/TSelf signature type in this header set. They have no
@@ -302,7 +312,7 @@ TClassDefExtend(kwxPreviewFrame, wxPreviewFrame) TClass(kwxPreviewFrame)
     kwxPreviewFrame_Create(void* pObject, void* init, void* createCanvas, void* createToolbar,
                            void* preview, TClass(wxWindow) parent, void* title,
                            TRect(x, y, width, height), int style);
-void* kwxPreviewFrame_GetControlBar(TSelf(kwxPreviewFrame) pObject);
+TClass(wxPreviewControlBar) kwxPreviewFrame_GetControlBar(TSelf(kwxPreviewFrame) pObject);
 TClass(wxPreviewCanvas) kwxPreviewFrame_GetPreviewCanvas(TSelf(kwxPreviewFrame) pObject);
 TClass(wxPrintPreview) kwxPreviewFrame_GetPrintPreview(TSelf(kwxPreviewFrame) pObject);
 void kwxPreviewFrame_Initialize(TSelf(kwxPreviewFrame) pObject);
@@ -367,7 +377,7 @@ TBool wxActivityIndicator_IsRunning(TSelf(wxActivityIndicator) self);
 void wxActivityIndicator_Start(TSelf(wxActivityIndicator) self);
 void wxActivityIndicator_Stop(TSelf(wxActivityIndicator) self);
 
-TClassDef(wxAnimation) TClass(wxAnimation) wxAnimation_Create();
+TClassDefExtend(wxAnimation, wxObject) TClass(wxAnimation) wxAnimation_Create();
 TClass(wxAnimation) wxAnimation_CreateFromFile(TClass(wxString) filename, int type);
 void wxAnimation_Delete(TSelf(wxAnimation) self);
 int wxAnimation_GetDelay(TSelf(wxAnimation) self, int frame);
@@ -428,9 +438,25 @@ TClass(wxWindow) wxApp_GetTopWindow(TSelf(wxApp) pObject);
 // application; do not delete it.
 TClass(wxAppTraits) wxApp_GetTraits(TSelf(wxApp) pObject);
 void wxApp_ExitMainLoop(TSelf(wxApp) pObject);
+// Callable base implementations (plan section 6.2): a port that overrides one of
+// these virtuals writes the sample's `wxApp::OnInit()` base call.  Each export runs
+// the wxWidgets implementation directly (qualified in src/wx_app.cpp), so the kwxApp
+// override that carries the callback is not re-entered.  The wxAppConsoleBase_* and
+// wxAppConsole_* spellings of the same calls are in include/kwx_hook_exports.h and
+// include/kwx_surface_residual_extra.h.
+EXPORT TBool wxApp_OnInit(TSelf(wxApp) pObject);
+EXPORT int wxApp_OnExit(TSelf(wxApp) pObject);
+EXPORT int wxApp_OnRun(TSelf(wxApp) pObject);
+EXPORT TBool wxApp_OnCmdLineParsed(TSelf(wxApp) pObject, TClass(wxCmdLineParser) parser);
+EXPORT void wxApp_OnInitCmdLine(TSelf(wxApp) pObject, TClass(wxCmdLineParser) parser);
+EXPORT int wxApp_FilterEvent(TSelf(wxApp) pObject, TClass(wxEvent) event);
+EXPORT void wxApp_OnAssertFailure(TSelf(wxApp) pObject, TString file, int line, TString func,
+                                  TString cond, TString msg);
 // Phase 5: the <Base>_SetOn spellings the portability matrix resolves an ovh
 // row to.  The kwxApp_* helper functions are declared in the kwxApp block in
 // include/kwx_helper_hooks.h; these take the same kwxApp object.
+EXPORT void wxApp_SetOnOnInit(TSelf(wxApp) pObject, void* pFunction);
+EXPORT void wxApp_SetOnOnRun(TSelf(wxApp) pObject, void* pFunction);
 EXPORT void wxApp_SetOnOnCmdLineParsed(TSelf(wxApp) pObject, void* pFunction);
 EXPORT void wxApp_SetOnOnInitCmdLine(TSelf(wxApp) pObject, void* pFunction);
 EXPORT void wxApp_SetOnOnExit(TSelf(wxApp) pObject, void* pFunction);
@@ -449,6 +475,13 @@ TClassDef(wxArray)
     TClassDefExtend(wxArrayString, wxArray)
 
         TClass(wxArrayString) wxArrayString_Create();
+// Builds an array from an array of UTF-8 strings, copied in order.  A null entry is stored as
+// an empty string.
+TClass(wxArrayString) wxArrayString_CreateFromStrings(TArrayString(count, strings));
+// Builds an array holding copies of `count` borrowed wxString objects.
+TClass(wxArrayString) wxArrayString_CreateFromArray(TArrayObject(count, wxString, strings));
+// Builds an array holding `count` empty strings (wxBaseArray's explicit size constructor).
+TClass(wxArrayString) wxArrayString_CreateCount(TArrayLen count);
 void wxArrayString_Add(TSelf(wxArrayString) pObject, TClass(wxString) str);
 TArrayLen wxArrayString_GetCount(TSelf(wxArrayString) pObject);
 TArrayLen wxArrayString_Count(TSelf(wxArrayString) pObject);
@@ -459,15 +492,43 @@ TClass(wxString) wxArrayString_Item(TSelf(wxArrayString) pObject, TArrayLen inde
 void wxArrayString_Sort(TSelf(wxArrayString) pObject, TBool reverse);
 void wxArrayString_Alloc(TSelf(wxArrayString) pObject, TArrayLen count);
 void wxArrayString_Clear(TSelf(wxArrayString) pObject);
+// Empties the array without releasing its capacity (wxBaseArray::Empty).
+void wxArrayString_Empty(TSelf(wxArrayString) pObject);
+// Releases the unused capacity.
+void wxArrayString_Shrink(TSelf(wxArrayString) pObject);
+// Case-sensitive by default; `case_sensitive`/`from_end` are the C++ defaults made explicit.
+// Returns the index or -1 when the item is not present (wxNOT_FOUND).
+TArrayLen wxArrayString_Index(TSelf(wxArrayString) pObject, TClass(wxString) item,
+                              TBool case_sensitive, TBool from_end);
+// Borrowed reference to the last entry; 0 when the array is empty (the C++ asserts instead).
+TClass(wxString) wxArrayString_Last(TSelf(wxArrayString) pObject);
+// Removes the first entry that compares equal to `item`; a no-op when it is not present.
+void wxArrayString_Remove(TSelf(wxArrayString) pObject, TClass(wxString) item);
 void wxArrayString_Delete(TSelf(wxArrayString) pObject);
 
-TClassDef(wxArrayInt) TClass(wxArrayInt) wxArrayInt_Create();
+// wxArrayInt is `wxBaseArray<int>` (WX_DEFINE_USER_EXPORTED_ARRAY_INT in wx/dynarray.h), so its
+// block below is the shared wxBaseArray surface with `T` == int.
+TClassDef(wxArrayInt) TClass(wxArrayInt) wxArrayInt_CreateCount(TArrayLen count);
+TClass(wxArrayInt) wxArrayInt_Create();
 void wxArrayInt_Delete(TSelf(wxArrayInt) pObject);
 void wxArrayInt_Add(TSelf(wxArrayInt) pObject, int item);
 TArrayLen wxArrayInt_GetCount(TSelf(wxArrayInt) pObject);
 int wxArrayInt_Item(TSelf(wxArrayInt) pObject, TArrayLen index);
 void wxArrayInt_Clear(TSelf(wxArrayInt) pObject);
 TBool wxArrayInt_IsEmpty(TSelf(wxArrayInt) pObject);
+// The rest of the wxBaseArray surface: preallocate, count, resolve, resize, locate, replace and
+// release entries.
+void wxArrayInt_Alloc(TSelf(wxArrayInt) pObject, TArrayLen count);
+TArrayLen wxArrayInt_Count(TSelf(wxArrayInt) pObject);
+void wxArrayInt_Empty(TSelf(wxArrayInt) pObject);
+void wxArrayInt_Shrink(TSelf(wxArrayInt) pObject);
+void wxArrayInt_Insert(TSelf(wxArrayInt) pObject, int item, TArrayLen index);
+void wxArrayInt_RemoveAt(TSelf(wxArrayInt) pObject, TArrayLen index, TArrayLen count);
+void wxArrayInt_Remove(TSelf(wxArrayInt) pObject, int item);
+void wxArrayInt_SetCount(TSelf(wxArrayInt) pObject, TArrayLen count, int value);
+int wxArrayInt_Last(TSelf(wxArrayInt) pObject);
+// Returns the index or -1 when the item is not present (wxNOT_FOUND).
+TArrayLen wxArrayInt_Index(TSelf(wxArrayInt) pObject, int item);
 
 TClassDefExtend(wxArtProvider, wxObject) TBool PopProvider();
 void PushProvider(TClass(wxArtProvider) provider);
@@ -1105,7 +1166,7 @@ void wxAuiDockArt_SetColour(TSelf(wxAuiDockArt) pObject, int id, TClass(wxColour
 void wxAuiDockArt_SetFont(TSelf(wxAuiDockArt) pObject, int id, TClass(wxFont) font);
 void wxAuiDockArt_SetMetric(TSelf(wxAuiDockArt) pObject, int id, int new_val);
 
-TClassDef(wxAuiPaneInfo) TClass(wxAuiPaneInfo) wxAuiPaneInfo_CreateDefault();
+TClassDefExtend(wxAuiPaneInfo, wxAuiDockCoords) TClass(wxAuiPaneInfo) wxAuiPaneInfo_CreateDefault();
 void wxAuiPaneInfo_Delete(TSelf(wxAuiPaneInfo) pObject);
 TClassOwned(wxString) wxAuiPaneInfo_GetName(TSelf(wxAuiPaneInfo) pObject);
 TClassOwned(wxString) wxAuiPaneInfo_GetCaption(TSelf(wxAuiPaneInfo) pObject);
@@ -1208,7 +1269,7 @@ TClass(wxAuiPaneInfo) wxAuiPaneInfo_MinSizeXY(TSelf(wxAuiPaneInfo) pObject, int 
 TClass(wxAuiPaneInfo)
     wxAuiPaneInfo_IconBundle(TSelf(wxAuiPaneInfo) pObject, TClass(wxBitmapBundle) bitmap);
 
-TClassDefExtend(wxAuiManagerEvent, wxEvtHandler) TClass(wxAuiManagerEvent)
+TClassDefExtend(wxAuiManagerEvent, wxEvent) TClass(wxAuiManagerEvent)
     wxAuiManagerEvent_Create(int type);
 TBool wxAuiManagerEvent_CanVeto(TSelf(wxAuiManagerEvent) pObject);
 int wxAuiManagerEvent_GetButton(TSelf(wxAuiManagerEvent) pObject);
@@ -1540,7 +1601,9 @@ void wxBannerWindow_SetText(TSelf(wxBannerWindow) self, TClass(wxString) title,
 void wxBannerWindow_SetGradient(TSelf(wxBannerWindow) self, TClass(wxColour) start,
                                 TClass(wxColour) end);
 
-TClassDefExtend(wxButton, wxControl) TClass(wxButton)
+// wxButton : wxButtonBase : wxAnyButton (wx/msw/button.h:17, wx/button.h:25), so the modelled
+// parent is wxAnyButton: the button bitmap/label API then resolves instead of reading as absent.
+TClassDefExtend(wxButton, wxAnyButton) TClass(wxButton)
     wxButton_Create(TClass(wxWindow) parent, int id, TClass(wxString) text,
                     TRect(left, top, width, height), int style);
 TBool wxButton_SetBackgroundColour(TSelf(wxButton) pObject, TClass(wxColour) colour);
@@ -2007,6 +2070,16 @@ TClassDefExtend(wxConnection, wxConnectionBase)
     wxContextHelp_BeginContextHelp(TSelf(wxContextHelp) pObject, TClass(wxWindow) win);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 TBool wxConnectionBase_IsTextFormat(int format);
+// ---- Phase 6 R5b: callable base implementations (plan section 6.2) ----
+// The sample calls these through wxConnection, which the model links to
+// wxConnectionBase, so the exports live on the declaring base and resolve on the
+// receiver chain.  Disconnect/Request are pure on the base and dispatch to the
+// concrete connection; OnPoke is qualified so a kwxConnection override is not re-entered.
+EXPORT TBool wxConnectionBase_Disconnect(TSelf(wxConnectionBase) pObject);
+EXPORT void* wxConnectionBase_Request(TSelf(wxConnectionBase) pObject, TClass(wxString) item,
+                                      void* size, int format);
+EXPORT TBool wxConnectionBase_OnPoke(TSelf(wxConnectionBase) pObject, TClass(wxString) topic,
+                                     TClass(wxString) item, void* data, int size, int format);
 TClass(wxContextHelp) wxContextHelp_Create(TClass(wxWindow) win, TBool beginHelp);
 void wxContextHelp_Delete(TSelf(wxContextHelp) pObject);
 TBool wxContextHelp_EndContextHelp(TSelf(wxContextHelp) pObject);
@@ -2362,6 +2435,24 @@ void wxDateTime_ToTimezone(TSelf(wxDateTime) pObject, int timeZone, int noDST);
 void wxDateTime_Today(TSelf(wxDateTime) dateTime);
 void wxDateTime_UNow(TSelf(wxDateTime) dateTime);
 void* wxDateTime_wxDateTime(int hi_long, int lo_long);
+// Julian day number (GetJDN) and modified Julian day number (GetMJD); the getters the
+// Julian-day constructors and GetJulianDayNumber/GetModifiedJulianDayNumber pair with.
+double wxDateTime_GetJDN(TSelf(wxDateTime) pObject);
+double wxDateTime_GetMJD(TSelf(wxDateTime) pObject);
+// Parse UTF-8 text without a format string and return the unparsed remainder as a dup'ed
+// UTF-8 string (see docs/expressiveness.md §4: TString is released with wxCFree).  A null
+// result means the C++ parser rejected the text; an empty string means all of it was
+// consumed.  wxDateTime_IsValid reports whether the receiver got a value.
+TString wxDateTime_ParseDateStr(TSelf(wxDateTime) pObject, TString date);
+TString wxDateTime_ParseDateTimeStr(TSelf(wxDateTime) pObject, TString datetime);
+TString wxDateTime_ParseRfc822DateStr(TSelf(wxDateTime) pObject, TString date);
+TString wxDateTime_ParseTimeStr(TSelf(wxDateTime) pObject, TString time);
+// Writes the localized AM and PM markers into the two borrowed, non-null wxString objects
+// (wxDateTime::GetAmPmStrings).
+void wxDateTime_GetAmPmStrings(TClass(wxString) am_string, TClass(wxString) pm_string);
+// The static wxDateTime factory for an ISO week-date: `num_week` is the week number
+// (wxDateTime_t) and `weekday` a wxDateTime::WeekDay value.  The caller owns the result.
+TClassOwned(wxDateTime) wxDateTime_SetToWeekOfYear(int year, TUInt16 num_week, int weekday);
 
 TClassDefExtend(wxDialog, wxTopLevelWindow) TClass(wxDialog)
     wxDialog_Create(TClass(wxWindow) parent, int id, TClass(wxString) text,
@@ -2561,6 +2652,12 @@ EXPORT void wxDocument_SetOnCreateResult(TSelf(wxDocument) pObject, TBool result
 EXPORT void wxDocument_SetOnOnOpenDocumentWithData(TSelf(wxDocument) pObject, void* pFunction,
                                                    void* data);
 EXPORT void wxDocument_SetOnOpenDocumentResult(TSelf(wxDocument) pObject, TBool result);
+// LoadObject/SaveObject installers (Phase 6 R5b).  Installer name for the kwxDocument
+// hook; the receiver is the same helper object.  The stream is arg1.
+EXPORT void wxDocument_SetOnLoadObjectWithData(TSelf(wxDocument) pObject, void* pFunction,
+                                               void* data);
+EXPORT void wxDocument_SetOnSaveObjectWithData(TSelf(wxDocument) pObject, void* pFunction,
+                                               void* data);
 // Chaining exports: a hook replaced the base implementation, so a hook that must keep it
 // calls these.  They are qualified calls; a plain virtual call would recurse.
 EXPORT TBool wxDocument_OnCreateBase(TSelf(wxDocument) pObject, TClass(wxString) path, long flags);
@@ -2569,6 +2666,18 @@ EXPORT TBool wxDocument_IsModifiedBase(TSelf(wxDocument) pObject);
 EXPORT void wxDocument_ModifyBase(TSelf(wxDocument) pObject, TBool modified);
 // A document built outside a template lives in its parent's child list, not the manager's.
 EXPORT void* wxDocument_CreateWithParent(void* pObject, TClass(wxDocument) parent);
+// ---- Phase 6 R5b: callable base implementations (plan section 6.2) ----
+// The sample overrides these virtuals and calls the wxDocument implementation
+// explicitly.  Each body uses a qualified call, so a kwxDocument override (and an
+// installed hook) is bypassed instead of being re-entered.
+EXPORT TBool wxDocument_OnCreate(TSelf(wxDocument) pObject, TClass(wxString) path, long flags);
+EXPORT TBool wxDocument_OnOpenDocument(TSelf(wxDocument) pObject, TClass(wxString) filename);
+EXPORT void wxDocument_Modify(TSelf(wxDocument) pObject, TBool modified);
+// LoadObject/SaveObject take std::istream&/std::ostream& (wxUSE_STD_IOSTREAM is 1 in
+// this build).  The stream address crosses as void*, because a stream reference has no
+// C shape; the return is the same stream address.  A C++ host can pass a real stream.
+EXPORT void* wxDocument_LoadObject(TSelf(wxDocument) pObject, void* stream);
+EXPORT void* wxDocument_SaveObject(TSelf(wxDocument) pObject, void* stream);
 
 TClassDefExtend(wxDrawWindow, wxWindow) TClass(wxDrawWindow)
     wxDrawWindow_Create(TClass(wxWindow) parent, int id, TRect(left, top, width, height),
@@ -2605,6 +2714,10 @@ TClassDef(wxDropTarget) TBool wxDropTarget_GetData(TSelf(wxDropTarget) pObject);
 // borrowed: the target owns the data object it was given
 TClass(wxDataObject) wxDropTarget_GetDataObject(TSelf(wxDropTarget) pObject);
 void wxDropTarget_SetDataObject(TSelf(wxDropTarget) pObject, TClass(wxDataObject) dataObject);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// wxDropTarget::OnDrop has a real platform implementation; the qualified call keeps a
+// kwxDropTarget override out of the path.
+EXPORT TBool wxDropTarget_OnDrop(TSelf(wxDropTarget) pObject, int x_coord, int y_coord);
 
 TClassDef(wxDynamicLibrary)
 
@@ -3524,7 +3637,7 @@ void wxGridSizer_SetHGap(TSelf(wxGridSizer) pObject, int gap);
 void wxGridSizer_SetRows(TSelf(wxGridSizer) pObject, int rows);
 void wxGridSizer_SetVGap(TSelf(wxGridSizer) pObject, int gap);
 
-TClassDefExtend(wxGridBagSizer, wxGridSizer) TClass(wxGridBagSizer)
+TClassDefExtend(wxGridBagSizer, wxFlexGridSizer) TClass(wxGridBagSizer)
     wxGridBagSizer_Create(int vgap, int hgap);
 TClass(wxSizerItem) wxGridBagSizer_AddWindow(TSelf(wxGridBagSizer) pObject, TClass(wxWindow) window,
                                              int row, int col, int rowspan, int colspan, int flag,
@@ -3821,6 +3934,9 @@ TBool wxImage_LoadFile(TSelf(wxImage) pObject, TClass(wxString) name, int type, 
 TBool wxImage_LoadStream(TSelf(wxImage) pObject, TClass(wxInputStream) name, int type, int index);
 void wxImage_Mirror(TSelf(wxImage) pObject, TBoolInt horizontally, TClassRef(wxImage) image);
 TBool wxImage_IsOk(TSelf(wxImage) pObject);
+// wxImage::Ok() is the historic spelling of IsOk(); both are public in wx 3.3 and a port that
+// follows the C++ header should find the name it calls.
+TBool wxImage_Ok(TSelf(wxImage) pObject);
 void wxImage_Paste(TSelf(wxImage) pObject, TClass(wxImage) image, TPoint(x, y), int alphaBlend);
 void wxImage_Replace(TSelf(wxImage) pObject, TColorRGB(r1, g1, b1), TColorRGB(r2, g2, b2));
 void wxImage_Rescale(TSelf(wxImage) pObject, TSize(width, height));
@@ -4416,13 +4532,13 @@ void wxMenu_PrependRadioItem(TSelf(wxMenu) pObject, int id, TClass(wxString) tex
 TClass(wxMenuItem) wxMenu_FindItemByPosition(TSelf(wxMenu) pObject, size_t pos);
 TClass(wxEvtHandler) wxMenu_GetEventHandler(TSelf(wxMenu) pObject);
 
-TClassDefExtend(wxMenuBar, wxEvtHandler) int wxMenuBar_Append(TSelf(wxMenuBar) pObject,
-                                                              TClass(wxMenu) menu,
-                                                              TClass(wxString) title);
+TClassDefExtend(wxMenuBar, wxWindow) int wxMenuBar_Append(TSelf(wxMenuBar) pObject,
+                                                          TClass(wxMenu) menu,
+                                                          TClass(wxString) title);
 void wxMenuBar_Check(TSelf(wxMenuBar) pObject, int id, TBool check);
 TClass(wxMenuBar) wxMenuBar_Create(int style);
 void wxMenuBar_DeletePointer(TSelf(wxMenuBar) pObject);
-int wxMenuBar_Enable(TSelf(wxMenuBar) pObject, TBool enable);
+TBool wxMenuBar_Enable(TSelf(wxMenuBar) pObject, TBool enable);
 void wxMenuBar_EnableItem(TSelf(wxMenuBar) pObject, int id, TBool enable);
 void wxMenuBar_EnableTop(TSelf(wxMenuBar) pObject, int pos, TBool enable);
 TClass(wxMenuItem) wxMenuBar_FindItem(TSelf(wxMenuBar) pObject, int id);
@@ -4942,8 +5058,11 @@ TClass(wxDataViewColumn)
                                        int flags);
 TClass(wxDataViewItem) wxDataViewItem_Create(void* id);
 void wxDataViewItem_Delete(TClass(wxDataViewItem) item);
-void* wxDataViewItem_GetID(TClass(wxDataViewItem) item);
-TBool wxDataViewItem_IsOk(TClass(wxDataViewItem) item);
+// The handle's accessors name the receiver TSelf so every emitter emits them as
+// instance methods (the wxVariant_IsNull shape).  TSelf and TClass are both void*
+// in C, so this changes no exported symbol or signature.
+void* wxDataViewItem_GetID(TSelf(wxDataViewItem) item);
+TBool wxDataViewItem_IsOk(TSelf(wxDataViewItem) item);
 TClass(wxDataViewItemArray) wxDataViewItemArray_Create();
 void wxDataViewItemArray_Delete(TClass(wxDataViewItemArray) arr);
 size_t wxDataViewItemArray_GetCount(TClass(wxDataViewItemArray) arr);
@@ -5177,7 +5296,7 @@ EXPORT void wxPanel_SetOnTransferDataToWindow(TSelf(wxPanel) pObject, void* pFun
 EXPORT void wxPanel_SetOnDoGetBestClientSize(TSelf(wxPanel) pObject, void* pFunction);
 EXPORT void wxPanel_SetOnScrollWindow(TSelf(wxPanel) pObject, void* pFunction);
 
-TClassDefExtend(wxPathList, wxList)
+TClassDefExtend(wxPathList, wxArrayString)
 
     TClassDefExtend(wxPen, wxGDIObject) void wxPen_Assign(TSelf(wxPen) pObject, TClass(wxPen) pen);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
@@ -5231,6 +5350,10 @@ EXPORT void wxPopupTransientWindow_SetOnProcessLeftDown(TSelf(wxPopupTransientWi
                                                         void* pFunction);
 EXPORT void wxPopupTransientWindow_SetOnOnDismiss(TSelf(wxPopupTransientWindow) pObject,
                                                   void* pFunction);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// Qualified, so a kwxPopupTransientWindow override is bypassed on a base call.
+EXPORT TBool wxPopupTransientWindow_ProcessLeftDown(TSelf(wxPopupTransientWindow) pObject,
+                                                    TClass(wxMouseEvent) event);
 
 TClassDefExtend(wxPopupWindow, wxWindow)
 
@@ -6081,7 +6204,8 @@ TBool wxSVGGraphicsContext_Save(TSelf(wxSVGGraphicsContext) pObject);
 void wxSVGGraphicsContext_SetBitmapHandler(TSelf(wxSVGGraphicsContext) pObject, void* handler);
 void wxSVGGraphicsContext_Delete(TSelf(wxSVGGraphicsContext) pObject);
 
-TClassDefExtend(wxSashEvent, wxEvent) TClass(wxSashEvent) wxSashEvent_Create(int id, int edge);
+TClassDefExtend(wxSashEvent, wxCommandEvent) TClass(wxSashEvent)
+    wxSashEvent_Create(int id, int edge);
 TClassOwned(wxRect) wxSashEvent_GetDragRect(TSelf(wxSashEvent) pObject);
 int wxSashEvent_GetDragStatus(TSelf(wxSashEvent) pObject);
 int wxSashEvent_GetEdge(TSelf(wxSashEvent) pObject);
@@ -6132,7 +6256,7 @@ void wxScrollBar_SetScrollbar(TSelf(wxScrollBar) pObject, int position, int thum
 void wxScrollBar_SetThumbPosition(TSelf(wxScrollBar) pObject, int viewStart);
 
 TClassDefExtend(wxScrollEvent,
-                wxEvent) int wxScrollEvent_GetOrientation(TSelf(wxScrollEvent) pObject);
+                wxCommandEvent) int wxScrollEvent_GetOrientation(TSelf(wxScrollEvent) pObject);
 int wxScrollEvent_GetPosition(TSelf(wxScrollEvent) pObject);
 
 TClassDefExtend(wxScrollWinEvent,
@@ -6582,7 +6706,7 @@ TClassDefExtend(wxStaticText, wxControl) TClass(wxStaticText)
 void wxStaticText_Wrap(TSelf(wxStaticText) self, int width);
 TBool wxStaticText_IsEllipsized(TSelf(wxStaticText) self);
 
-TClassDefExtend(wxStatusBar, wxWindow) TClass(wxStatusBar)
+TClassDefExtend(wxStatusBar, wxControl) TClass(wxStatusBar)
     wxStatusBar_Create(TClass(wxWindow) parent, int id, TRect(left, top, width, height), int style);
 int wxStatusBar_GetBorderX(TSelf(wxStatusBar) pObject);
 int wxStatusBar_GetBorderY(TSelf(wxStatusBar) pObject);
@@ -6631,6 +6755,124 @@ TBool wxString_ToLong(TSelf(wxString) pObject, TLongOut value);
 TBool wxString_ToLongLong(TSelf(wxString) pObject, TInt64Out value);
 TBool wxString_ToDouble(TSelf(wxString) pObject, TDoubleOut value);
 
+// ---- Phase 6 / W0: the wxString surface (docs/expressiveness.md) ----
+// Ownership and string shape follow docs/expressiveness.md and plan §6.3: a TString return is
+// UTF-8 bytes dup'ed by the wrapper and released with wxCFree; a TClass(wxString) parameter is
+// borrowed and non-null; TClassOwned is an allocating non-constructor method; a character is an
+// int carrying a Unicode code point.  An in-place mutator returns void; the receiver is mutated.
+// A parameter documented nullable is tested for null in the body.
+//
+// Constructors: one export per distinct C signature.
+TClass(wxString) wxString_CreateDefault();
+TClass(wxString) wxString_CreateFromChar(int ch, int count);
+TClass(wxString) wxString_CreateCopy(TClass(wxString) str);
+TClass(wxString) wxString_CreateCopyLen(TClass(wxString) str, int len);
+TClass(wxString) wxString_CreateCopySub(TClass(wxString) str, int pos, int len);
+TClass(wxString) wxString_CreateRange(TString first, TString last);
+TClass(wxString) wxString_CreateRepeat(int count, int ch);
+// State, length and capacity.
+size_t wxString_Len(TSelf(wxString) pObject);
+TBool wxString_IsEmpty(TSelf(wxString) pObject);
+TBool wxString_IsNull(TSelf(wxString) pObject);
+TBool wxString_IsAscii(TSelf(wxString) pObject);
+TBool wxString_IsNumber(TSelf(wxString) pObject);
+TBool wxString_IsWord(TSelf(wxString) pObject);
+void wxString_Clear(TSelf(wxString) pObject);
+void wxString_Empty(TSelf(wxString) pObject);
+TBool wxString_Alloc(TSelf(wxString) pObject, int len);
+TBool wxString_Shrink(TSelf(wxString) pObject);
+void wxString_Truncate(TSelf(wxString) pObject, int len);
+// Extraction.  wxString_Mid takes a negative count to mean "to the end".
+TString wxString_Mid(TSelf(wxString) pObject, int first, int count);
+TString wxString_Left(TSelf(wxString) pObject, int count);
+TString wxString_Right(TSelf(wxString) pObject, int count);
+TString wxString_SubString(TSelf(wxString) pObject, int from, int to);
+// wxString_Strip: 1 = leading, 2 = trailing (the C++ default), 3 = both.
+TString wxString_Strip(TSelf(wxString) pObject, int where);
+TClassOwned(wxString) wxString_Clone(TSelf(wxString) pObject);
+// Search and predicates.  The Find/First/Last family returns -1 when not found (wxNOT_FOUND).
+int wxString_Find(TSelf(wxString) pObject, TClass(wxString) other);
+int wxString_FindStr(TSelf(wxString) pObject, TString pattern);
+int wxString_FindChar(TSelf(wxString) pObject, int ch, TBool from_end);
+int wxString_First(TSelf(wxString) pObject, int ch);
+int wxString_FirstStr(TSelf(wxString) pObject, TClass(wxString) str);
+int wxString_Last(TSelf(wxString) pObject, int ch);
+int wxString_LastChar(TSelf(wxString) pObject);
+int wxString_Index(TSelf(wxString) pObject, int ch);
+int wxString_Freq(TSelf(wxString) pObject, int ch);
+TBool wxString_Contains(TSelf(wxString) pObject, TClass(wxString) str);
+// `rest` is nullable: pass NULL when only the boolean result is wanted.
+TBool wxString_StartsWith(TSelf(wxString) pObject, TClass(wxString) prefix, TClass(wxString) rest);
+TBool wxString_EndsWith(TSelf(wxString) pObject, TClass(wxString) suffix, TClass(wxString) rest);
+TBool wxString_Matches(TSelf(wxString) pObject, TClass(wxString) mask);
+TString wxString_After(TSelf(wxString) pObject, int ch);
+TString wxString_AfterFirst(TSelf(wxString) pObject, int ch);
+TString wxString_AfterLast(TSelf(wxString) pObject, int ch);
+TString wxString_Before(TSelf(wxString) pObject, int ch);
+// `rest` is nullable (the C++ signature defaults it to nullptr).
+TString wxString_BeforeFirst(TSelf(wxString) pObject, int ch, TClass(wxString) rest);
+TString wxString_BeforeLast(TSelf(wxString) pObject, int ch, TClass(wxString) rest);
+int wxString_GetChar(TSelf(wxString) pObject, int index);
+void wxString_SetChar(TSelf(wxString) pObject, int index, int ch);
+// Comparison.
+int wxString_Cmp(TSelf(wxString) pObject, TClass(wxString) other);
+int wxString_CmpStr(TSelf(wxString) pObject, TString text);
+int wxString_CmpNoCase(TSelf(wxString) pObject, TClass(wxString) other);
+TBool wxString_IsSameAs(TSelf(wxString) pObject, TClass(wxString) str, TBool compare_with_case);
+TBool wxString_IsSameAsStr(TSelf(wxString) pObject, TString str, TBool compare_with_case);
+TBool wxString_IsSameAsChar(TSelf(wxString) pObject, int ch, TBool compare_with_case);
+// Case and whitespace.
+TString wxString_Upper(TSelf(wxString) pObject);
+TString wxString_Lower(TSelf(wxString) pObject);
+TString wxString_Capitalize(TSelf(wxString) pObject);
+void wxString_MakeUpper(TSelf(wxString) pObject);
+void wxString_MakeLower(TSelf(wxString) pObject);
+void wxString_MakeCapitalized(TSelf(wxString) pObject);
+void wxString_UpperCase(TSelf(wxString) pObject);
+void wxString_LowerCase(TSelf(wxString) pObject);
+void wxString_Trim(TSelf(wxString) pObject, TBool from_right);
+void wxString_Pad(TSelf(wxString) pObject, int count, int ch_pad, TBool from_right);
+// In-place mutation.
+void wxString_Append(TSelf(wxString) pObject, TClass(wxString) str);
+void wxString_AppendStr(TSelf(wxString) pObject, TString text);
+void wxString_AppendStrLen(TSelf(wxString) pObject, TString text, int len);
+void wxString_AppendChar(TSelf(wxString) pObject, int ch, int count);
+void wxString_Prepend(TSelf(wxString) pObject, TClass(wxString) str);
+int wxString_Replace(TSelf(wxString) pObject, TClass(wxString) old_text, TClass(wxString) new_text,
+                     TBool replace_all);
+void wxString_Remove(TSelf(wxString) pObject, int pos);
+void wxString_RemoveRange(TSelf(wxString) pObject, int start, int len);
+void wxString_RemoveLast(TSelf(wxString) pObject, int count);
+// A negative `len` means the whole UTF-8 string.
+void wxString_AssignFromUTF8(TSelf(wxString) pObject, TString utf8, int len);
+void wxString_AssignFromUTF8Unchecked(TSelf(wxString) pObject, TString utf8, int len);
+// Numeric conversion.  Base 10, matching the C++ default argument; 1 = converted, 0 = not.
+TBool wxString_ToInt(TSelf(wxString) pObject, TIntOut value);
+TBool wxString_ToUInt(TSelf(wxString) pObject, TUIntOut value);
+TBool wxString_ToULong(TSelf(wxString) pObject, TULongInOut value);
+// The bit pattern is written as a signed 64-bit value; a result above INT64_MAX reads negative.
+TBool wxString_ToULongLong(TSelf(wxString) pObject, TInt64Out value);
+TBool wxString_ToCLong(TSelf(wxString) pObject, TLongOut value);
+TBool wxString_ToCULong(TSelf(wxString) pObject, TULongInOut value);
+TBool wxString_ToCDouble(TSelf(wxString) pObject, TDoubleOut value);
+TString wxString_ToAscii(TSelf(wxString) pObject, int replace_with);
+TString wxString_To8BitData(TSelf(wxString) pObject);
+TString wxString_ToUTF8(TSelf(wxString) pObject);
+// Factories.  A negative `len` means the whole C string.
+TClass(wxString) wxString_From8BitData(TString data);
+TClass(wxString) wxString_From8BitDataLen(TString data, int len);
+TClass(wxString) wxString_FromAscii(int ascii);
+TClass(wxString) wxString_FromAsciiStr(TString ascii);
+TClass(wxString) wxString_FromAsciiStrLen(TString ascii, int len);
+TClass(wxString) wxString_FromDouble(double value);
+TClass(wxString) wxString_FromDoublePrecision(double value, int precision);
+TClass(wxString) wxString_FromCDouble(double value);
+TClass(wxString) wxString_FromCDoublePrecision(double value, int precision);
+TClass(wxString) wxString_FromUTF8(TString utf8);
+TClass(wxString) wxString_FromUTF8Len(TString utf8, int len);
+TClass(wxString) wxString_FromUTF8Unchecked(TString utf8);
+TClass(wxString) wxString_FromUTF8UncheckedLen(TString utf8, int len);
+
 TClassDefExtend(wxStringClientData, wxClientData) TClass(wxStringClientData)
     wxStringClientData_Create();
 TClass(wxStringClientData) wxStringClientData_CreateWithData(TClass(wxString) data);
@@ -6662,6 +6904,9 @@ TClassOwned(wxSystemAppearance) wxSystemSettings_GetAppearance();
 void wxSystemSettings_GetFont(int index, TClassRef(wxFont) ref);
 int wxSystemSettings_GetMetric(int index);
 int wxSystemSettings_GetScreenType();
+// SetScreenType() overrides the screen design wxWidgets would otherwise guess from the
+// display; the ms_screen static it assigns is an internal cache, not a port value.
+void wxSystemSettings_SetScreenType(int screen);
 TClassOwned(wxColour)
     wxSystemSettings_SelectLightDark(TClass(wxColour) colForLight, TClass(wxColour) colForDark);
 
@@ -6881,7 +7126,9 @@ TClass(wxTipWindow)
 void wxTipWindow_SetBoundingRect(TSelf(wxTipWindow) pObject, TRect(x, y, width, height));
 void wxTipWindow_SetTipWindowPtr(TSelf(wxTipWindow) pObject, void* windowPtr);
 
-TClassDefExtend(wxToggleButton, wxControl) TClass(wxToggleButton)
+// wxToggleButton : wxToggleButtonBase : wxAnyButton (wx/msw/tglbtn.h:17, wx/tglbtn.h:29), so the
+// modelled parent is wxAnyButton.
+TClassDefExtend(wxToggleButton, wxAnyButton) TClass(wxToggleButton)
     wxToggleButton_Create(TClass(wxWindow) parent, int id, TClass(wxString) label,
                           TRect(x, y, width, height), int style);
 TBool wxToggleButton_Enable(TSelf(wxToggleButton) pObject, TBool enable);
@@ -6904,7 +7151,7 @@ void wxToolBar_Delete(TSelf(wxToolBar) pObject);
 TBool wxToolBar_DeleteTool(TSelf(wxToolBar) pObject, int id);
 TBool wxToolBar_DeleteToolByPos(TSelf(wxToolBar) pObject, int pos);
 void wxToolBar_EnableTool(TSelf(wxToolBar) pObject, int id, TBool enable);
-TClassOwned(wxPoint) wxToolBar_GetMargins(TSelf(wxToolBar) pObject);
+TClassOwned(wxSize) wxToolBar_GetMargins(TSelf(wxToolBar) pObject);
 TClassOwned(wxSize) wxToolBar_GetToolBitmapSize(TSelf(wxToolBar) pObject);
 TClass(wxObject) wxToolBar_GetToolClientData(TSelf(wxToolBar) pObject, int id);
 TBool wxToolBar_GetToolEnabled(TSelf(wxToolBar) pObject, int id);
@@ -6931,15 +7178,15 @@ void wxToolBar_AddCheckTool(TSelf(wxToolBar) pObject, int toolid, TClass(wxStrin
 void wxToolBar_AddRadioTool(TSelf(wxToolBar) pObject, int toolid, TClass(wxString) label,
                             TClass(wxBitmap) bitmap, TClass(wxBitmap) bmpDisabled,
                             TClass(wxString) shortHelp, TClass(wxString) longHelp);
-void* wxToolBar_AddStretchableSpace(TSelf(wxToolBar) pObject);
-void* wxToolBar_InsertStretchableSpace(TSelf(wxToolBar) pObject, size_t pos);
+TClass(wxToolBarToolBase) wxToolBar_AddStretchableSpace(TSelf(wxToolBar) pObject);
+TClass(wxToolBarToolBase) wxToolBar_InsertStretchableSpace(TSelf(wxToolBar) pObject, size_t pos);
 void wxToolBar_InsertTool(TSelf(wxToolBar) pObject, size_t pos, int toolid, TClass(wxString) label,
                           TClass(wxBitmap) bitmap, TClass(wxBitmap) bmpDisabled, int kind,
                           TClass(wxString) shortHelp, TClass(wxString) longHelp);
 void wxToolBar_ClearTools(TSelf(wxToolBar) pObject);
 TClass(wxControl) wxToolBar_FindControl(TSelf(wxToolBar) pObject, int id);
 void* wxToolBar_FindToolForPosition(TSelf(wxToolBar) pObject, int x, int y);
-void* wxToolBar_FindById(TSelf(wxToolBar) pObject, int id);
+TClass(wxToolBarToolBase) wxToolBar_FindById(TSelf(wxToolBar) pObject, int id);
 int wxToolBar_GetToolPos(TSelf(wxToolBar) pObject, int id);
 int wxToolBar_GetToolSeparation(TSelf(wxToolBar) pObject);
 size_t wxToolBar_GetToolsCount(TSelf(wxToolBar) pObject);
@@ -7273,11 +7520,12 @@ TClassDefExtend(wxTreeLayout, wxObject)
 
     TClassDefExtend(wxTreeLayoutStored, wxTreeLayout)
 
-        TClassDefExtend(wxURL, wxObject)
+        TClassDefExtend(wxURL, wxURI)
 
             TClassDefExtend(wxUpdateUIEvent,
-                            wxEvent) void wxUpdateUIEvent_Check(TSelf(wxUpdateUIEvent) pObject,
-                                                                TBool check);
+                            wxCommandEvent) void wxUpdateUIEvent_Check(TSelf(wxUpdateUIEvent)
+                                                                           pObject,
+                                                                       TBool check);
 void wxUpdateUIEvent_Enable(TSelf(wxUpdateUIEvent) pObject, TBool enable);
 TBool wxUpdateUIEvent_GetChecked(TSelf(wxUpdateUIEvent) pObject);
 TBool wxUpdateUIEvent_GetEnabled(TSelf(wxUpdateUIEvent) pObject);
@@ -7328,6 +7576,12 @@ EXPORT void wxView_SetOnOnCreateWithData(TSelf(wxView) pObject, void* pFunction,
 EXPORT void wxView_SetOnCreateResult(TSelf(wxView) pObject, TBool result);
 EXPORT void wxView_SetOnOnCloseWithData(TSelf(wxView) pObject, void* pFunction, void* data);
 EXPORT void wxView_SetOnCloseResult(TSelf(wxView) pObject, TBool result);
+// ---- Phase 6 R5b: callable base implementations (plan section 6.2) ----
+// The sample overrides OnClose/OnUpdate and calls the wxView implementation.  Both
+// are qualified, so a kwxView override (and its hook) is bypassed.
+EXPORT TBool wxView_OnClose(TSelf(wxView) pObject, TBool deleteWindow);
+EXPORT TBool wxView_OnCreate(TSelf(wxView) pObject, TClass(wxDocument) document, long flags);
+EXPORT void wxView_OnUpdate(TSelf(wxView) pObject, TClass(wxView) sender, TClass(wxObject) hint);
 
 TClassDefExtend(wxSound, wxEvtHandler)
 
@@ -7795,7 +8049,7 @@ TClass(wxPropertyGrid) wxPropertyGrid_Create(TClass(wxWindow) parent, int id,
                                              TRect(left, top, width, height), int style);
 TBool wxPropertyGrid_DisableProperty(TSelf(wxPropertyGrid) pObject, TClass(wxString) propName);
 
-TClassDefExtend(wxPropertyGridEvent, wxNotifyEvent) TBool
+TClassDefExtend(wxPropertyGridEvent, wxCommandEvent) TBool
     wxPropertyGridEvent_HasProperty(TSelf(wxPropertyGridEvent) pObject);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 TBool wxPropertyGridEvent_CanVeto(TSelf(wxPropertyGridEvent) pObject);
@@ -7826,10 +8080,26 @@ TClassDefExtend(wxFloatProperty, wxPGProperty) TClass(wxFloatProperty)
 TClassDefExtend(wxDateProperty, wxPGProperty) TClass(wxDateProperty)
     wxDateProperty_Create(TClass(wxString) label, TClass(wxString) name, TClass(wxDateTime) value);
 
-TClassDefExtend(wxFileProperty, wxPGProperty) TClass(wxFileProperty)
+TClassDefExtend(wxFileProperty, wxEditorDialogProperty) TClass(wxFileProperty)
     wxFileProperty_Create(TClass(wxString) label, TClass(wxString) name, TClass(wxString) value);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void* wxFileProperty_GetClassValidator();
 
 TClassDefExtend(wxPropertyCategory, wxPGProperty) TClass(wxPropertyCategory)
     wxPropertyCategory_Create(TClass(wxString) label);
+
+// ---- Phase 6 residual R8b: GDI / graphics / DC / validator families ----------------------
+// Included last on purpose: member-inventory pairs one export per declared C signature in
+// declaration order, so a new overload of an existing member (wxSize::IncBy,
+// wxColour::MakeDisabled) must be declared after the existing export of the same name.
+#include "kwx_residual_gdi_extra.h"
+// ---- Phase 6 residual R8c: scrolled/list controls, events, toolbar, aui, sockets/IPC/DnD,
+// webview/webrequest, file dialogs and notifications.  Included last for the same reason as
+// the R8b block above: new overloads must follow the exports already declared for a member.
+#include "kwx_residual_ctrl_extra.h"
+// ---- Phase 6 residual R8d part 1: type system, serialization, streams, files, value types.
+// Included last for the same reason as the R8b and R8c blocks above.
+#include "kwx_residual_value_extra.h"
+// ---- Phase 6 residual R8d part 2: graphics/GL/bitmaps, dialogs, renderers, misc widgets.
+// Included last for the same reason as the R8b, R8c and R8d part 1 blocks above.
+#include "kwx_residual_misc_extra.h"

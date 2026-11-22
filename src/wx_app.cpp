@@ -183,6 +183,25 @@ extern "C"
         }
     }
 
+    // OnInit/OnRun had no override slot on kwxApp, so the sample's base call could
+    // not be reached from a hook.  They follow the same guarded install as the other
+    // setters (the host executable's application object is a plain wxApp).
+    EXPORT void wxApp_SetOnOnInit(wxApp* self, void* pFunction)
+    {
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnInit(pFunction);
+        }
+    }
+
+    EXPORT void wxApp_SetOnOnRun(wxApp* self, void* pFunction)
+    {
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnRun(pFunction);
+        }
+    }
+
 #else  // !KWX_HAVE_APP_HOOK
 
     // wxApp only exists in a GUI build.  The declarations stay visible to kwxgen
@@ -261,7 +280,70 @@ extern "C"
         wxUnusedVar(pFunction);
     }
 
+    EXPORT void wxApp_SetOnOnInit(wxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
+    }
+
+    EXPORT void wxApp_SetOnOnRun(wxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
+    }
+
 #endif  // KWX_HAVE_APP_HOOK
+
+    // ---- Callable base implementations (plan section 6.2) ----
+    //
+    // A port that overrides OnInit/OnExit/OnRun/... writes the sample's
+    // `wxApp::OnInit()` base call.  Each export runs the wxWidgets implementation
+    // through a qualified call, so a kwxApp override (the callback plumbing) is not
+    // re-entered.  wxAppConsoleBase_*/wxAppConsole_* carry the same callable base
+    // under the base-class names (src/kwx_hooks.cpp), matching the dual
+    // <Base>_/kwx<Base>_ spelling the portability matrix resolves an override row
+    // to.
+
+    EXPORT int wxApp_OnInit(wxApp* self)
+    {
+        return self->wxApp::OnInit();
+    }
+
+    EXPORT int wxApp_OnExit(wxApp* self)
+    {
+        return self->wxApp::OnExit();
+    }
+
+    EXPORT int wxApp_OnRun(wxApp* self)
+    {
+        return self->wxApp::OnRun();
+    }
+
+    EXPORT int wxApp_OnCmdLineParsed(wxApp* self, wxCmdLineParser* parser)
+    {
+        return self->wxApp::OnCmdLineParsed(*parser);
+    }
+
+    EXPORT void wxApp_OnInitCmdLine(wxApp* self, wxCmdLineParser* parser)
+    {
+        self->wxApp::OnInitCmdLine(*parser);
+    }
+
+    EXPORT int wxApp_FilterEvent(wxApp* self, wxEvent* event)
+    {
+        return self->wxApp::FilterEvent(*event);
+    }
+
+    EXPORT void wxApp_OnAssertFailure(wxApp* self, char* file, int line, char* func, char* cond,
+                                      char* msg)
+    {
+        const wxString file_text = file != nullptr ? wxString::FromUTF8(file) : wxString();
+        const wxString func_text = func != nullptr ? wxString::FromUTF8(func) : wxString();
+        const wxString cond_text = cond != nullptr ? wxString::FromUTF8(cond) : wxString();
+        const wxString msg_text = msg != nullptr ? wxString::FromUTF8(msg) : wxString();
+        self->wxApp::OnAssertFailure(file_text.c_str(), line, func_text.c_str(), cond_text.c_str(),
+                                     msg_text.c_str());
+    }
 
     // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
     EXPORT void* wxApp_GetAppDisplayName(void* pObject)

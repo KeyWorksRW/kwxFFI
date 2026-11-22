@@ -191,3 +191,45 @@ TClassDefExtend(wxHtmlWinParser, wxHtmlParser)
     // GetWindowInterface()->GetHTMLWindow() is the only route from a tag handler back
     // to the window it renders into; the two hops are one need. Borrowed.
     TClass(wxWindow) wxHtmlWinParser_GetHTMLWindow(TSelf(wxHtmlWinParser) pObject);
+
+// ---------------------------------------------------------------------------
+// W3 html family (round 6) — the remaining public members of the html classes.
+// The wxHtmlWindowInterface half of wxHtmlWindow is the parser's route to the
+// window (status text, page title, background colour), and the wxVListBox
+// scroll-helper accessors are what a port needs to drive a wxHtmlListBox.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxHtmlWindow, wxScrolledWindow) TClass(wxWindow)
+    wxHtmlWindow_GetHTMLWindow(TSelf(wxHtmlWindow) pObject);
+TClassOwned(wxColour) wxHtmlWindow_GetHTMLBackgroundColour(TSelf(wxHtmlWindow) pObject);
+void wxHtmlWindow_SetHTMLStatusText(TSelf(wxHtmlWindow) pObject, TClass(wxString) text);
+void wxHtmlWindow_SetHTMLWindowTitle(TSelf(wxHtmlWindow) pObject, TClass(wxString) title);
+
+TClassDefExtend(wxHtmlListBox,
+                wxVListBox) int wxHtmlListBox_CalcScrolledPosition(TSelf(wxHtmlListBox) pObject,
+                                                                   int coord);
+int wxHtmlListBox_CalcUnscrolledPosition(TSelf(wxHtmlListBox) pObject, int coord);
+void wxHtmlListBox_DisableKeyboardScrolling(TSelf(wxHtmlListBox) pObject);
+void wxHtmlListBox_EnablePhysicalScrolling(TSelf(wxHtmlListBox) pObject, TBool scrolling);
+int wxHtmlListBox_GetCurrent(TSelf(wxHtmlListBox) pObject);
+void wxHtmlListBox_SetCurrent(TSelf(wxHtmlListBox) pObject, int current);
+TClassOwned(wxPoint) wxHtmlListBox_GetMargins(TSelf(wxHtmlListBox) pObject);
+TClass(wxWindow) wxHtmlListBox_GetTargetWindow(TSelf(wxHtmlListBox) pObject);
+// IsVisible(size_t) is the scroll helper's per-unit query; wxHtmlListBox also
+// inherits wxWindow::IsVisible() with no argument, so the export is the only
+// place a binding sees the arity difference.
+TBool wxHtmlListBox_IsVisible(TSelf(wxHtmlListBox) pObject, size_t unit);
+void wxHtmlListBox_RefreshSelected(TSelf(wxHtmlListBox) pObject);
+void wxHtmlListBox_RemoveScrollbar(TSelf(wxHtmlListBox) pObject);
+
+TClassDefExtend(wxHtmlHelpController, wxHelpControllerBase) TClass(wxWindow)
+    wxHtmlHelpController_FindTopLevelWindow(TSelf(wxHtmlHelpController) pObject);
+TClass(wxWindow) wxHtmlHelpController_GetParentWindow(TSelf(wxHtmlHelpController) pObject);
+// wxHtmlHelpDialog is not a modelled class; the pointer is opaque and borrowed.
+void* wxHtmlHelpController_GetDialog(TSelf(wxHtmlHelpController) pObject);
+TClass(wxHtmlHelpData) wxHtmlHelpController_GetHelpData(TSelf(wxHtmlHelpController) pObject);
+TClass(wxHtmlHelpWindow) wxHtmlHelpController_GetHelpWindow(TSelf(wxHtmlHelpController) pObject);
+void wxHtmlHelpController_MakeModalIfNeeded(TSelf(wxHtmlHelpController) pObject);
+
+TClassDefExtend(wxHtmlWidgetCell, wxHtmlCell) TBool
+    wxHtmlWidgetCell_AdjustPagebreak(TSelf(wxHtmlWidgetCell) pObject, TIntInOut pagebreak,
+                                     int pageHeight);

@@ -40,7 +40,8 @@ private:
     static void GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output);
     static void GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output);
     static void GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output);
-    static std::size_t GenerateClassInterfaces(const ClassInfo& class_info, std::ostream& output);
+    static std::size_t GenerateClassInterfaces(const ClassInfo& class_info, std::ostream& output,
+                                               std::set<std::string>& emitted_interfaces);
     static void GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output);
     static void GenerateInterfaceModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                          const std::vector<EventDecl>& events,

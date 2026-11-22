@@ -63,7 +63,7 @@ int wxFlexGridSizer_GetColWidths(TSelf(wxFlexGridSizer) pObject, void* widths);
 /* wxGridBagSizer                                                            */
 /* ------------------------------------------------------------------------- */
 
-TClassDefExtend(wxGridBagSizer, wxGridSizer) TClassOwned(wxSize)
+TClassDefExtend(wxGridBagSizer, wxFlexGridSizer) TClassOwned(wxSize)
     wxGridBagSizer_GetCellSize(TSelf(wxGridBagSizer) pObject, int row, int col);
 TClass(wxSizerItem) wxGridBagSizer_FindItem(TSelf(wxGridBagSizer) pObject, TClass(wxWindow) window);
 TClass(wxSizerItem)
@@ -279,7 +279,7 @@ void wxMenu_LockAccels(TBool locked);
 /* wxMenuBar                                                                 */
 /* ------------------------------------------------------------------------- */
 
-TClassDefExtend(wxMenuBar, wxEvtHandler) TBool wxMenuBar_IsAttached(TSelf(wxMenuBar) pObject);
+TClassDefExtend(wxMenuBar, wxWindow) TBool wxMenuBar_IsAttached(TSelf(wxMenuBar) pObject);
 void wxMenuBar_Attach(TSelf(wxMenuBar) pObject, TClass(wxFrame) frame);
 void wxMenuBar_Detach(TSelf(wxMenuBar) pObject);
 
@@ -301,7 +301,7 @@ TBool wxAcceleratorEntry_FromString(TSelf(wxAcceleratorEntry) pObject, TClass(wx
 /* wxAcceleratorTable                                                        */
 /* ------------------------------------------------------------------------- */
 
-TClassDef(wxAcceleratorTable) TClass(wxAcceleratorTable)
+TClassDefExtend(wxAcceleratorTable, wxObject) TClass(wxAcceleratorTable)
     wxAcceleratorTable_CreateFromResource(TClass(wxString) resource);
 TBool wxAcceleratorTable_IsOk(TSelf(wxAcceleratorTable) pObject);
 TClass(wxAcceleratorEntry)

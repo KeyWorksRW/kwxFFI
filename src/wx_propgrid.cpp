@@ -471,6 +471,19 @@ extern "C"
         return static_cast<kwxSystemColourPropertyAccess*>(self)->ColToInd(*colour);
     }
 
+    // Callable base implementation under the declaring class.  const virtual returning
+    // wxString by value; qualified, so the sample's wxColourProperty override is bypassed.
+    EXPORT wxString* wxSystemColourProperty_ColourToString(wxSystemColourProperty* self,
+                                                           wxColour* colour, int index, int flags)
+    {
+        if (self == nullptr || colour == nullptr)
+        {
+            return new wxString();
+        }
+        return new wxString(self->wxSystemColourProperty::ColourToString(
+            *colour, index, static_cast<wxPGPropValFormatFlags>(flags)));
+    }
+
     EXPORT wxCursorProperty* wxCursorProperty_Create(wxString* label, wxString* name, int value)
     {
         return new wxCursorProperty(*label, *name, value);
@@ -2038,6 +2051,19 @@ extern "C"
         delete self;
     }
 
+    // Callable base implementation under the declaring class.  const virtual returning
+    // wxVariant by value; qualified, so the sample's wxFontProperty override is bypassed.
+    EXPORT wxVariant* wxFontProperty_ChildChanged(wxFontProperty* self, wxVariant* this_value,
+                                                  int child_index, wxVariant* child_value)
+    {
+        if (self == nullptr || this_value == nullptr || child_value == nullptr)
+        {
+            return new wxVariant();
+        }
+        return new wxVariant(
+            self->wxFontProperty::ChildChanged(*this_value, child_index, *child_value));
+    }
+
     EXPORT wxColourProperty* wxColourProperty_Create(wxString* label, wxString* name,
                                                      wxColour* value)
     {
@@ -2205,5 +2231,765 @@ extern "C"
     EXPORT int wxPropertyGridEvent_GetValidationFailureBehavior(wxPropertyGridEvent* self)
     {
         return static_cast<int>(self->GetValidationFailureBehavior());
+    }
+}
+
+// ===========================================================================
+// W3 propgrid family (round 3a)
+// ===========================================================================
+
+extern "C"
+{
+    // =======================================================================
+    // wxPGProperty
+    // =======================================================================
+
+    EXPORT void wxPGProperty_DeleteChildren(wxPGProperty* self)
+    {
+        self->DeleteChildren();
+    }
+
+    EXPORT void wxPGProperty_FixIndicesOfChildren(wxPGProperty* self, unsigned int start_here)
+    {
+        self->FixIndicesOfChildren(start_here);
+    }
+
+    EXPORT wxString* wxPGProperty_GenerateComposedValue(wxPGProperty* self)
+    {
+        return new wxString(self->GenerateComposedValue());
+    }
+
+    EXPORT wxVariant* wxPGProperty_GetAttribute(wxPGProperty* self, wxString* name)
+    {
+        if (!name)
+        {
+            return new wxVariant();
+        }
+
+        return new wxVariant(self->GetAttribute(*name));
+    }
+
+    EXPORT wxString* wxPGProperty_GetAttributeStr(wxPGProperty* self, wxString* name,
+                                                  wxString* default_value)
+    {
+        if (!name)
+        {
+            return new wxString();
+        }
+
+        return new wxString(self->GetAttribute(*name, default_value ? *default_value : wxString()));
+    }
+
+    EXPORT double wxPGProperty_GetAttributeAsDouble(wxPGProperty* self, wxString* name,
+                                                    double default_value)
+    {
+        if (!name)
+        {
+            return default_value;
+        }
+
+        return self->GetAttributeAsDouble(*name, default_value);
+    }
+
+    EXPORT long wxPGProperty_GetAttributeAsLong(wxPGProperty* self, wxString* name,
+                                                long default_value)
+    {
+        if (!name)
+        {
+            return default_value;
+        }
+
+        return self->GetAttributeAsLong(*name, default_value);
+    }
+
+    EXPORT wxVariant* wxPGProperty_GetAttributesAsList(wxPGProperty* self)
+    {
+        return new wxVariant(self->GetAttributesAsList());
+    }
+
+    EXPORT int wxPGProperty_GetChildrenHeight(wxPGProperty* self, int line_height, int max_children)
+    {
+        return self->GetChildrenHeight(line_height, max_children);
+    }
+
+    EXPORT void* wxPGProperty_GetClientData(wxPGProperty* self)
+    {
+        return self->GetClientData();
+    }
+
+    EXPORT wxPGEditor* wxPGProperty_GetColumnEditor(wxPGProperty* self, int column)
+    {
+        return const_cast<wxPGEditor*>(self->GetColumnEditor(column));
+    }
+
+    EXPORT int wxPGProperty_GetCommonValue(wxPGProperty* self)
+    {
+        return self->GetCommonValue();
+    }
+
+    EXPORT wxVariant* wxPGProperty_GetDefaultValue(wxPGProperty* self)
+    {
+        return new wxVariant(self->GetDefaultValue());
+    }
+
+    EXPORT unsigned int wxPGProperty_GetDepth(wxPGProperty* self)
+    {
+        return self->GetDepth();
+    }
+
+    EXPORT wxPGEditor* wxPGProperty_GetEditorClass(wxPGProperty* self)
+    {
+        return const_cast<wxPGEditor*>(self->GetEditorClass());
+    }
+
+    EXPORT wxString* wxPGProperty_GetHelpString(wxPGProperty* self)
+    {
+        return new wxString(self->GetHelpString());
+    }
+
+    EXPORT int wxPGProperty_GetImageOffset(wxPGProperty* self, int image_width)
+    {
+        return self->GetImageOffset(image_width);
+    }
+
+    EXPORT wxPGProperty* wxPGProperty_GetItemAtY(wxPGProperty* self, unsigned int y)
+    {
+        return self->GetItemAtY(y);
+    }
+
+    EXPORT wxPGProperty* wxPGProperty_GetItemAtYWithLineHeight(wxPGProperty* self, unsigned int y,
+                                                               unsigned int line_height,
+                                                               unsigned int* next_item_y)
+    {
+        return self->GetItemAtY(y, line_height, next_item_y);
+    }
+
+    EXPORT wxPGProperty* wxPGProperty_GetLastVisibleSubItem(wxPGProperty* self)
+    {
+        return const_cast<wxPGProperty*>(self->GetLastVisibleSubItem());
+    }
+
+    EXPORT int wxPGProperty_GetMaxLength(wxPGProperty* self)
+    {
+        return self->GetMaxLength();
+    }
+
+    EXPORT wxPGCell* wxPGProperty_GetOrCreateCell(wxPGProperty* self, unsigned int column)
+    {
+        return &self->GetOrCreateCell(column);
+    }
+
+    EXPORT wxPropertyGridPageState* wxPGProperty_GetParentState(wxPGProperty* self)
+    {
+        return self->GetParentState();
+    }
+
+    EXPORT wxPGProperty* wxPGProperty_GetPropertyByName(wxPGProperty* self, wxString* name)
+    {
+        if (!name)
+        {
+            return nullptr;
+        }
+
+        return self->GetPropertyByName(*name);
+    }
+
+    EXPORT wxValidator* wxPGProperty_GetValidator(wxPGProperty* self)
+    {
+        return self->GetValidator();
+    }
+
+    EXPORT wxBitmap* wxPGProperty_GetValueImage(wxPGProperty* self)
+    {
+        return self->GetValueImage();
+    }
+
+    EXPORT wxVariant* wxPGProperty_GetValuePlain(wxPGProperty* self)
+    {
+        return new wxVariant(self->GetValuePlain());
+    }
+
+    EXPORT int wxPGProperty_HasVisibleChildren(wxPGProperty* self)
+    {
+        return self->HasVisibleChildren();
+    }
+
+    EXPORT int wxPGProperty_IsRoot(wxPGProperty* self)
+    {
+        return self->IsRoot();
+    }
+
+    EXPORT int wxPGProperty_IsSubProperty(wxPGProperty* self)
+    {
+        return self->IsSubProperty();
+    }
+
+    EXPORT int wxPGProperty_IsTextEditable(wxPGProperty* self)
+    {
+        return self->IsTextEditable();
+    }
+
+    EXPORT int wxPGProperty_IsVisible(wxPGProperty* self)
+    {
+        return self->IsVisible();
+    }
+
+    EXPORT wxPGProperty* wxPGProperty_Last(wxPGProperty* self)
+    {
+        return self->Last();
+    }
+
+    EXPORT int wxPGProperty_RecreateEditor(wxPGProperty* self)
+    {
+        return self->RecreateEditor();
+    }
+
+    EXPORT void wxPGProperty_SetCommonValue(wxPGProperty* self, int common_value)
+    {
+        self->SetCommonValue(common_value);
+    }
+
+    EXPORT void wxPGProperty_SetEditor(wxPGProperty* self, wxString* editor_name)
+    {
+        if (editor_name)
+        {
+            self->SetEditor(*editor_name);
+        }
+    }
+
+    EXPORT void wxPGProperty_SetFlagsFromString(wxPGProperty* self, wxString* flags)
+    {
+        if (flags)
+        {
+            self->SetFlagsFromString(*flags);
+        }
+    }
+
+    EXPORT int wxPGProperty_SetMaxLength(wxPGProperty* self, int max_length)
+    {
+        return self->SetMaxLength(max_length);
+    }
+
+    EXPORT void wxPGProperty_SetModifiedStatus(wxPGProperty* self, int modified)
+    {
+        self->SetModifiedStatus(modified != 0);
+    }
+
+    EXPORT void wxPGProperty_SetValueToUnspecified(wxPGProperty* self)
+    {
+        self->SetValueToUnspecified();
+    }
+
+    EXPORT void wxPGProperty_SetWasModified(wxPGProperty* self, int was_modified)
+    {
+        self->SetWasModified(was_modified != 0);
+    }
+
+    EXPORT wxPGProperty* wxPGProperty_UpdateParentValues(wxPGProperty* self)
+    {
+        return self->UpdateParentValues();
+    }
+
+    EXPORT int wxPGProperty_UsesAutoUnspecified(wxPGProperty* self)
+    {
+        return self->UsesAutoUnspecified();
+    }
+
+    // =======================================================================
+    // wxPGChoices
+    // =======================================================================
+
+    EXPORT void* wxPGChoices_GetId(wxPGChoices* self)
+    {
+        return self->GetId();
+    }
+
+    EXPORT wxArrayString* wxPGChoices_GetLabels(wxPGChoices* self)
+    {
+        return new wxArrayString(self->GetLabels());
+    }
+
+    // =======================================================================
+    // wxPropertyGrid
+    // =======================================================================
+
+    EXPORT void wxPropertyGrid_AutoGetTranslation(int enable)
+    {
+        wxPropertyGrid::AutoGetTranslation(enable != 0);
+    }
+
+    // The static helper takes and returns wxString by reference; the wrapper owns
+    // the destination buffer and hands the finished string back to the caller.
+    EXPORT wxString* wxPropertyGrid_ExpandEscapeSequences(wxString* dest, wxString* source)
+    {
+        if (!source)
+        {
+            return dest ? new wxString(*dest) : new wxString();
+        }
+
+        wxString result = dest ? *dest : wxString();
+        wxPropertyGrid::ExpandEscapeSequences(result, *source);
+        return new wxString(result);
+    }
+
+    EXPORT int wxPropertyGrid_IsSmallScreen()
+    {
+        return wxPropertyGrid::IsSmallScreen();
+    }
+
+    EXPORT void wxPropertyGrid_EnableSystemTheme(wxPropertyGrid* self, int enable)
+    {
+        self->EnableSystemTheme(enable != 0);
+    }
+
+    EXPORT int wxPropertyGrid_IsSystemThemeDisabled(wxPropertyGrid* self)
+    {
+        return self->IsSystemThemeDisabled();
+    }
+
+    EXPORT unsigned int wxPropertyGrid_GetCommonValueCount(wxPropertyGrid* self)
+    {
+        return self->GetCommonValueCount();
+    }
+
+    EXPORT wxString* wxPropertyGrid_GetCommonValueLabel(wxPropertyGrid* self, unsigned int index)
+    {
+        return new wxString(self->GetCommonValueLabel(index));
+    }
+
+    EXPORT wxPGProperty* wxPropertyGrid_GetItemAtY(wxPropertyGrid* self, int y)
+    {
+        return self->GetItemAtY(y);
+    }
+
+    EXPORT wxWindow* wxPropertyGrid_GetPrimaryEditor(wxPropertyGrid* self)
+    {
+        return self->GetPrimaryEditor();
+    }
+
+    EXPORT int wxPropertyGrid_GetUnspecifiedCommonValue(wxPropertyGrid* self)
+    {
+        return self->GetUnspecifiedCommonValue();
+    }
+
+    EXPORT void wxPropertyGrid_SetUnspecifiedCommonValue(wxPropertyGrid* self, int index)
+    {
+        self->SetUnspecifiedCommonValue(index);
+    }
+
+    EXPORT void wxPropertyGrid_SetCurControlBoldFont(wxPropertyGrid* self)
+    {
+        self->SetCurControlBoldFont();
+    }
+
+    EXPORT void wxPropertyGrid_SetupTextCtrlValue(wxPropertyGrid* self, wxString* text)
+    {
+        if (text)
+        {
+            self->SetupTextCtrlValue(*text);
+        }
+    }
+
+    EXPORT int wxPropertyGrid_WasValueChangedInEvent(wxPropertyGrid* self)
+    {
+        return self->WasValueChangedInEvent();
+    }
+
+    EXPORT wxStatusBar* wxPropertyGrid_GetStatusBar(wxPropertyGrid* self)
+    {
+        return self->GetStatusBar();
+    }
+
+    // =======================================================================
+    // wxPropertyGridManager
+    // =======================================================================
+
+    EXPORT int wxPropertyGridManager_EnableCategories(wxPropertyGridManager* self, int enable)
+    {
+        return self->EnableCategories(enable != 0);
+    }
+
+    EXPORT wxPropertyGridPage* wxPropertyGridManager_GetPageByLabel(wxPropertyGridManager* self,
+                                                                    wxString* name)
+    {
+        if (!name)
+        {
+            return nullptr;
+        }
+
+        return self->GetPage(*name);
+    }
+
+    EXPORT wxPGProperty* wxPropertyGridManager_GetPageRoot(wxPropertyGridManager* self, int index)
+    {
+        return self->GetPageRoot(index);
+    }
+
+    EXPORT wxPGProperty* wxPropertyGridManager_GetSelectedProperty(wxPropertyGridManager* self)
+    {
+        return self->GetSelectedProperty();
+    }
+
+    EXPORT void wxPropertyGridManager_SetDescription(wxPropertyGridManager* self, wxString* label,
+                                                     wxString* content)
+    {
+        if (label && content)
+        {
+            self->SetDescription(*label, *content);
+        }
+    }
+
+    EXPORT void wxPropertyGridManager_SetPageSplitterLeft(wxPropertyGridManager* self, int page,
+                                                          int sub_props)
+    {
+        self->SetPageSplitterLeft(page, sub_props != 0);
+    }
+
+    EXPORT void wxPropertyGridManager_SetPageSplitterPosition(wxPropertyGridManager* self, int page,
+                                                              int position, int column)
+    {
+        self->SetPageSplitterPosition(page, position, column);
+    }
+
+    EXPORT void wxPropertyGridManager_SetSplitterLeft(wxPropertyGridManager* self, int sub_props,
+                                                      int all_pages)
+    {
+        self->SetSplitterLeft(sub_props != 0, all_pages != 0);
+    }
+
+    EXPORT void wxPropertyGridManager_SetSplitterPosition(wxPropertyGridManager* self, int position,
+                                                          int column)
+    {
+        self->SetSplitterPosition(position, column);
+    }
+
+    // =======================================================================
+    // wxPropertyGridPage — members declared by the wxPropertyGridPageState base
+    // =======================================================================
+
+    EXPORT void wxPropertyGridPage_CheckColumnWidths(wxPropertyGridPage* self, int width_change)
+    {
+        static_cast<wxPropertyGridPageState*>(self)->CheckColumnWidths(width_change);
+    }
+
+    // DoInsert is declared on the non-primary wxPropertyGridPageState base that the model
+    // flattens onto wxPropertyGridPage.  The qualified call bypasses the sample's override.
+    EXPORT wxPGProperty* wxPropertyGridPage_DoInsert(wxPropertyGridPage* self, wxPGProperty* parent,
+                                                     int index, wxPGProperty* property)
+    {
+        if (self == nullptr)
+        {
+            return nullptr;
+        }
+        return static_cast<wxPropertyGridPageState*>(self)->wxPropertyGridPageState::DoInsert(
+            parent, index, property);
+    }
+
+    EXPORT int wxPropertyGridPage_EnableCategories(wxPropertyGridPage* self, int enable)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->EnableCategories(enable != 0);
+    }
+
+    EXPORT void wxPropertyGridPage_EnsureVirtualHeight(wxPropertyGridPage* self)
+    {
+        static_cast<wxPropertyGridPageState*>(self)->EnsureVirtualHeight();
+    }
+
+    EXPORT unsigned int wxPropertyGridPage_GetActualVirtualHeight(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetActualVirtualHeight();
+    }
+
+    EXPORT unsigned int wxPropertyGridPage_GetColumnCount(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetColumnCount();
+    }
+
+    EXPORT int wxPropertyGridPage_GetColumnMinWidth(wxPropertyGridPage* self, int column)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetColumnMinWidth(column);
+    }
+
+    EXPORT int wxPropertyGridPage_GetColumnWidth(wxPropertyGridPage* self, unsigned int column)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetColumnWidth(column);
+    }
+
+    EXPORT wxPropertyGrid* wxPropertyGridPage_GetGrid(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetGrid();
+    }
+
+    EXPORT wxPGProperty* wxPropertyGridPage_GetLastItem(wxPropertyGridPage* self, int flags)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetLastItem(flags);
+    }
+
+    EXPORT unsigned int wxPropertyGridPage_GetVirtualHeight(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetVirtualHeight();
+    }
+
+    EXPORT int wxPropertyGridPage_GetVirtualWidth(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->GetVirtualWidth();
+    }
+
+    EXPORT int wxPropertyGridPage_IsDisplayed(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->IsDisplayed();
+    }
+
+    EXPORT int wxPropertyGridPage_IsInNonCatMode(wxPropertyGridPage* self)
+    {
+        return static_cast<wxPropertyGridPageState*>(self)->IsInNonCatMode();
+    }
+
+    EXPORT void wxPropertyGridPage_VirtualHeightChanged(wxPropertyGridPage* self)
+    {
+        static_cast<wxPropertyGridPageState*>(self)->VirtualHeightChanged();
+    }
+
+    // =======================================================================
+    // wxPropertyGridPageState
+    // =======================================================================
+
+    EXPORT void wxPropertyGridPageState_EnsureVirtualHeight(wxPropertyGridPageState* self)
+    {
+        self->EnsureVirtualHeight();
+    }
+
+    // =======================================================================
+    // wxPropertyGridInterface
+    // =======================================================================
+
+    EXPORT wxPGProperty* wxPropertyGridInterface_GetPropertyByNameSub(void* self, wxString* name,
+                                                                      wxString* subname)
+    {
+        wxPropertyGridInterface* const iface = AsPropertyGridInterface(self);
+        if (!iface || !name || !subname)
+        {
+            return nullptr;
+        }
+
+        return iface->GetPropertyByName(*name, *subname);
+    }
+
+    EXPORT wxPGProperty* wxPropertyGridInterface_GetPropertyByNameA(void* self, wxString* name)
+    {
+        wxPropertyGridInterface* const iface = AsPropertyGridInterface(self);
+        if (!iface || !name)
+        {
+            return nullptr;
+        }
+
+        return iface->GetPropertyByNameA(*name);
+    }
+
+    EXPORT wxPGVIterator* wxPropertyGridInterface_GetVIterator(void* self, int flags)
+    {
+        wxPropertyGridInterface* const iface = AsPropertyGridInterface(self);
+        if (!iface)
+        {
+            return new wxPGVIterator();
+        }
+
+        return new wxPGVIterator(iface->GetVIterator(flags));
+    }
+
+    // =======================================================================
+    // wxPropertyGridEvent
+    // =======================================================================
+
+    EXPORT wxPGProperty* wxPropertyGridEvent_GetMainParent(wxPropertyGridEvent* self)
+    {
+        return self->GetMainParent();
+    }
+
+    EXPORT wxString* wxPropertyGridEvent_GetPropertyName(wxPropertyGridEvent* self)
+    {
+        return new wxString(self->GetPropertyName());
+    }
+
+    EXPORT wxVariant* wxPropertyGridEvent_GetPropertyValue(wxPropertyGridEvent* self)
+    {
+        return new wxVariant(self->GetPropertyValue());
+    }
+
+    EXPORT wxPGValidationInfo* wxPropertyGridEvent_GetValidationInfo(wxPropertyGridEvent* self)
+    {
+        return &self->GetValidationInfo();
+    }
+
+    EXPORT void wxPropertyGridEvent_SetCanVeto(wxPropertyGridEvent* self, int can_veto)
+    {
+        self->SetCanVeto(can_veto != 0);
+    }
+
+    EXPORT void wxPropertyGridEvent_SetColumn(wxPropertyGridEvent* self, unsigned int column)
+    {
+        self->SetColumn(column);
+    }
+
+    EXPORT int wxPropertyGridEvent_WasVetoed(wxPropertyGridEvent* self)
+    {
+        return self->WasVetoed();
+    }
+
+    // =======================================================================
+    // wxPropertyGridXmlHandler
+    // =======================================================================
+
+    EXPORT void wxPropertyGridXmlHandler_AddStyle(wxPropertyGridXmlHandler* self, wxString* name,
+                                                  int value)
+    {
+        if (name)
+        {
+            self->AddStyle(*name, value);
+        }
+    }
+
+    EXPORT void wxPropertyGridXmlHandler_AddWindowStyles(wxPropertyGridXmlHandler* self)
+    {
+        self->AddWindowStyles();
+    }
+
+    // =======================================================================
+    // W3 propgrid family (round 3b) — concrete property / value classes
+    //
+    // wxColourProperty, wxFileProperty, wxLongStringProperty and wxDirProperty
+    // derive a property base other than the one the model records (see
+    // include/kwx_propgrid_extra.h).  The bodies call the member on the real
+    // C++ object, so they need no cross-cast.
+    // =======================================================================
+
+    EXPORT wxColour* wxColourProperty_GetColour(wxColourProperty* self, int index)
+    {
+        return new wxColour(self->GetColour(index));
+    }
+
+    EXPORT int wxColourProperty_GetCustomColourIndex(wxColourProperty* self)
+    {
+        return self->GetCustomColourIndex();
+    }
+
+    EXPORT int wxColourProperty_GetIndexForValue(wxColourProperty* self, int value)
+    {
+        return self->GetIndexForValue(value);
+    }
+
+    EXPORT size_t wxColourProperty_GetItemCount(wxColourProperty* self)
+    {
+        return self->GetItemCount();
+    }
+
+    EXPORT int wxSystemColourProperty_GetCustomColourIndex(wxSystemColourProperty* self)
+    {
+        return self->GetCustomColourIndex();
+    }
+
+    EXPORT int wxEnumProperty_GetIndexForValue(wxEnumProperty* self, int value)
+    {
+        return self->GetIndexForValue(value);
+    }
+
+    EXPORT size_t wxEnumProperty_GetItemCount(wxEnumProperty* self)
+    {
+        return self->GetItemCount();
+    }
+
+    EXPORT size_t wxFlagsProperty_GetItemCount(wxFlagsProperty* self)
+    {
+        return self->GetItemCount();
+    }
+
+    EXPORT wxString* wxFlagsProperty_GetLabel(wxFlagsProperty* self, size_t index)
+    {
+        return new wxString(self->GetLabel(index));
+    }
+
+    EXPORT long wxDateProperty_GetDatePickerStyle(wxDateProperty* self)
+    {
+        return self->GetDatePickerStyle();
+    }
+
+    EXPORT wxDateTime* wxDateProperty_GetDateValue(wxDateProperty* self)
+    {
+        return new wxDateTime(self->GetDateValue());
+    }
+
+    EXPORT wxString* wxDateProperty_GetFormat(wxDateProperty* self)
+    {
+        return new wxString(self->GetFormat());
+    }
+
+    EXPORT void wxDateProperty_SetFormat(wxDateProperty* self, wxString* format)
+    {
+        if (format)
+        {
+            self->SetFormat(*format);
+        }
+    }
+
+    EXPORT wxFileName* wxFileProperty_GetFileName(wxFileProperty* self)
+    {
+        return new wxFileName(self->GetFileName());
+    }
+
+    EXPORT wxVariant* wxIntProperty_AddSpinStepValue(wxIntProperty* self, long step_scale)
+    {
+        return new wxVariant(self->AddSpinStepValue(step_scale));
+    }
+
+    // GetClassValidator allocates a new wxNumericPropertyValidator; the handle
+    // owns it and wxValidator_Delete releases it.
+    EXPORT wxValidator* wxIntProperty_GetClassValidator()
+    {
+        return wxIntProperty::GetClassValidator();
+    }
+
+    EXPORT int wxIntProperty_UseSpinMotion(wxIntProperty* self)
+    {
+        return self->UseSpinMotion();
+    }
+
+    EXPORT wxVariant* wxUIntProperty_AddSpinStepValue(wxUIntProperty* self, long step_scale)
+    {
+        return new wxVariant(self->AddSpinStepValue(step_scale));
+    }
+
+    EXPORT int wxUIntProperty_UseSpinMotion(wxUIntProperty* self)
+    {
+        return self->UseSpinMotion();
+    }
+
+    EXPORT wxVariant* wxFloatProperty_AddSpinStepValue(wxFloatProperty* self, long step_scale)
+    {
+        return new wxVariant(self->AddSpinStepValue(step_scale));
+    }
+
+    EXPORT wxValidator* wxFloatProperty_GetClassValidator()
+    {
+        return wxFloatProperty::GetClassValidator();
+    }
+
+    EXPORT int wxFloatProperty_UseSpinMotion(wxFloatProperty* self)
+    {
+        return self->UseSpinMotion();
+    }
+
+    EXPORT wxArrayInt* wxMultiChoiceProperty_GetValueAsArrayInt(wxMultiChoiceProperty* self)
+    {
+        return new wxArrayInt(self->GetValueAsArrayInt());
+    }
+
+    EXPORT wxPropertyCategory* wxPropertyCategory_CreateWithName(wxString* label, wxString* name)
+    {
+        if (!label)
+        {
+            return nullptr;
+        }
+
+        return new wxPropertyCategory(*label, name ? *name : wxString(wxPG_LABEL));
     }
 }

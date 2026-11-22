@@ -18,6 +18,11 @@ void wxCredentialEntryDialog_SetPassword(TSelf(wxCredentialEntryDialog) pObject,
                                          TClass(wxString) password);
 void wxCredentialEntryDialog_SetUser(TSelf(wxCredentialEntryDialog) pObject, TClass(wxString) user);
 void wxCredentialEntryDialog_Delete(TSelf(wxCredentialEntryDialog) pObject);
+// GetCredentials() returns wxWebCredentials by value; it crosses in component form.  The caller
+// supplies the wxString and wxSecretValue it owns and each is written through.
+void wxCredentialEntryDialog_GetCredentials(TSelf(wxCredentialEntryDialog) pObject,
+                                            TClass(wxString) user_out,
+                                            TClass(wxSecretValue) password_out);
 
 TClassDefExtend(wxDirFilterListCtrl, wxChoice) TClass(wxDirFilterListCtrl)
     wxDirFilterListCtrl_Create(TClass(wxGenericDirCtrl) parent, int id, TPoint(x, y),
@@ -225,6 +230,12 @@ void wxRichMessageDialog_ShowDetailedText(TSelf(wxRichMessageDialog) pObject,
 void wxRichMessageDialog_SetFooterText(TSelf(wxRichMessageDialog) pObject, TClass(wxString) text);
 void wxRichMessageDialog_SetFooterIcon(TSelf(wxRichMessageDialog) pObject, int icon);
 void wxRichMessageDialog_Delete(TSelf(wxRichMessageDialog) pObject);
+
+// ---- Phase 6 residual wave R8a: the remaining wxRichMessageDialog accessors ----
+TString wxRichMessageDialog_GetCheckBoxText(TSelf(wxRichMessageDialog) pObject);
+TString wxRichMessageDialog_GetDetailedText(TSelf(wxRichMessageDialog) pObject);
+int wxRichMessageDialog_GetFooterIcon(TSelf(wxRichMessageDialog) pObject);
+TString wxRichMessageDialog_GetFooterText(TSelf(wxRichMessageDialog) pObject);
 
 TClassDefExtend(wxAddRemoveCtrl, wxPanel) TClass(wxAddRemoveCtrl)
     wxAddRemoveCtrl_Create(TClass(wxWindow) parent, int id, TPoint(x, y), TSize(width, height),

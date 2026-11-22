@@ -260,9 +260,9 @@ inline std::string ToSnakeCase(const std::string& name)
 //
 // True when a class is an event class that owns no methods of its own. Such a class still
 // needs a wrapper because ports receive an untyped event pointer and must downcast it to call
-// the inherited wxEvent accessors (wxPaintEvent is the common case). Only a direct wxEvent
-// subclass qualifies: a zero-method class below another event class is either a macro alias
-// (wxNotebookEvent) or a stale placeholder (wxTabEvent), neither of which should be emitted.
+// the inherited wxEvent accessors (wxPaintEvent is the common case). Every parsed class is
+// wrapped now (ShouldWrapClass below), so this predicate is no longer the wrapper gate; it is
+// kept as the written statement of why the event case was the first one that had to exist.
 [[nodiscard]] inline bool IsZeroMethodEventClass(const std::string& class_name,
                                                  const ParsedFFI& ffi)
 {
@@ -271,13 +271,17 @@ inline std::string ToSnakeCase(const std::string& name)
     return iter != ffi.parent_map.end() && iter->second == "wxEvent";
 }
 
-// A class gets a wrapper when it has at least one wrapper method or when it is a zero-method
-// direct wxEvent subclass. Everything else stays unwrapped, which keeps abstract bases and
-// stale placeholder blocks out of the output. Every backend derives its class set from this
-// predicate so a class is either wrapped everywhere or nowhere.
-[[nodiscard]] inline bool ShouldWrapClass(const ClassInfo& cls, const ParsedFFI& ffi)
+// A class gets a wrapper type in every backend, including a class that has no wrappable method.
+// Such a class is still named by the samples -- as a parameter type, a base, or a handle a
+// parent returns -- and a port cannot express that name without a type record, so the Phase 5
+// exit gate ("no demanded class missing in any backend") requires the record even when the
+// class contributes no methods. Only a class with a model block reaches ffi.classes, so the
+// parsed class set is exactly the wrapped class set; keeping the decision here means a class
+// is wrapped everywhere or nowhere, and no backend can drift from the rule unnoticed.
+[[nodiscard]] constexpr bool ShouldWrapClass([[maybe_unused]] const ClassInfo& cls,
+                                             [[maybe_unused]] const ParsedFFI& ffi)
 {
-    return !cls.methods.empty() || IsZeroMethodEventClass(cls.name, ffi);
+    return true;
 }
 
 // The set of class names that get a generated wrapper file.

@@ -210,8 +210,9 @@ void wxPropertyGridInterface_RefreshGrid(TSelf(wxPropertyGridInterface) pObject,
                                          TClass(wxPropertyGridPageState) state);
 void wxPropertyGridInterface_RefreshProperty(TSelf(wxPropertyGridInterface) pObject,
                                              TClass(wxPGProperty) property);
-TClassOwned(wxVariant) wxPropertyGridInterface_GetPropertyValue(TSelf(wxPropertyGridInterface) pObject,
-                                                           TClass(wxPGProperty) id);
+TClassOwned(wxVariant)
+    wxPropertyGridInterface_GetPropertyValue(TSelf(wxPropertyGridInterface) pObject,
+                                             TClass(wxPGProperty) id);
 TClass(wxString)
     wxPropertyGridInterface_GetPropertyValueAsString(TSelf(wxPropertyGridInterface) pObject,
                                                      TClass(wxPGProperty) id);
@@ -485,29 +486,35 @@ TClassDefExtend(wxUIntProperty, wxPGProperty) TClass(wxUIntProperty)
     wxUIntProperty_Create(TClass(wxString) label, TClass(wxString) name, unsigned long value);
 void wxUIntProperty_Delete(TSelf(wxUIntProperty) pObject);
 
-TClassDefExtend(wxLongStringProperty, wxPGProperty) TClass(wxLongStringProperty)
+TClassDefExtend(wxLongStringProperty, wxEditorDialogProperty) TClass(wxLongStringProperty)
     wxLongStringProperty_Create(TClass(wxString) label, TClass(wxString) name,
                                 TClass(wxString) value);
 void wxLongStringProperty_Delete(TSelf(wxLongStringProperty) pObject);
 
-TClassDefExtend(wxDirProperty, wxPGProperty) TClass(wxDirProperty)
+TClassDefExtend(wxDirProperty, wxEditorDialogProperty) TClass(wxDirProperty)
     wxDirProperty_Create(TClass(wxString) label, TClass(wxString) name, TClass(wxString) value);
 void wxDirProperty_Delete(TSelf(wxDirProperty) pObject);
 
-TClassDefExtend(wxArrayStringProperty, wxPGProperty) TClass(wxArrayStringProperty)
+TClassDefExtend(wxArrayStringProperty, wxEditorDialogProperty) TClass(wxArrayStringProperty)
     wxArrayStringProperty_Create(TClass(wxString) label, TClass(wxString) name,
                                  TArrayString(count, values));
 void wxArrayStringProperty_Delete(TSelf(wxArrayStringProperty) pObject);
 
-TClassDefExtend(wxFontProperty, wxPGProperty) TClass(wxFontProperty)
+TClassDefExtend(wxFontProperty, wxEditorDialogProperty) TClass(wxFontProperty)
     wxFontProperty_Create(TClass(wxString) label, TClass(wxString) name, TClass(wxFont) value);
 void wxFontProperty_Delete(TSelf(wxFontProperty) pObject);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// ChildChanged is a const virtual returning wxVariant by value; the result is owned.
+// The qualified call in src/wx_propgrid.cpp bypasses the sample's override.
+TClassOwned(wxVariant)
+    wxFontProperty_ChildChanged(TSelf(wxFontProperty) pObject, TClass(wxVariant) thisValue,
+                                int childIndex, TClass(wxVariant) childValue);
 
-TClassDefExtend(wxColourProperty, wxPGProperty) TClass(wxColourProperty)
+TClassDefExtend(wxColourProperty, wxSystemColourProperty) TClass(wxColourProperty)
     wxColourProperty_Create(TClass(wxString) label, TClass(wxString) name, TClass(wxColour) value);
 void wxColourProperty_Delete(TSelf(wxColourProperty) pObject);
 
-TClassDefExtend(wxMultiChoiceProperty, wxPGProperty) TClass(wxMultiChoiceProperty)
+TClassDefExtend(wxMultiChoiceProperty, wxEditorDialogProperty) TClass(wxMultiChoiceProperty)
     wxMultiChoiceProperty_Create(TClass(wxString) label, TClass(wxString) name,
                                  TArrayString(count, values));
 void wxMultiChoiceProperty_Delete(TSelf(wxMultiChoiceProperty) pObject);
@@ -654,9 +661,17 @@ TClassDefExtend(wxSystemColourProperty, wxEnumProperty) TClass(wxSystemColourPro
     wxSystemColourProperty_Create(TClass(wxString) label, TClass(wxString) name,
                                   TClass(wxColourPropertyValue) value);
 void wxSystemColourProperty_Delete(TSelf(wxSystemColourProperty) pObject);
-TClassOwned(wxColourPropertyValue) wxSystemColourProperty_GetVal(TSelf(wxSystemColourProperty) pObject);
-TClassOwned(wxColour) wxSystemColourProperty_GetColour(TSelf(wxSystemColourProperty) pObject, int index);
+TClassOwned(wxColourPropertyValue)
+    wxSystemColourProperty_GetVal(TSelf(wxSystemColourProperty) pObject);
+TClassOwned(wxColour)
+    wxSystemColourProperty_GetColour(TSelf(wxSystemColourProperty) pObject, int index);
 int wxSystemColourProperty_ColToInd(TSelf(wxSystemColourProperty) pObject, TClass(wxColour) colour);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// Declared on wxSystemColourProperty and reached through wxColourProperty's chain.
+// const virtual returning wxString by value; the result is owned.
+TClassOwned(wxString)
+    wxSystemColourProperty_ColourToString(TSelf(wxSystemColourProperty) pObject,
+                                          TClass(wxColour) colour, int index, int flags);
 
 TClassDefExtend(wxCursorProperty, wxEnumProperty) TClass(wxCursorProperty)
     wxCursorProperty_Create(TClass(wxString) label, TClass(wxString) name, int value);
@@ -676,3 +691,284 @@ TClassDefExtend(
 void wxPropertyGridEvent_SetValidationFailureMessage(TSelf(wxPropertyGridEvent) pObject,
                                                      TClass(wxString) message);
 int wxPropertyGridEvent_GetValidationFailureBehavior(TSelf(wxPropertyGridEvent) pObject);
+
+// ---------------------------------------------------------------------------
+// W3 propgrid family (round 3a)
+//
+// Every block below extends a class that include/kwx_classes.h or this file
+// already declares; kwxgen merges repeated TClassDef/TClassDefExtend blocks by
+// class name.  Members that are missing on purpose are listed in
+// include/gen/kwx_exclusions.tsv with the reason and the export a port uses
+// instead.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// wxPGProperty — the rest of the property model
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(wxPGProperty,
+                wxObject) void wxPGProperty_DeleteChildren(TSelf(wxPGProperty) pObject);
+void wxPGProperty_FixIndicesOfChildren(TSelf(wxPGProperty) pObject, unsigned int start_here);
+TClass(wxString) wxPGProperty_GenerateComposedValue(TSelf(wxPGProperty) pObject);
+TClassOwned(wxVariant)
+    wxPGProperty_GetAttribute(TSelf(wxPGProperty) pObject, TClass(wxString) name);
+TClass(wxString) wxPGProperty_GetAttributeStr(TSelf(wxPGProperty) pObject, TClass(wxString) name,
+                                              TClass(wxString) default_value);
+double wxPGProperty_GetAttributeAsDouble(TSelf(wxPGProperty) pObject, TClass(wxString) name,
+                                         double default_value);
+long wxPGProperty_GetAttributeAsLong(TSelf(wxPGProperty) pObject, TClass(wxString) name,
+                                     long default_value);
+TClassOwned(wxVariant) wxPGProperty_GetAttributesAsList(TSelf(wxPGProperty) pObject);
+int wxPGProperty_GetChildrenHeight(TSelf(wxPGProperty) pObject, int line_height, int max_children);
+void* wxPGProperty_GetClientData(TSelf(wxPGProperty) pObject);
+TClass(wxPGEditor) wxPGProperty_GetColumnEditor(TSelf(wxPGProperty) pObject, int column);
+int wxPGProperty_GetCommonValue(TSelf(wxPGProperty) pObject);
+TClassOwned(wxVariant) wxPGProperty_GetDefaultValue(TSelf(wxPGProperty) pObject);
+unsigned int wxPGProperty_GetDepth(TSelf(wxPGProperty) pObject);
+TClass(wxPGEditor) wxPGProperty_GetEditorClass(TSelf(wxPGProperty) pObject);
+TClass(wxString) wxPGProperty_GetHelpString(TSelf(wxPGProperty) pObject);
+int wxPGProperty_GetImageOffset(TSelf(wxPGProperty) pObject, int image_width);
+TClass(wxPGProperty) wxPGProperty_GetItemAtY(TSelf(wxPGProperty) pObject, unsigned int y);
+TClass(wxPGProperty)
+    wxPGProperty_GetItemAtYWithLineHeight(TSelf(wxPGProperty) pObject, unsigned int y,
+                                          unsigned int line_height, TUIntOut next_item_y);
+TClass(wxPGProperty) wxPGProperty_GetLastVisibleSubItem(TSelf(wxPGProperty) pObject);
+int wxPGProperty_GetMaxLength(TSelf(wxPGProperty) pObject);
+TClass(wxPGCell) wxPGProperty_GetOrCreateCell(TSelf(wxPGProperty) pObject, unsigned int column);
+TClass(wxPropertyGridPageState) wxPGProperty_GetParentState(TSelf(wxPGProperty) pObject);
+TClass(wxPGProperty)
+    wxPGProperty_GetPropertyByName(TSelf(wxPGProperty) pObject, TClass(wxString) name);
+TClass(wxValidator) wxPGProperty_GetValidator(TSelf(wxPGProperty) pObject);
+TClass(wxBitmap) wxPGProperty_GetValueImage(TSelf(wxPGProperty) pObject);
+TClassOwned(wxVariant) wxPGProperty_GetValuePlain(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_HasVisibleChildren(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_IsRoot(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_IsSubProperty(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_IsTextEditable(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_IsVisible(TSelf(wxPGProperty) pObject);
+TClass(wxPGProperty) wxPGProperty_Last(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_RecreateEditor(TSelf(wxPGProperty) pObject);
+void wxPGProperty_SetCommonValue(TSelf(wxPGProperty) pObject, int common_value);
+void wxPGProperty_SetEditor(TSelf(wxPGProperty) pObject, TClass(wxString) editor_name);
+void wxPGProperty_SetFlagsFromString(TSelf(wxPGProperty) pObject, TClass(wxString) flags);
+TBool wxPGProperty_SetMaxLength(TSelf(wxPGProperty) pObject, int max_length);
+void wxPGProperty_SetModifiedStatus(TSelf(wxPGProperty) pObject, TBool modified);
+void wxPGProperty_SetValueToUnspecified(TSelf(wxPGProperty) pObject);
+void wxPGProperty_SetWasModified(TSelf(wxPGProperty) pObject, TBool was_modified);
+TClass(wxPGProperty) wxPGProperty_UpdateParentValues(TSelf(wxPGProperty) pObject);
+TBool wxPGProperty_UsesAutoUnspecified(TSelf(wxPGProperty) pObject);
+
+// ---------------------------------------------------------------------------
+// wxPGChoices — identity and label list
+// ---------------------------------------------------------------------------
+
+TClassDef(wxPGChoices) void* wxPGChoices_GetId(TSelf(wxPGChoices) pObject);
+TClassOwned(wxArrayString) wxPGChoices_GetLabels(TSelf(wxPGChoices) pObject);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGrid — common values, theme, static string helpers
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(wxPropertyGrid, wxControl)
+    // The two static helpers take and return wxString by reference; the wrapper
+    // builds the destination string itself and returns a copy.
+    void wxPropertyGrid_AutoGetTranslation(TBool enable);
+TClass(wxString)
+    wxPropertyGrid_ExpandEscapeSequences(TClass(wxString) dest, TClass(wxString) source);
+TBool wxPropertyGrid_IsSmallScreen();
+void wxPropertyGrid_EnableSystemTheme(TSelf(wxPropertyGrid) pObject, TBool enable);
+TBool wxPropertyGrid_IsSystemThemeDisabled(TSelf(wxPropertyGrid) pObject);
+unsigned int wxPropertyGrid_GetCommonValueCount(TSelf(wxPropertyGrid) pObject);
+TClass(wxString)
+    wxPropertyGrid_GetCommonValueLabel(TSelf(wxPropertyGrid) pObject, unsigned int index);
+TClass(wxPGProperty) wxPropertyGrid_GetItemAtY(TSelf(wxPropertyGrid) pObject, int y);
+TClass(wxWindow) wxPropertyGrid_GetPrimaryEditor(TSelf(wxPropertyGrid) pObject);
+int wxPropertyGrid_GetUnspecifiedCommonValue(TSelf(wxPropertyGrid) pObject);
+void wxPropertyGrid_SetUnspecifiedCommonValue(TSelf(wxPropertyGrid) pObject, int index);
+void wxPropertyGrid_SetCurControlBoldFont(TSelf(wxPropertyGrid) pObject);
+void wxPropertyGrid_SetupTextCtrlValue(TSelf(wxPropertyGrid) pObject, TClass(wxString) text);
+TBool wxPropertyGrid_WasValueChangedInEvent(TSelf(wxPropertyGrid) pObject);
+TClass(wxStatusBar) wxPropertyGrid_GetStatusBar(TSelf(wxPropertyGrid) pObject);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGridManager — page lookup and splitter/description control
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(wxPropertyGridManager, wxPanel) TBool
+    wxPropertyGridManager_EnableCategories(TSelf(wxPropertyGridManager) pObject, TBool enable);
+TClass(wxPropertyGridPage)
+    wxPropertyGridManager_GetPageByLabel(TSelf(wxPropertyGridManager) pObject,
+                                         TClass(wxString) name);
+TClass(wxPGProperty)
+    wxPropertyGridManager_GetPageRoot(TSelf(wxPropertyGridManager) pObject, int index);
+TClass(wxPGProperty)
+    wxPropertyGridManager_GetSelectedProperty(TSelf(wxPropertyGridManager) pObject);
+void wxPropertyGridManager_SetDescription(TSelf(wxPropertyGridManager) pObject,
+                                          TClass(wxString) label, TClass(wxString) content);
+void wxPropertyGridManager_SetPageSplitterLeft(TSelf(wxPropertyGridManager) pObject, int page,
+                                               TBool sub_props);
+void wxPropertyGridManager_SetPageSplitterPosition(TSelf(wxPropertyGridManager) pObject, int page,
+                                                   int position, int column);
+void wxPropertyGridManager_SetSplitterLeft(TSelf(wxPropertyGridManager) pObject, TBool sub_props,
+                                           TBool all_pages);
+void wxPropertyGridManager_SetSplitterPosition(TSelf(wxPropertyGridManager) pObject, int position,
+                                               int column);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGridPage — the wxPropertyGridPageState half of the page.
+//
+// wxPropertyGridPage derives wxPropertyGridPageState as a non-primary base, so
+// these wrappers cast the page handle to that base before calling the member.
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(wxPropertyGridPage,
+                wxEvtHandler) void wxPropertyGridPage_CheckColumnWidths(TSelf(wxPropertyGridPage)
+                                                                            pObject,
+                                                                        int width_change);
+TBool wxPropertyGridPage_EnableCategories(TSelf(wxPropertyGridPage) pObject, TBool enable);
+void wxPropertyGridPage_EnsureVirtualHeight(TSelf(wxPropertyGridPage) pObject);
+unsigned int wxPropertyGridPage_GetActualVirtualHeight(TSelf(wxPropertyGridPage) pObject);
+unsigned int wxPropertyGridPage_GetColumnCount(TSelf(wxPropertyGridPage) pObject);
+int wxPropertyGridPage_GetColumnMinWidth(TSelf(wxPropertyGridPage) pObject, int column);
+int wxPropertyGridPage_GetColumnWidth(TSelf(wxPropertyGridPage) pObject, unsigned int column);
+TClass(wxPropertyGrid) wxPropertyGridPage_GetGrid(TSelf(wxPropertyGridPage) pObject);
+TClass(wxPGProperty) wxPropertyGridPage_GetLastItem(TSelf(wxPropertyGridPage) pObject, int flags);
+unsigned int wxPropertyGridPage_GetVirtualHeight(TSelf(wxPropertyGridPage) pObject);
+int wxPropertyGridPage_GetVirtualWidth(TSelf(wxPropertyGridPage) pObject);
+TBool wxPropertyGridPage_IsDisplayed(TSelf(wxPropertyGridPage) pObject);
+TBool wxPropertyGridPage_IsInNonCatMode(TSelf(wxPropertyGridPage) pObject);
+void wxPropertyGridPage_VirtualHeightChanged(TSelf(wxPropertyGridPage) pObject);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// DoInsert is declared on wxPropertyGridPageState, the non-primary base the model
+// flattens onto wxPropertyGridPage (see the block comment above).  The qualified call
+// in src/wx_propgrid.cpp casts to PageState and bypasses the sample's override.
+TClass(wxPGProperty)
+    wxPropertyGridPage_DoInsert(TSelf(wxPropertyGridPage) pObject, TClass(wxPGProperty) parent,
+                                int index, TClass(wxPGProperty) property);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGridPageState
+// ---------------------------------------------------------------------------
+
+TClassDef(wxPropertyGridPageState) void wxPropertyGridPageState_EnsureVirtualHeight(
+    TSelf(wxPropertyGridPageState) pObject);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGridInterface — the two remaining name lookups.
+//
+// GetPropertyByNameSub is the two-argument GetPropertyByName overload: the
+// `2`-suffixed export wxPropertyGridInterface_GetPropertyByName2 cannot be
+// attributed to that overload by kwxgen (a digit suffix is not a word), so the
+// same body is also exported under a name the inventory can attribute.
+// ---------------------------------------------------------------------------
+
+TClassDef(wxPropertyGridInterface) TClass(wxPGProperty)
+    wxPropertyGridInterface_GetPropertyByNameSub(TSelf(wxPropertyGridInterface) pObject,
+                                                 TClass(wxString) name, TClass(wxString) subname);
+TClass(wxPGProperty)
+    wxPropertyGridInterface_GetPropertyByNameA(TSelf(wxPropertyGridInterface) pObject,
+                                               TClass(wxString) name);
+// GetVIterator is declared by wxPropertyGridInterface, so this export serves the
+// grid, the manager and the page through the same cross-cast; wxPGVIterator is a
+// refcounted value type owned by the caller.
+TClassOwned(wxPGVIterator)
+    wxPropertyGridInterface_GetVIterator(TSelf(wxPropertyGridInterface) pObject, int flags);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGridEvent — payload accessors
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(wxPropertyGridEvent, wxCommandEvent) TClass(wxPGProperty)
+    wxPropertyGridEvent_GetMainParent(TSelf(wxPropertyGridEvent) pObject);
+TClass(wxString) wxPropertyGridEvent_GetPropertyName(TSelf(wxPropertyGridEvent) pObject);
+TClassOwned(wxVariant) wxPropertyGridEvent_GetPropertyValue(TSelf(wxPropertyGridEvent) pObject);
+// Borrowed: the validation info belongs to the event and is live, so setting the
+// failure message through it reaches the grid's validation handler.
+TClass(wxPGValidationInfo)
+    wxPropertyGridEvent_GetValidationInfo(TSelf(wxPropertyGridEvent) pObject);
+void wxPropertyGridEvent_SetCanVeto(TSelf(wxPropertyGridEvent) pObject, TBool can_veto);
+void wxPropertyGridEvent_SetColumn(TSelf(wxPropertyGridEvent) pObject, unsigned int column);
+TBool wxPropertyGridEvent_WasVetoed(TSelf(wxPropertyGridEvent) pObject);
+
+// ---------------------------------------------------------------------------
+// wxPropertyGridXmlHandler — style registration
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(
+    wxPropertyGridXmlHandler,
+    wxXmlResourceHandler) void wxPropertyGridXmlHandler_AddStyle(TSelf(wxPropertyGridXmlHandler)
+                                                                     pObject,
+                                                                 TClass(wxString) name, int value);
+void wxPropertyGridXmlHandler_AddWindowStyles(TSelf(wxPropertyGridXmlHandler) pObject);
+
+// ---------------------------------------------------------------------------
+// W3 propgrid family (round 3b) — concrete property / value classes
+//
+// These blocks extend the TClassDefExtend declarations of the same name above
+// and in kwx_classes.h; kwxgen merges repeated blocks by class name.
+//
+// Parent hierarchy mirrors the wx 3.3 headers: wxColourProperty derives from
+// wxSystemColourProperty, and wxFileProperty/wxLongStringProperty/wxDirProperty/
+// wxArrayStringProperty/wxFontProperty/wxMultiChoiceProperty derive from
+// wxEditorDialogProperty (wx/propgrid/advprops.h, props.h).  Their inherited
+// GetEditorDialog (exported once as wxEditorDialogProperty_GetEditorDialog) and
+// DoSetAttribute now resolve through the chain instead of being re-exported per
+// concrete class.
+// ---------------------------------------------------------------------------
+
+TClassDefExtend(wxColourProperty, wxSystemColourProperty) TClassOwned(wxColour)
+    wxColourProperty_GetColour(TSelf(wxColourProperty) pObject, int index);
+int wxColourProperty_GetCustomColourIndex(TSelf(wxColourProperty) pObject);
+int wxColourProperty_GetIndexForValue(TSelf(wxColourProperty) pObject, int value);
+size_t wxColourProperty_GetItemCount(TSelf(wxColourProperty) pObject);
+
+TClassDefExtend(
+    wxSystemColourProperty,
+    wxEnumProperty) int wxSystemColourProperty_GetCustomColourIndex(TSelf(wxSystemColourProperty)
+                                                                        pObject);
+
+TClassDefExtend(wxEnumProperty,
+                wxPGProperty) int wxEnumProperty_GetIndexForValue(TSelf(wxEnumProperty) pObject,
+                                                                  int value);
+size_t wxEnumProperty_GetItemCount(TSelf(wxEnumProperty) pObject);
+
+TClassDefExtend(wxFlagsProperty, wxPGProperty) size_t
+    wxFlagsProperty_GetItemCount(TSelf(wxFlagsProperty) pObject);
+TClass(wxString) wxFlagsProperty_GetLabel(TSelf(wxFlagsProperty) pObject, size_t index);
+
+TClassDefExtend(wxDateProperty,
+                wxPGProperty) long wxDateProperty_GetDatePickerStyle(TSelf(wxDateProperty) pObject);
+TClassOwned(wxDateTime) wxDateProperty_GetDateValue(TSelf(wxDateProperty) pObject);
+TClass(wxString) wxDateProperty_GetFormat(TSelf(wxDateProperty) pObject);
+void wxDateProperty_SetFormat(TSelf(wxDateProperty) pObject, TClass(wxString) format);
+
+TClassDefExtend(wxFileProperty, wxEditorDialogProperty) TClassOwned(wxFileName)
+    wxFileProperty_GetFileName(TSelf(wxFileProperty) pObject);
+
+// AddSpinStepValue returns the value after one spin step, so a port previews
+// the increment without touching the property.  GetClassValidator allocates a
+// new wxNumericPropertyValidator: the caller owns it and releases it with
+// wxValidator_Delete.
+TClassDefExtend(wxIntProperty, wxPGProperty) TClassOwned(wxVariant)
+    wxIntProperty_AddSpinStepValue(TSelf(wxIntProperty) pObject, long step_scale);
+TClassOwned(wxValidator) wxIntProperty_GetClassValidator();
+TBool wxIntProperty_UseSpinMotion(TSelf(wxIntProperty) pObject);
+
+TClassDefExtend(wxUIntProperty, wxPGProperty) TClassOwned(wxVariant)
+    wxUIntProperty_AddSpinStepValue(TSelf(wxUIntProperty) pObject, long step_scale);
+TBool wxUIntProperty_UseSpinMotion(TSelf(wxUIntProperty) pObject);
+
+TClassDefExtend(wxFloatProperty, wxPGProperty) TClassOwned(wxVariant)
+    wxFloatProperty_AddSpinStepValue(TSelf(wxFloatProperty) pObject, long step_scale);
+TClassOwned(wxValidator) wxFloatProperty_GetClassValidator();
+TBool wxFloatProperty_UseSpinMotion(TSelf(wxFloatProperty) pObject);
+
+// The selected choice values as integers (the choice index when the property
+// carries no value list).  wxArrayInt uses the copy-out convention of this file.
+TClassDefExtend(wxMultiChoiceProperty, wxEditorDialogProperty) TClassOwned(wxArrayInt)
+    wxMultiChoiceProperty_GetValueAsArrayInt(TSelf(wxMultiChoiceProperty) pObject);
+
+// wxPropertyCategory_Create (kwx_classes.h) passes the default wxPG_LABEL name;
+// the real constructor takes a name, so the two-argument form is exported too.
+TClassDefExtend(wxPropertyCategory, wxPGProperty) TClass(wxPropertyCategory)
+    wxPropertyCategory_CreateWithName(TClass(wxString) label, TClass(wxString) name);

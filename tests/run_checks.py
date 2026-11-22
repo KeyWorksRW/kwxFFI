@@ -110,12 +110,31 @@ def main(argv: list[str] | None = None) -> int:
         print("--- binding_coverage: not run (--static)")
         print("--- export_snapshot: not run (--static)")
         print("--- deno_check: not run (--static)")
+        print("--- member_inventory: not run (--static)")
+        print("--- sample_gate: not run (--static)")
+        print("--- mixin_report: not run (--static)")
+        print("--- surface_fidelity: not run (--static)")
+        print("--- surface_rules: not run (--static)")
     elif kwxgen is None:
         results.append(("binding_coverage", "SKIP (kwxgen binary not found)"))
         results.append(("export_snapshot", "SKIP (kwxgen binary not found)"))
         results.append(("deno_check", "SKIP (kwxgen binary not found)"))
+        results.append(("member_inventory", "SKIP (kwxgen binary not found)"))
+        results.append(("sample_gate", "SKIP (kwxgen binary not found)"))
+        results.append(("mixin_report", "SKIP (kwxgen binary not found)"))
+        results.append(("surface_fidelity", "SKIP (kwxgen binary not found)"))
+        results.append(("surface_rules", "SKIP (kwxgen binary not found)"))
     else:
-        for name in ("binding_coverage", "export_snapshot", "deno_check"):
+        for name in (
+            "binding_coverage",
+            "export_snapshot",
+            "deno_check",
+            "member_inventory",
+            "sample_gate",
+            "mixin_report",
+            "surface_fidelity",
+            "surface_rules",
+        ):
             status = run_check(
                 name,
                 checks_dir / f"{name}.py",

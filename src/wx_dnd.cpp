@@ -717,6 +717,13 @@ extern "C"
         ((wxDropTarget*) self)->SetDataObject((wxDataObject*) dataObject);
     }
 
+    // Callable base implementation under the wxDropTarget name the sample uses.
+    // Qualified, so a kwxDropTarget override (and its hook) is bypassed.
+    EXPORT int wxDropTarget_OnDrop(void* self, int x_coord, int y_coord)
+    {
+        return ((wxDropTarget*) self)->wxDropTarget::OnDrop(x_coord, y_coord) ? 1 : 0;
+    }
+
     EXPORT void* kwxDragDataObject_Create(void* self, wxString* format, void* fnGetDataSize,
                                           void* fnGetDataHere, void* fnSetData)
     {

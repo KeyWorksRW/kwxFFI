@@ -38,6 +38,8 @@
 // ------
 //   <out>/<lang>/               freshly generated bindings for the backend
 //   <out>/<lang>/sample_gate_<sample>.<ext>   the reference source per sample
+//   <out>/compiler_logs/<lang>_<label>.log    complete toolchain output for a failed build
+//   <out>/go_package/           the single Go build package (Phase 2)
 // Deterministic, LF-only, and independent of the output directory's absolute path.
 
 #include <filesystem>
@@ -52,6 +54,7 @@ struct SampleGateOptions
     std::vector<std::string> sample_dirs;            // --samples
     std::string out_dir;                             // --out
     bool compile = false;                            // --compile
+    int compiler_lines = 25;                         // --compiler-lines
     std::string toolchain;                           // --toolchain (explicit executable)
     std::string only_sample;                         // --only-sample
     std::string adapters_dir = "tests/sample_gate";  // adapter JSON directory

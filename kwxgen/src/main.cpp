@@ -30,6 +30,7 @@
 //     "exports": false
 // }
 
+#include "audit_samples.h"
 #include "class_parser.h"
 #include "constants_parser.h"
 #include "dedupe.h"
@@ -49,8 +50,13 @@
 #include "lang/lang_rust.h"
 #include "lang/lang_typescript.h"
 #include "md_files_gen.h"
+#include "member_inventory.h"
+#include "mixin_report.h"
 #include "model.h"
+#include "probe_gen.h"
 #include "profile.h"
+#include "sample_gate.h"
+#include "surface_gen.h"
 #include "ui_descriptor.h"
 #include "verify.h"
 
@@ -85,8 +91,14 @@ static constexpr std::string_view CMD_LANGS = "langs";
 static constexpr std::string_view CMD_PROFILES = "profiles";
 static constexpr std::string_view CMD_ALL_MD_FILES = "all_md_files";
 static constexpr std::string_view CMD_COVERAGE = "coverage";
+static constexpr std::string_view CMD_AUDIT_SAMPLES = "audit-samples";
+static constexpr std::string_view CMD_MEMBER_INVENTORY = "member-inventory";
+static constexpr std::string_view CMD_SURFACE_GEN = "surface-gen";
+static constexpr std::string_view CMD_SAMPLE_GATE = "sample-gate";
 static constexpr std::string_view CMD_EMIT_UI = "emit-ui";
 static constexpr std::string_view CMD_CHECK_UI = "check-ui";
+static constexpr std::string_view CMD_MIXIN_REPORT = "mixin-report";
+static constexpr std::string_view CMD_PROBE_GEN = "probe-gen";
 
 // Argument flags
 static constexpr std::string_view ARG_HEADERS = "--headers";
@@ -112,6 +124,18 @@ static constexpr std::string_view ARG_IR = "--ir";
 static constexpr std::string_view ARG_DESCRIPTOR = "--descriptor";
 static constexpr std::string_view ARG_VERIFY_FLAG = "--verify";
 static constexpr std::string_view ARG_CLASSES = "--classes";
+static constexpr std::string_view ARG_SAMPLES = "--samples";
+static constexpr std::string_view ARG_WX_HEADERS = "--wx-headers";
+static constexpr std::string_view ARG_REQUIRE_ZERO = "--require-zero";
+static constexpr std::string_view ARG_ONLY_SAMPLE = "--only-sample";
+static constexpr std::string_view ARG_REQUIRE_COVERED = "--require-covered";
+static constexpr std::string_view ARG_ANNOTATIONS = "--annotations";
+static constexpr std::string_view ARG_DECL_OUT = "--decl-out";
+static constexpr std::string_view ARG_IMPL_OUT = "--impl-out";
+static constexpr std::string_view ARG_CHECK_FLAG = "--check";
+static constexpr std::string_view ARG_COMPILE_FLAG = "--compile";
+static constexpr std::string_view ARG_TOOLCHAIN = "--toolchain";
+static constexpr std::string_view ARG_COMPILER_LINES = "--compiler-lines";
 static constexpr std::string_view STDOUT_MARKER = "-";
 
 static void PrintUsage(const char* prog_name)
@@ -140,6 +164,32 @@ static void PrintUsage(const char* prog_name)
                  "[--classes auto|<file>|form] [--out <file>|-] [--verify]",
                  prog_name);
     std::println(stderr, "  {} check-ui --lang <lang> --ir <file> --descriptor <file>", prog_name);
+    std::println(
+        stderr,
+        "  {} audit-samples --headers <dir> --defs <file> --samples <dir> [--samples <dir> "
+        "...] --out <dir> [--lang <lang>] [--only-sample <name>] [--require-zero] "
+        "[--wx-headers <dir>]",
+        prog_name);
+    std::println(stderr,
+                 "  {} member-inventory --headers <dir> --defs <file> --wx-headers <dir> "
+                 "[--classes demand|<file>] --out <file> [--require-covered]",
+                 prog_name);
+    std::println(stderr,
+                 "  {} mixin-report --headers <dir> --defs <file> --wx-headers <dir> "
+                 "[--out <file>]",
+                 prog_name);
+    std::println(stderr, "  {} probe-gen --out <file> [--headers <dir>] [--defs <file>]",
+                 prog_name);
+    std::println(stderr,
+                 "  {} surface-gen --headers <dir> --defs <file> --wx-headers <dir> "
+                 "--classes <file> --annotations <file> --decl-out <dir> --impl-out <dir> "
+                 "[--check]",
+                 prog_name);
+    std::println(stderr,
+                 "  {} sample-gate --headers <dir> --defs <file> --lang <lang> --samples <dir> "
+                 "... --out <dir> [--compile] [--toolchain <exe>] [--only-sample <name>] "
+                 "[--compiler-lines <n>]",
+                 prog_name);
     std::println(stderr, "");
     std::println(stderr, "Global options (for generate/verify):");
     std::println(
@@ -175,22 +225,34 @@ struct Args
     std::string lang;
     std::string verify_dir;
     std::string manifest_file;
-    std::string lib_name = "kwxFFI";  // --libname
-    std::string profile;              // --profile (empty means the language default)
-    bool exports = false;             // --exports
-    std::string deno_exe = "deno";    // --deno
-    std::string deno_config;          // --deno-config
-    std::string deno_log;             // --deno-log
-    std::string rename_report;        // --rename-report (TypeScript only)
-    bool deno_check = false;          // --deno-check
-    std::string constants_values;     // --constants-values (NAME<TAB>VALUE dump)
-    std::string json_path;            // --json (coverage report)
-    std::string inventory_path;       // --inventory (coverage Markdown table)
-    bool require_parity = false;      // --require-parity (coverage gate)
-    std::string ir_path;              // --ir (check-ui project IR)
-    std::string descriptor_path;      // --descriptor (check-ui UI descriptor)
-    bool verify_ui = false;           // --verify flag for emit-ui
-    std::string classes = "auto";     // --classes (emit-ui: auto|<file>|form)
+    std::string lib_name = "kwxFFI";       // --libname
+    std::string profile;                   // --profile (empty means the language default)
+    bool exports = false;                  // --exports
+    std::string deno_exe = "deno";         // --deno
+    std::string deno_config;               // --deno-config
+    std::string deno_log;                  // --deno-log
+    std::string rename_report;             // --rename-report (TypeScript only)
+    bool deno_check = false;               // --deno-check
+    std::string constants_values;          // --constants-values (NAME<TAB>VALUE dump)
+    std::string json_path;                 // --json (coverage report)
+    std::string inventory_path;            // --inventory (coverage Markdown table)
+    bool require_parity = false;           // --require-parity (coverage gate)
+    std::string ir_path;                   // --ir (check-ui project IR)
+    std::string descriptor_path;           // --descriptor (check-ui UI descriptor)
+    bool verify_ui = false;                // --verify flag for emit-ui
+    std::string classes = "auto";          // --classes (emit-ui: auto|<file>|form)
+    std::vector<std::string> sample_dirs;  // --samples (repeatable, audit-samples)
+    std::string wx_headers;                // --wx-headers (audit-samples/member-inventory)
+    bool require_zero = false;             // --require-zero (audit-samples)
+    std::string only_sample;               // --only-sample (audit-samples)
+    bool require_covered = false;          // --require-covered (member-inventory)
+    std::string annotations;               // --annotations (surface-gen)
+    std::string decl_out;                  // --decl-out (surface-gen)
+    std::string impl_out;                  // --impl-out (surface-gen)
+    bool check_tree = false;               // --check (surface-gen)
+    bool sample_gate_compile = false;      // --compile (sample-gate)
+    int compiler_lines = 25;               // --compiler-lines (sample-gate)
+    std::string toolchain;                 // --toolchain (sample-gate)
 };
 
 static constexpr std::string_view CONFIG_FILE_NAME = "kwxgen.config.json";
@@ -354,6 +416,65 @@ static bool LoadConfigFile(Args& args)
         else if (argument == ARG_CLASSES && i + 1 < argc)
         {
             args.classes = argv[++i];
+        }
+        else if (argument == ARG_SAMPLES && i + 1 < argc)
+        {
+            args.sample_dirs.emplace_back(argv[++i]);
+        }
+        else if (argument == ARG_WX_HEADERS && i + 1 < argc)
+        {
+            args.wx_headers = argv[++i];
+        }
+        else if (argument == ARG_ONLY_SAMPLE && i + 1 < argc)
+        {
+            args.only_sample = argv[++i];
+        }
+        else if (argument == ARG_REQUIRE_ZERO)
+        {
+            args.require_zero = true;
+        }
+        else if (argument == ARG_REQUIRE_COVERED)
+        {
+            args.require_covered = true;
+        }
+        else if (argument == ARG_ANNOTATIONS && i + 1 < argc)
+        {
+            args.annotations = argv[++i];
+        }
+        else if (argument == ARG_DECL_OUT && i + 1 < argc)
+        {
+            args.decl_out = argv[++i];
+        }
+        else if (argument == ARG_IMPL_OUT && i + 1 < argc)
+        {
+            args.impl_out = argv[++i];
+        }
+        else if (argument == ARG_CHECK_FLAG)
+        {
+            args.check_tree = true;
+        }
+        else if (argument == ARG_COMPILE_FLAG)
+        {
+            args.sample_gate_compile = true;
+        }
+        else if (argument == ARG_TOOLCHAIN && i + 1 < argc)
+        {
+            args.toolchain = argv[++i];
+        }
+        else if (argument == ARG_COMPILER_LINES && i + 1 < argc)
+        {
+            const std::string value_text = argv[++i];
+            int value = 0;
+            const char* const value_begin = value_text.data();
+            const char* const value_end = value_begin + value_text.size();
+            const std::from_chars_result parse_result =
+                std::from_chars(value_begin, value_end, value);
+            if (parse_result.ec != std::errc() || parse_result.ptr != value_end)
+            {
+                std::println(stderr, "Error: --compiler-lines requires an integer");
+                return false;
+            }
+            args.compiler_lines = value;
         }
         else if (argument == ARG_VERIFY_FLAG)
         {
@@ -1397,6 +1518,167 @@ int main(int argc, char* argv[])
         }
         std::println("Coverage parity: FAILED");
         return 1;
+    }
+
+    if (args.command == CMD_AUDIT_SAMPLES)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'audit-samples' requires --headers and --defs");
+            return 1;
+        }
+        if (args.sample_dirs.empty())
+        {
+            std::println(stderr,
+                         "Error: 'audit-samples' requires at least one --samples directory");
+            return 1;
+        }
+        if (args.out_path.empty())
+        {
+            std::println(stderr, "Error: 'audit-samples' requires --out");
+            return 1;
+        }
+
+        if (!args.lang.empty())
+        {
+            static constexpr std::array<std::string_view, 6> AUDIT_LANGUAGES {
+                "fortran", "go", "julia", "lua", "rust", "typescript"
+            };
+            if (std::ranges::find(AUDIT_LANGUAGES, std::string_view(args.lang)) ==
+                AUDIT_LANGUAGES.end())
+            {
+                std::println(stderr, "Error: unknown language '{}'", args.lang);
+                return 1;
+            }
+        }
+
+        AuditOptions audit_options;
+        audit_options.headers_dir = args.headers_dir;
+        audit_options.defs_file = args.defs_file;
+        audit_options.sample_dirs = args.sample_dirs;
+        audit_options.out_dir = args.out_path;
+        audit_options.require_zero = args.require_zero;
+        audit_options.only_sample = args.only_sample;
+        audit_options.wx_headers = args.wx_headers;
+        if (!args.lang.empty())
+        {
+            audit_options.languages.push_back(args.lang);
+        }
+        return RunAuditSamples(audit_options);
+    }
+
+    if (args.command == CMD_MEMBER_INVENTORY)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'member-inventory' requires --headers and --defs");
+            return 1;
+        }
+        if (args.out_path.empty())
+        {
+            std::println(stderr, "Error: 'member-inventory' requires --out");
+            return 1;
+        }
+
+        MemberInventoryOptions inventory_options;
+        inventory_options.headers_dir = args.headers_dir;
+        inventory_options.defs_file = args.defs_file;
+        inventory_options.wx_headers = args.wx_headers;
+        inventory_options.out_path = args.out_path;
+        inventory_options.classes = args.classes == "auto" ? "demand" : args.classes;
+        inventory_options.require_covered = args.require_covered;
+        return RunMemberInventory(inventory_options);
+    }
+
+    if (args.command == CMD_MIXIN_REPORT)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'mixin-report' requires --headers and --defs");
+            return 1;
+        }
+
+        MixinReportOptions report_options;
+        report_options.headers_dir = args.headers_dir;
+        report_options.defs_file = args.defs_file;
+        report_options.wx_headers = args.wx_headers;
+        report_options.out_path = args.out_path;
+        return RunMixinReport(report_options);
+    }
+
+    if (args.command == CMD_PROBE_GEN)
+    {
+        // The documented command line is `kwxgen probe-gen --out <file>` from the repository
+        // root, so the two model inputs default to their committed locations.
+        ProbeGenOptions probe_options;
+        probe_options.headers_dir = args.headers_dir.empty() ? "include" : args.headers_dir;
+        probe_options.defs_file = args.defs_file.empty() ? "src/kwx_defs.cpp" : args.defs_file;
+        probe_options.out_path = args.out_path;
+        return RunProbeGen(probe_options);
+    }
+
+    if (args.command == CMD_SURFACE_GEN)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'surface-gen' requires --headers and --defs");
+            return 1;
+        }
+        if (args.classes.empty() || args.annotations.empty() || args.decl_out.empty() ||
+            args.impl_out.empty())
+        {
+            std::println(stderr,
+                         "Error: 'surface-gen' requires --classes, --annotations, --decl-out and "
+                         "--impl-out");
+            return 1;
+        }
+
+        SurfaceGenOptions surface_options;
+        surface_options.headers_dir = args.headers_dir;
+        surface_options.defs_file = args.defs_file;
+        surface_options.wx_headers = args.wx_headers;
+        surface_options.classes = args.classes;
+        surface_options.annotations = args.annotations;
+        surface_options.decl_out = args.decl_out;
+        surface_options.impl_out = args.impl_out;
+        surface_options.check = args.check_tree;
+        return RunSurfaceGen(surface_options);
+    }
+
+    if (args.command == CMD_SAMPLE_GATE)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires --headers and --defs");
+            return 1;
+        }
+        if (args.lang.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires --lang");
+            return 1;
+        }
+        if (args.sample_dirs.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires at least one --samples directory");
+            return 1;
+        }
+        if (args.out_path.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires --out");
+            return 1;
+        }
+
+        SampleGateOptions sample_gate_options;
+        sample_gate_options.headers_dir = args.headers_dir;
+        sample_gate_options.defs_file = args.defs_file;
+        sample_gate_options.lang = args.lang;
+        sample_gate_options.sample_dirs = args.sample_dirs;
+        sample_gate_options.out_dir = args.out_path;
+        sample_gate_options.compile = args.sample_gate_compile;
+        sample_gate_options.toolchain = args.toolchain;
+        sample_gate_options.only_sample = args.only_sample;
+        sample_gate_options.compiler_lines = args.compiler_lines;
+        return RunSampleGate(sample_gate_options);
     }
 
     if (args.command == CMD_ALL_MD_FILES)

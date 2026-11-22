@@ -21,7 +21,10 @@
 /* wxAnyButton                                                               */
 /* ------------------------------------------------------------------------- */
 
-TClassDefExtend(wxAnyButton, wxControl) TClassOwned(wxBitmap)
+// wxAnyButton : wxAnyButtonBase : wxControl (wx/msw/anybutton.h:17, wx/anybutton.h:51).  The
+// portable base is the modelled parent so the bitmap/label API resolves on this class and on the
+// wxButton / wxToggleButton chains below it.
+TClassDefExtend(wxAnyButton, wxAnyButtonBase) TClassOwned(wxBitmap)
     wxAnyButton_GetBitmap(TSelf(wxAnyButton) pObject);
 TClassOwned(wxBitmap) wxAnyButton_GetBitmapLabel(TSelf(wxAnyButton) pObject);
 TClassOwned(wxBitmap) wxAnyButton_GetBitmapPressed(TSelf(wxAnyButton) pObject);

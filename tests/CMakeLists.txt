@@ -79,6 +79,12 @@ target_link_libraries(kwx_parser_tests PRIVATE kwxgen_core)
 # The parser tests and the checker scripts assume kwxgen exists alongside them.
 add_dependencies(kwx_parser_tests kwxgen)
 
+add_executable(kwx_sample_scan_tests unit/sample_scan_test.cpp)
+
+target_link_libraries(kwx_sample_scan_tests PRIVATE kwxgen_core)
+
+add_dependencies(kwx_sample_scan_tests kwxgen)
+
 # ###################### Test registration #######################
 
 enable_testing()
@@ -87,6 +93,11 @@ add_test(NAME parser_tests
     COMMAND kwx_parser_tests "${CMAKE_CURRENT_LIST_DIR}/fixtures"
 )
 set_tests_properties(parser_tests PROPERTIES LABELS cheap)
+
+add_test(NAME sample_scan_tests
+    COMMAND kwx_sample_scan_tests
+)
+set_tests_properties(sample_scan_tests PROPERTIES LABELS cheap)
 
 add_test(NAME guard_lint
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/guard_lint.py"

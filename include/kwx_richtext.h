@@ -1109,3 +1109,558 @@ TClassDefExtend(wxRichTextObjectPropertiesDialog, wxRichTextFormattingDialog)
                                                 TClass(wxString) caption, TRect(x, y, w, h),
                                                 long style);
 void wxRichTextObjectPropertiesDialog_Delete(TSelf(wxRichTextObjectPropertiesDialog) self);
+
+/* ========================================================================= */
+/* W3 richtext family (round 4a)                                             */
+/*                                                                           */
+/* The attribute, range, object-model, buffer, control, event and style-     */
+/* definition surface of wxRichText that a port needs.  Every block below    */
+/* re-opens a class declared in kwx_classes.h / kwx_richtext.h -- kwxgen     */
+/* merges a class by name and appends the methods -- and the bodies live in  */
+/* the new src/kwx_richtext_family.cpp.  The 6.2 hook classes (kwxRichText*, */
+/* kwxRichTextFileHandler, ...) stay in include/kwx_richtext_hooks.h and are */
+/* verified, not duplicated, here.                                           */
+/*                                                                           */
+/* Ownership: a string is handed out as a dup'ed UTF-8 TString released with */
+/* wxCFree (never wxString_Delete); a by-value result the body allocates is  */
+/* TClassOwned and released with that class's _Delete; an object reached     */
+/* through another object is a borrowed TClass.                             */
+/* ========================================================================= */
+
+/* wxTextAttr ---------------------------------------------------------------- */
+/* wxRichTextAttr derives from wxTextAttr (kwx_richtext.h:15), so every      */
+/* export below also resolves for wxRichTextAttr through the model chain.    */
+/* An enumeration (wxFontEncoding, wxFontFamily, wxFontStyle, wxFontWeight,  */
+/* wxTextAttrUnderlineType) crosses as int; GetUnderlineColour copies the    */
+/* colour into a new wxColour the caller deletes.                            */
+TClassDef(wxTextAttr) void wxTextAttr_AddFlag(TSelf(wxTextAttr) self, long flag);
+TString wxTextAttr_GetBulletFont(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetBulletName(TSelf(wxTextAttr) self);
+int wxTextAttr_GetBulletNumber(TSelf(wxTextAttr) self);
+int wxTextAttr_GetBulletStyle(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetBulletText(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetCharacterStyleName(TSelf(wxTextAttr) self);
+long wxTextAttr_GetFlags(TSelf(wxTextAttr) self);
+int wxTextAttr_GetFontEncoding(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetFontFaceName(TSelf(wxTextAttr) self);
+int wxTextAttr_GetFontFamily(TSelf(wxTextAttr) self);
+int wxTextAttr_GetFontSize(TSelf(wxTextAttr) self);
+TBool wxTextAttr_GetFontStrikethrough(TSelf(wxTextAttr) self);
+int wxTextAttr_GetFontStyle(TSelf(wxTextAttr) self);
+TBool wxTextAttr_GetFontUnderlined(TSelf(wxTextAttr) self);
+int wxTextAttr_GetFontWeight(TSelf(wxTextAttr) self);
+long wxTextAttr_GetLeftSubIndent(TSelf(wxTextAttr) self);
+int wxTextAttr_GetLineSpacing(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetListStyleName(TSelf(wxTextAttr) self);
+int wxTextAttr_GetOutlineLevel(TSelf(wxTextAttr) self);
+int wxTextAttr_GetParagraphSpacingBefore(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetParagraphStyleName(TSelf(wxTextAttr) self);
+long wxTextAttr_GetRightIndent(TSelf(wxTextAttr) self);
+int wxTextAttr_GetTextEffectFlags(TSelf(wxTextAttr) self);
+int wxTextAttr_GetTextEffects(TSelf(wxTextAttr) self);
+TString wxTextAttr_GetURL(TSelf(wxTextAttr) self);
+TClassOwned(wxColour) wxTextAttr_GetUnderlineColour(TSelf(wxTextAttr) self);
+int wxTextAttr_GetUnderlineType(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasBulletName(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasBulletNumber(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasBulletStyle(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasBulletText(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasCharacterStyleName(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFlag(TSelf(wxTextAttr) self, long flag);
+TBool wxTextAttr_HasFontEncoding(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontFaceName(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontFamily(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontItalic(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontPointSize(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontSize(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontStrikethrough(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontUnderlined(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasFontWeight(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasLineSpacing(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasListStyleName(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasOutlineLevel(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasPageBreak(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasParagraphSpacingAfter(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasParagraphSpacingBefore(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasParagraphStyleName(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasRightIndent(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasTabs(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasTextEffect(TSelf(wxTextAttr) self, int effect);
+TBool wxTextAttr_HasTextEffects(TSelf(wxTextAttr) self);
+TBool wxTextAttr_HasURL(TSelf(wxTextAttr) self);
+void wxTextAttr_Init(TSelf(wxTextAttr) self);
+TBool wxTextAttr_IsCharacterStyle(TSelf(wxTextAttr) self);
+TBool wxTextAttr_IsParagraphStyle(TSelf(wxTextAttr) self);
+void wxTextAttr_RemoveFlag(TSelf(wxTextAttr) self, long flag);
+void wxTextAttr_SetBulletFont(TSelf(wxTextAttr) self, TClass(wxString) bulletFont);
+void wxTextAttr_SetBulletName(TSelf(wxTextAttr) self, TClass(wxString) name);
+void wxTextAttr_SetBulletNumber(TSelf(wxTextAttr) self, int number);
+void wxTextAttr_SetBulletStyle(TSelf(wxTextAttr) self, int style);
+void wxTextAttr_SetBulletText(TSelf(wxTextAttr) self, TClass(wxString) text);
+void wxTextAttr_SetCharacterStyleName(TSelf(wxTextAttr) self, TClass(wxString) name);
+void wxTextAttr_SetFontPixelSize(TSelf(wxTextAttr) self, int pixelSize);
+void wxTextAttr_SetFontPointSize(TSelf(wxTextAttr) self, int pointSize);
+void wxTextAttr_SetFontStrikethrough(TSelf(wxTextAttr) self, TBool strikethrough);
+void wxTextAttr_SetListStyleName(TSelf(wxTextAttr) self, TClass(wxString) name);
+void wxTextAttr_SetOutlineLevel(TSelf(wxTextAttr) self, int level);
+void wxTextAttr_SetPageBreak(TSelf(wxTextAttr) self, TBool pageBreak);
+void wxTextAttr_SetParagraphSpacingBefore(TSelf(wxTextAttr) self, int spacing);
+void wxTextAttr_SetParagraphStyleName(TSelf(wxTextAttr) self, TClass(wxString) name);
+void wxTextAttr_SetTextEffectFlags(TSelf(wxTextAttr) self, int effects);
+void wxTextAttr_SetTextEffects(TSelf(wxTextAttr) self, int effects);
+void wxTextAttr_SetURL(TSelf(wxTextAttr) self, TClass(wxString) url);
+// static: a bit-list comparison helper wxRichTextAttr exposes for custom
+// attribute merging (wx/richtext/richtextbuffer.h).
+TBool wxTextAttr_BitlistsEqPartial(int valueA, int valueB, int flags);
+
+/* wxRichTextRange ----------------------------------------------------------- */
+/* A half-open [start, end) range in one of two coordinate spaces; the ctor   */
+/* exports are named Create/CreateRange because kwxgen classifies every       */
+/* Create-prefixed export as a constructor.  FromInternal/ToInternal are the  */
+/* internal/user range conversions the control applies to a selection.        */
+TClassDef(wxRichTextRange) TClass(wxRichTextRange) wxRichTextRange_Create();
+TClass(wxRichTextRange) wxRichTextRange_CreateRange(long start, long end);
+void wxRichTextRange_Delete(TSelf(wxRichTextRange) self);
+TBool wxRichTextRange_Contains(TSelf(wxRichTextRange) self, long pos);
+TClassOwned(wxRichTextRange) wxRichTextRange_FromInternal(TSelf(wxRichTextRange) self);
+void wxRichTextRange_SetEnd(TSelf(wxRichTextRange) self, long end);
+void wxRichTextRange_SetRange(TSelf(wxRichTextRange) self, long start, long end);
+void wxRichTextRange_SetStart(TSelf(wxRichTextRange) self, long start);
+void wxRichTextRange_Swap(TSelf(wxRichTextRange) self);
+TClassOwned(wxRichTextRange) wxRichTextRange_ToInternal(TSelf(wxRichTextRange) self);
+
+/* wxTextAttrSize ------------------------------------------------------------ */
+/* The width/height pair wxRichTextObject::GetNaturalSize returns.  A value   */
+/* class a port can hold and query; the dimensions carry tenths-of-a-mm or    */
+/* pixel units, so GetWidth/GetHeight answer the raw value.                   */
+TClassDef(wxTextAttrSize) TClass(wxTextAttrSize) wxTextAttrSize_Create();
+void wxTextAttrSize_Delete(TSelf(wxTextAttrSize) self);
+void wxTextAttrSize_Reset(TSelf(wxTextAttrSize) self);
+int wxTextAttrSize_GetWidth(TSelf(wxTextAttrSize) self);
+int wxTextAttrSize_GetHeight(TSelf(wxTextAttrSize) self);
+void wxTextAttrSize_SetWidth(TSelf(wxTextAttrSize) self, int value, int units);
+void wxTextAttrSize_SetHeight(TSelf(wxTextAttrSize) self, int value, int units);
+
+/* wxRichTextObject ---------------------------------------------------------- */
+/* The abstract base every rich-text node derives from, and the one class     */
+/* round 4b's peripheral objects inherit, so its block is complete.  Clone    */
+/* returns a new heap object the caller releases with _Delete; GetBuffer,     */
+/* GetContainer and GetParentContainer are borrowed; the size/point/rect      */
+/* answers are new value copies.  GetNaturalSize returns the wxTextAttrSize   */
+/* value class above.  The pure virtuals (Draw, Layout, GetRangeSize, ...)    */
+/* take a wxDC/wxReadOnlyDC, which has no C shape, so they stay excluded.     */
+TClassDefExtend(wxRichTextObject, wxObject) TClassOwned(wxRichTextObject)
+    wxRichTextObject_Clone(TSelf(wxRichTextObject) self);
+TClass(wxRichTextBuffer) wxRichTextObject_GetBuffer(TSelf(wxRichTextObject) self);
+int wxRichTextObject_GetDescent(TSelf(wxRichTextObject) self);
+void wxRichTextObject_SetDescent(TSelf(wxRichTextObject) self, int descent);
+// Borrowed: the object's own range inside a top-level container.  The value
+// form (GetOwnRangeIfTopLevel) is a copy the caller deletes.
+TClass(wxRichTextRange) wxRichTextObject_GetOwnRange(TSelf(wxRichTextObject) self);
+TClassOwned(wxRichTextRange) wxRichTextObject_GetOwnRangeIfTopLevel(TSelf(wxRichTextObject) self);
+// Static conversions between pixels and tenths of a millimetre, using the
+// given device resolution and (optional) scale factor.
+int wxRichTextObject_ConvertPixelsToTenthsMM(int ppi, int pixels, double scale);
+int wxRichTextObject_ConvertTenthsMMToPixels(int ppi, int units, double scale);
+TBool wxRichTextObject_AcceptsFocus(TSelf(wxRichTextObject) self);
+// CalculateRange sets the object's range from a start position and hands back
+// the new end position (an out-parameter, never a nullable reference).
+void wxRichTextObject_CalculateRange(TSelf(wxRichTextObject) self, long start, TLongOut end);
+TBool wxRichTextObject_CanEditProperties(TSelf(wxRichTextObject) self);
+TClassOwned(wxPoint) wxRichTextObject_GetAbsolutePosition(TSelf(wxRichTextObject) self);
+TClassOwned(wxSize) wxRichTextObject_GetBestSize(TSelf(wxRichTextObject) self);
+int wxRichTextObject_GetBottomMargin(TSelf(wxRichTextObject) self);
+TClassOwned(wxSize) wxRichTextObject_GetCachedSize(TSelf(wxRichTextObject) self);
+TClass(wxRichTextParagraphLayoutBox) wxRichTextObject_GetContainer(TSelf(wxRichTextObject) self);
+int wxRichTextObject_GetFloatDirection(TSelf(wxRichTextObject) self);
+int wxRichTextObject_GetLeftMargin(TSelf(wxRichTextObject) self);
+TClassOwned(wxSize) wxRichTextObject_GetMaxSize(TSelf(wxRichTextObject) self);
+TClassOwned(wxSize) wxRichTextObject_GetMinSize(TSelf(wxRichTextObject) self);
+TClassOwned(wxTextAttrSize) wxRichTextObject_GetNaturalSize(TSelf(wxRichTextObject) self);
+TClass(wxRichTextParagraphLayoutBox)
+    wxRichTextObject_GetParentContainer(TSelf(wxRichTextObject) self);
+TString wxRichTextObject_GetPropertiesMenuLabel(TSelf(wxRichTextObject) self);
+int wxRichTextObject_GetRightMargin(TSelf(wxRichTextObject) self);
+int wxRichTextObject_GetTopMargin(TSelf(wxRichTextObject) self);
+// A copied wxString, not a TString: the concrete boxes that override
+// GetXMLNodeName (wxRichTextBox, ...) already export a copied wxString, and a
+// backend derives one from the other, so the base must share that shape.
+TClass(wxString) wxRichTextObject_GetXMLNodeName(TSelf(wxRichTextObject) self);
+TBool wxRichTextObject_HandlesChildSelections(TSelf(wxRichTextObject) self);
+TBool wxRichTextObject_IsAtomic(TSelf(wxRichTextObject) self);
+TBool wxRichTextObject_IsFloatable(TSelf(wxRichTextObject) self);
+TBool wxRichTextObject_IsFloating(TSelf(wxRichTextObject) self);
+void wxRichTextObject_SetMargins(TSelf(wxRichTextObject) self, int leftMargin, int rightMargin,
+                                 int topMargin, int bottomMargin);
+void wxRichTextObject_SetMarginsEx(TSelf(wxRichTextObject) self, int margin);
+TBool wxRichTextObject_UsesParagraphAttributes(TSelf(wxRichTextObject) self);
+
+/* wxRichTextPlainText ------------------------------------------------------- */
+/* A leaf run of text.  SetText replaces the run in place (the buffer's range
+/* bookkeeping is updated by the container); GetFirstLineBreakPosition answers
+/* the position of the next embedded line break (wxRichTextLineBreakChar), or
+/* -1 when there is none. */
+TClassDefExtend(wxRichTextPlainText, wxRichTextObject) TString
+    wxRichTextPlainText_GetText(TSelf(wxRichTextPlainText) self);
+void wxRichTextPlainText_SetText(TSelf(wxRichTextPlainText) self, TClass(wxString) text);
+long wxRichTextPlainText_GetFirstLineBreakPosition(TSelf(wxRichTextPlainText) self, long pos);
+
+/* wxRichTextParagraph ------------------------------------------------------- */
+/* A paragraph is the composite that owns its lines.  AllocateLine answers the
+/* line object for a position (borrowed; the paragraph owns it), ClearLines   */
+/* drops them all, ClearUnusedLines keeps the first lineCount lines and       */
+/* reports whether anything was removed.  The default tab stop table is a     */
+/* process-wide static: GetDefaultTabs copies it into a new wxArrayInt.       */
+TClassDefExtend(wxRichTextParagraph, wxRichTextCompositeObject) TClass(wxRichTextLine)
+    wxRichTextParagraph_AllocateLine(TSelf(wxRichTextParagraph) self, int pos);
+void wxRichTextParagraph_ClearLines(TSelf(wxRichTextParagraph) self);
+TBool wxRichTextParagraph_ClearUnusedLines(TSelf(wxRichTextParagraph) self, int lineCount);
+TClass(wxRichTextObject)
+    wxRichTextParagraph_FindObjectAtPosition(TSelf(wxRichTextParagraph) self, long position);
+TString wxRichTextParagraph_GetBulletText(TSelf(wxRichTextParagraph) self);
+TClassOwned(wxRichTextAttr)
+    wxRichTextParagraph_GetCombinedAttributes(TSelf(wxRichTextParagraph) self,
+                                              TBool includingBoxAttr);
+long wxRichTextParagraph_GetFirstLineBreakPosition(TSelf(wxRichTextParagraph) self, long pos);
+int wxRichTextParagraph_GetImpactedByFloatingObjects(TSelf(wxRichTextParagraph) self);
+void wxRichTextParagraph_SetImpactedByFloatingObjects(TSelf(wxRichTextParagraph) self,
+                                                      int impacted);
+TBool wxRichTextParagraph_InsertText(TSelf(wxRichTextParagraph) self, long pos,
+                                     TClass(wxString) text);
+void wxRichTextParagraph_ClearDefaultTabs();
+TClassOwned(wxArrayInt) wxRichTextParagraph_GetDefaultTabs();
+void wxRichTextParagraph_InitDefaultTabs();
+
+/* wxRichTextParagraphLayoutBox ---------------------------------------------- */
+/* The container layout surface: line and paragraph geometry by position or   */
+/* by visible line number.  Every answer is a borrowed object (the box owns    */
+/* its lines and paragraphs) except GetInvalidRange, which copies the range    */
+/* of layout that is still dirty.                                            */
+TClassDefExtend(
+    wxRichTextParagraphLayoutBox,
+    wxRichTextCompositeObject) int wxRichTextParagraphLayoutBox_GetFloatingObjectCount(TSelf(wxRichTextParagraphLayoutBox)
+                                                                                           self);
+TClassOwned(wxRichTextRange)
+    wxRichTextParagraphLayoutBox_GetInvalidRange(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                 TBool wholeParagraphs);
+TBool wxRichTextParagraphLayoutBox_IsDirty(TSelf(wxRichTextParagraphLayoutBox) self);
+TClass(wxRichTextLine)
+    wxRichTextParagraphLayoutBox_GetLineAtPosition(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                   long pos, TBool caretPosition);
+TClass(wxRichTextLine)
+    wxRichTextParagraphLayoutBox_GetLineAtYPosition(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                    int y);
+int wxRichTextParagraphLayoutBox_GetLineCount(TSelf(wxRichTextParagraphLayoutBox) self);
+TClass(wxRichTextLine)
+    wxRichTextParagraphLayoutBox_GetLineForVisibleLineNumber(TSelf(wxRichTextParagraphLayoutBox)
+                                                                 self,
+                                                             long lineNumber);
+TClassOwned(wxSize)
+    wxRichTextParagraphLayoutBox_GetLineSizeAtPosition(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                       long pos, TBool caretPosition);
+TClass(wxRichTextParagraph)
+    wxRichTextParagraphLayoutBox_GetParagraphAtLine(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                    long paragraphNumber);
+TClass(wxRichTextParagraph)
+    wxRichTextParagraphLayoutBox_GetParagraphAtPosition(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                        long pos, TBool caretPosition);
+long wxRichTextParagraphLayoutBox_GetVisibleLineNumber(TSelf(wxRichTextParagraphLayoutBox) self,
+                                                       long pos, TBool caretPosition,
+                                                       TBool startOfLine);
+
+/* wxRichTextBuffer ----------------------------------------------------------
+   BeginXxx/EndXxx are the nested - style stack a port drives instead of
+   building a wxRichTextAttr per change: each BeginXxx pushes a
+   character/paragraph style and the matching EndXxx pops it.  They answer false
+   when the stack is already unbalanced.  EndAllStyles clears the stack,
+   EndStyle pops one entry, GetStyleStackSize reports its depth.  The static
+   handler registry is process-wide: FindHandler/RemoveHandler take a handler
+   name, and InitStandardHandlers installs the built-in text/XML/HTML
+   handlers.                                                                */
+TClassDefExtend(wxRichTextBuffer, wxRichTextParagraphLayoutBox) TBool
+    wxRichTextBuffer_BeginBold(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_BeginCharacterStyle(TSelf(wxRichTextBuffer) self,
+                                           TClass(wxString) characterStyle);
+TBool wxRichTextBuffer_BeginFontSize(TSelf(wxRichTextBuffer) self, int pointSize);
+TBool wxRichTextBuffer_BeginItalic(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_BeginLeftIndent(TSelf(wxRichTextBuffer) self, int leftIndent,
+                                       int leftSubIndent);
+TBool wxRichTextBuffer_BeginLineSpacing(TSelf(wxRichTextBuffer) self, int lineSpacing);
+TBool wxRichTextBuffer_BeginListStyle(TSelf(wxRichTextBuffer) self, TClass(wxString) listStyle,
+                                      int level, int number);
+TBool wxRichTextBuffer_BeginNumberedBullet(TSelf(wxRichTextBuffer) self, int bulletNumber,
+                                           int leftIndent, int leftSubIndent, int bulletStyle);
+TBool wxRichTextBuffer_BeginParagraphSpacing(TSelf(wxRichTextBuffer) self, int before, int after);
+TBool wxRichTextBuffer_BeginParagraphStyle(TSelf(wxRichTextBuffer) self,
+                                           TClass(wxString) paragraphStyle);
+TBool wxRichTextBuffer_BeginRightIndent(TSelf(wxRichTextBuffer) self, int rightIndent);
+TBool wxRichTextBuffer_BeginStandardBullet(TSelf(wxRichTextBuffer) self,
+                                           TClass(wxString) bulletName, int leftIndent,
+                                           int leftSubIndent, int bulletStyle);
+TBool wxRichTextBuffer_BeginSymbolBullet(TSelf(wxRichTextBuffer) self, TClass(wxString) symbol,
+                                         int leftIndent, int leftSubIndent, int bulletStyle);
+TBool wxRichTextBuffer_BeginURL(TSelf(wxRichTextBuffer) self, TClass(wxString) url,
+                                TClass(wxString) characterStyle);
+TBool wxRichTextBuffer_BeginUnderline(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndAlignment(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndBold(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndCharacterStyle(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndFont(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndFontSize(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndItalic(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndLeftIndent(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndLineSpacing(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndListStyle(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndNumberedBullet(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndParagraphSpacing(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndParagraphStyle(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndRightIndent(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndStandardBullet(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndSymbolBullet(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndTextColour(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndURL(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndUnderline(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndAllStyles(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_EndStyle(TSelf(wxRichTextBuffer) self);
+void wxRichTextBuffer_ClearStyleStack(TSelf(wxRichTextBuffer) self);
+size_t wxRichTextBuffer_GetStyleStackSize(TSelf(wxRichTextBuffer) self);
+void wxRichTextBuffer_ClearEventHandlers(TSelf(wxRichTextBuffer) self);
+TClass(wxCommandProcessor) wxRichTextBuffer_GetCommandProcessor(TSelf(wxRichTextBuffer) self);
+double wxRichTextBuffer_GetScale(TSelf(wxRichTextBuffer) self);
+void wxRichTextBuffer_SetScale(TSelf(wxRichTextBuffer) self, double scale);
+TBool wxRichTextBuffer_IsDirty(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_IsModified(TSelf(wxRichTextBuffer) self);
+void wxRichTextBuffer_Modify(TSelf(wxRichTextBuffer) self, TBool modify);
+TBool wxRichTextBuffer_CanPasteFromClipboard(TSelf(wxRichTextBuffer) self);
+TBool wxRichTextBuffer_PasteFromClipboard(TSelf(wxRichTextBuffer) self, long position);
+// The handler registry: a handler registered here is owned by the buffer.
+void wxRichTextBuffer_CleanUpDrawingHandlers();
+void wxRichTextBuffer_CleanUpFieldTypes();
+void wxRichTextBuffer_CleanUpHandlers();
+TClass(wxRichTextFileHandler) wxRichTextBuffer_FindHandler(TClass(wxString) name);
+TBool wxRichTextBuffer_RemoveHandler(TClass(wxString) name);
+void wxRichTextBuffer_InitStandardHandlers();
+float wxRichTextBuffer_GetBulletProportion();
+int wxRichTextBuffer_GetBulletRightMargin();
+void wxRichTextBuffer_SetBulletRightMargin(int margin);
+TBool wxRichTextBuffer_GetFloatingLayoutMode();
+void wxRichTextBuffer_SetFloatingLayoutMode(TBool mode);
+TClass(wxRichTextRenderer) wxRichTextBuffer_GetRenderer();
+
+/* wxRichTextCtrl ------------------------------------------------------------
+   wxRichTextCtrl derives from wxControl, wxTextCtrlIface and wxScrollHelper
+   (wx/richtext/richtextctrl.h:215) -- multiple inheritance the model cannot
+   express, so the scroll-helper and text-interface surface is exported on the
+   control itself, exactly like the wxDataViewCtrl round.  GetViewStart has two
+   shapes (the int* form and the wxPoint compatibility form), hence
+   GetViewStartPoint; SetScale already exists for the single-factor form, so
+   the two-axis form is SetScaleXY.  GetBufferBitmap exists only when
+   wxRICHTEXT_BUFFERED_PAINTING is 1 and answers null otherwise.
+   GetRTFValue asserts unless IsRTFSupported answers true.                    */
+TClassDefExtend(wxRichTextCtrl,
+                wxControl) void wxRichTextCtrl_CalcScrolledPosition(TSelf(wxRichTextCtrl) self,
+                                                                    int x, int y, TIntOut xx,
+                                                                    TIntOut yy);
+void wxRichTextCtrl_CalcUnscrolledPosition(TSelf(wxRichTextCtrl) self, int x, int y, TIntOut xx,
+                                           TIntOut yy);
+void wxRichTextCtrl_DisableAutoScrollOutside(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_DisableAutoscrollWithoutCapture(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_DisableKeyboardScrolling(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_EnableAutoscrollWithoutCapture(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_EnableScrolling(TSelf(wxRichTextCtrl) self, TBool x_scrolling,
+                                    TBool y_scrolling);
+int wxRichTextCtrl_GetScrollLines(TSelf(wxRichTextCtrl) self, int orient);
+int wxRichTextCtrl_GetScrollPageSize(TSelf(wxRichTextCtrl) self, int orient);
+void wxRichTextCtrl_GetScrollPixelsPerUnit(TSelf(wxRichTextCtrl) self, TIntOut pixelsPerUnitX,
+                                           TIntOut pixelsPerUnitY);
+TClassOwned(wxRect) wxRichTextCtrl_GetTargetRect(TSelf(wxRichTextCtrl) self);
+TClass(wxWindow) wxRichTextCtrl_GetTargetWindow(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_GetViewStart(TSelf(wxRichTextCtrl) self, TIntOut x, TIntOut y);
+TClassOwned(wxPoint) wxRichTextCtrl_GetViewStartPoint(TSelf(wxRichTextCtrl) self);
+TBool wxRichTextCtrl_IsAutoScrolling(TSelf(wxRichTextCtrl) self);
+TBool wxRichTextCtrl_IsScrollbarShown(TSelf(wxRichTextCtrl) self, int orient);
+void wxRichTextCtrl_Scroll(TSelf(wxRichTextCtrl) self, int x, int y);
+void wxRichTextCtrl_SetScaleXY(TSelf(wxRichTextCtrl) self, double xs, double ys);
+double wxRichTextCtrl_GetScaleX(TSelf(wxRichTextCtrl) self);
+double wxRichTextCtrl_GetScaleY(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_SetScrollPageSize(TSelf(wxRichTextCtrl) self, int orient, int pageSize);
+void wxRichTextCtrl_SetScrollRate(TSelf(wxRichTextCtrl) self, int xstep, int ystep);
+void wxRichTextCtrl_SetScrollbars(TSelf(wxRichTextCtrl) self, int pixelsPerUnitX,
+                                  int pixelsPerUnitY, int noUnitsX, int noUnitsY, int xPos,
+                                  int yPos, TBool noRefresh);
+void wxRichTextCtrl_StopAutoScrolling(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_AdjustScrollbars(TSelf(wxRichTextCtrl) self);
+// Borrowed reference to the off-screen buffer the control paints into.
+TClass(wxBitmap) wxRichTextCtrl_GetBufferBitmap(TSelf(wxRichTextCtrl) self);
+long wxRichTextCtrl_GetCaretPositionForDefaultStyle(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_SetCaretPositionForDefaultStyle(TSelf(wxRichTextCtrl) self, long pos);
+TBool wxRichTextCtrl_IsDefaultStyleShowing(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_EnableImages(TSelf(wxRichTextCtrl) self, TBool enable);
+TBool wxRichTextCtrl_GetImagesEnabled(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_EnableDelayedImageLoading(TSelf(wxRichTextCtrl) self, TBool enable);
+TBool wxRichTextCtrl_GetDelayedImageLoading(TSelf(wxRichTextCtrl) self);
+TBool wxRichTextCtrl_ProcessDelayedImageLoading(TSelf(wxRichTextCtrl) self, TBool refresh);
+void wxRichTextCtrl_RequestDelayedImageProcessing(TSelf(wxRichTextCtrl) self);
+TClass(wxRichTextLine)
+    wxRichTextCtrl_GetVisibleLineForCaretPosition(TSelf(wxRichTextCtrl) self, long caretPosition);
+void wxRichTextCtrl_MoveCaretBack(TSelf(wxRichTextCtrl) self, long oldPosition);
+void wxRichTextCtrl_MoveCaretForward(TSelf(wxRichTextCtrl) self, long oldPosition);
+TClassOwned(wxPoint) wxRichTextCtrl_PositionToCoords(TSelf(wxRichTextCtrl) self, long pos);
+void wxRichTextCtrl_Invalidate(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_SetModified(TSelf(wxRichTextCtrl) self, TBool modified);
+void wxRichTextCtrl_EmptyUndoBuffer(TSelf(wxRichTextCtrl) self);
+TBool wxRichTextCtrl_BeginBatchUndo(TSelf(wxRichTextCtrl) self, TClass(wxString) cmdName);
+TBool wxRichTextCtrl_EndBatchUndo(TSelf(wxRichTextCtrl) self);
+TBool wxRichTextCtrl_BatchingUndo(TSelf(wxRichTextCtrl) self);
+TBool wxRichTextCtrl_SuppressingUndo(TSelf(wxRichTextCtrl) self);
+// DeleteSelectedContent answers the caret position after the delete through
+// newPos, with -1 meaning "unchanged".
+TBool wxRichTextCtrl_DeleteSelectedContent(TSelf(wxRichTextCtrl) self, TLongOut newPos);
+TBool wxRichTextCtrl_ExtendSelection(TSelf(wxRichTextCtrl) self, long oldPosition, long newPosition,
+                                     int flags);
+TBool wxRichTextCtrl_KeyboardNavigate(TSelf(wxRichTextCtrl) self, int keyCode, int flags);
+TBool wxRichTextCtrl_IsRTFSupported(TSelf(wxRichTextCtrl) self);
+TString wxRichTextCtrl_GetRTFValue(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_SetRTFValue(TSelf(wxRichTextCtrl) self, TClass(wxString) value);
+int wxRichTextCtrl_GetLineHeight(TSelf(wxRichTextCtrl) self);
+void wxRichTextCtrl_SetLineHeight(TSelf(wxRichTextCtrl) self, int height);
+TClassOwned(wxCursor) wxRichTextCtrl_GetTextCursor(TSelf(wxRichTextCtrl) self);
+TClassOwned(wxCursor) wxRichTextCtrl_GetURLCursor(TSelf(wxRichTextCtrl) self);
+// The process-wide font-name cache the control builds while laying out.
+TClassOwned(wxArrayString) wxRichTextCtrl_GetAvailableFontNames();
+void wxRichTextCtrl_ClearAvailableFontNames();
+
+/* wxRichTextEvent -----------------------------------------------------------
+   Clone is the wxEvent virtual the event queue uses; the copy is a new heap
+   object (the same shape as wxDataViewEvent_Clone).  GetEventUserData and
+   GetPropagatedFrom are borrowed pointers.  The propagation bookkeeping
+   (ShouldPropagate, WasProcessed, ...) is excluded as internal in the ledger. */
+TClassDefExtend(wxRichTextEvent, wxNotifyEvent) TClassOwned(wxRichTextEvent)
+    wxRichTextEvent_Clone(TSelf(wxRichTextEvent) self);
+TClass(wxObject) wxRichTextEvent_GetEventUserData(TSelf(wxRichTextEvent) self);
+TClass(wxEvtHandler) wxRichTextEvent_GetPropagatedFrom(TSelf(wxRichTextEvent) self);
+int wxRichTextEvent_GetEventCategory(TSelf(wxRichTextEvent) self);
+
+/* wxRichTextStyleDefinition -------------------------------------------------
+   Clone is the pure virtual every concrete style definition implements; the
+   returned object is new and is released with its own _Delete.  One export on
+   the base covers the Character/Paragraph/List definitions through the model
+   chain, so the three derived blocks need no Clone of their own.            */
+TClassDefExtend(wxRichTextStyleDefinition, wxObject) TClassOwned(wxRichTextStyleDefinition)
+    wxRichTextStyleDefinition_Clone(TSelf(wxRichTextStyleDefinition) self);
+
+/* ========================================================================= */
+/* W3 richtext family (round 4b)                                             */
+/*                                                                           */
+/* The peripheral richtext surface: the table/cell/field/image node objects,  */
+/* the formatting and style-organiser dialogs, the XML and HTML file          */
+/* handlers, printing and the two style controls.  Round 4a wrapped the core  */
+/* object model; each block below re-opens one of the peripheral classes --    */
+/* kwxgen merges a class by name and appends the methods -- and adds only the */
+/* members the inventory still reported absent.  The bodies live in           */
+/* src/kwx_richtext_family.cpp.                                              */
+/*                                                                           */
+/* Shapes follow round 4a: a borrowed object is TClass, a caller-owned copy   */
+/* is TClassOwned, a string is a dup'ed UTF-8 TString freed with wxCFree, an  */
+/* enumeration crosses as int, and a by-value struct result is copied into a  */
+/* caller-owned object through a TClassRef out-parameter.  A static member    */
+/* takes no TSelf.                                                           */
+/*                                                                           */
+/* The wxWindow/wxObject plumbing every class inherits (RTTI, the refcount,   */
+/* the MSW window procedures, the constraint layout and the Do, WX and        */
+/* Handle override hooks) is ledgered per class in                            */
+/* include/gen/kwx_exclusions.tsv and is exported nowhere.                    */
+/* ========================================================================= */
+
+/* wxRichTextImage ----------------------------------------------------------- */
+/* An image node keeps two caches: the decoded wxBitmap and the encoded       */
+/* wxRichTextImageBlock.  ResetImageCache drops both so the next layout        */
+/* decodes the block again -- call it after SetImageCache/SetImageState        */
+/* replaced the picture.                                                      */
+TClassDefExtend(wxRichTextImage,
+                wxRichTextObject) void wxRichTextImage_ResetImageCache(TSelf(wxRichTextImage) self);
+
+/* wxRichTextHTMLHandler ----------------------------------------------------- */
+/* GetTemporaryImageLocations copies the file names the handler wrote for the  */
+/* images it externalised into a caller-created wxArrayString.  SetFileCounter */
+/* is the process-wide counter that numbers those files.                      */
+TClassDefExtend(
+    wxRichTextHTMLHandler,
+    wxRichTextFileHandler) void wxRichTextHTMLHandler_GetTemporaryImageLocations(TSelf(wxRichTextHTMLHandler)
+                                                                                     self,
+                                                                                 TClass(
+                                                                                     wxArrayString)
+                                                                                     locations);
+void wxRichTextHTMLHandler_SetFileCounter(int counter);
+
+/* wxRichTextXMLHandler ------------------------------------------------------ */
+/* The node-name map is process-wide: RegisterNodeName teaches the handler a   */
+/* custom element name and ClearNodeToClassMap drops the whole map.           */
+TClassDefExtend(wxRichTextXMLHandler,
+                wxRichTextFileHandler) void wxRichTextXMLHandler_ClearNodeToClassMap();
+void wxRichTextXMLHandler_RegisterNodeName(TClass(wxString) nodeName, TClass(wxString) className);
+
+/* wxRichTextFormattingDialog ------------------------------------------------- */
+/* The dialog's page bookkeeping (AddPageId, GetLastPage/SetLastPage,          */
+/* GetRestoreLastPage/SetRestoreLastPage), the wxWithImages surface it inherits */
+/* (GetImageCount, GetImageList, HasImages, TakeOwnership), the tooltip switch  */
+/* and the custom colour data the colour page shares with the colour dialog.    */
+/* GetColourData copies the dialog's wxColourData into a caller-owned object.   */
+TClassDefExtend(
+    wxRichTextFormattingDialog,
+    wxPropertySheetDialog) void wxRichTextFormattingDialog_AddPageId(TSelf(wxRichTextFormattingDialog)
+                                                                         self,
+                                                                     int id);
+void wxRichTextFormattingDialog_GetColourData(TClassRef(wxColourData) ref);
+int wxRichTextFormattingDialog_GetImageCount(TSelf(wxRichTextFormattingDialog) self);
+TClass(wxImageList) wxRichTextFormattingDialog_GetImageList(TSelf(wxRichTextFormattingDialog) self);
+int wxRichTextFormattingDialog_GetLastPage();
+int wxRichTextFormattingDialog_GetRestoreLastPage();
+TBool wxRichTextFormattingDialog_HasImages(TSelf(wxRichTextFormattingDialog) self);
+void wxRichTextFormattingDialog_SetLastPage(int lastPage);
+void wxRichTextFormattingDialog_SetRestoreLastPage(TBool restore);
+void wxRichTextFormattingDialog_SetShowToolTips(TBool show);
+TBool wxRichTextFormattingDialog_ShowToolTips();
+void wxRichTextFormattingDialog_TakeOwnership(TSelf(wxRichTextFormattingDialog) self);
+
+/* wxRichTextObjectPropertiesDialog ------------------------------------------ */
+/* Derives from wxRichTextFormattingDialog (wxRichTextObjectPropertiesDialog   */
+/* is the object-property page set), so it re-exports the same page, image and  */
+/* tooltip surface for its own class.                                          */
+TClassDefExtend(
+    wxRichTextObjectPropertiesDialog,
+    wxRichTextFormattingDialog) void wxRichTextObjectPropertiesDialog_AddPageId(TSelf(wxRichTextObjectPropertiesDialog)
+                                                                                    self,
+                                                                                int id);
+void wxRichTextObjectPropertiesDialog_GetColourData(TClassRef(wxColourData) ref);
+int wxRichTextObjectPropertiesDialog_GetImageCount(TSelf(wxRichTextObjectPropertiesDialog) self);
+TClass(wxImageList)
+    wxRichTextObjectPropertiesDialog_GetImageList(TSelf(wxRichTextObjectPropertiesDialog) self);
+int wxRichTextObjectPropertiesDialog_GetLastPage();
+int wxRichTextObjectPropertiesDialog_GetRestoreLastPage();
+TBool wxRichTextObjectPropertiesDialog_HasImages(TSelf(wxRichTextObjectPropertiesDialog) self);
+void wxRichTextObjectPropertiesDialog_SetLastPage(int lastPage);
+void wxRichTextObjectPropertiesDialog_SetRestoreLastPage(TBool restore);
+void wxRichTextObjectPropertiesDialog_SetShowToolTips(TBool show);
+TBool wxRichTextObjectPropertiesDialog_ShowToolTips();
+void wxRichTextObjectPropertiesDialog_TakeOwnership(TSelf(wxRichTextObjectPropertiesDialog) self);
+
+/* wxRichTextStyleOrganiserDialog -------------------------------------------- */
+/* The tooltip switch is the dialog's only static state a port owns; every     */
+/* other setting goes through the instance accessors already bound in         */
+/* src/wx_richtextdlg.cpp.                                                    */
+TClassDefExtend(wxRichTextStyleOrganiserDialog,
+                wxDialog) void wxRichTextStyleOrganiserDialog_SetShowToolTips(TBool show);
+TBool wxRichTextStyleOrganiserDialog_ShowToolTips();
+
+/* wxRichTextStyleComboCtrl -------------------------------------------------- */
+/* GetButton is the drop-down button wxComboCtrl owns; a port needs it to       */
+/* position the popup relative to the control.                                */
+TClassDefExtend(wxRichTextStyleComboCtrl, wxComboCtrl) TClass(wxWindow)
+    wxRichTextStyleComboCtrl_GetButton(TSelf(wxRichTextStyleComboCtrl) self);
+
+/* wxRichTextStyleListCtrl --------------------------------------------------- */
+/* StyleIndexToType maps the style-type choice index to the style type it       */
+/* selects; the enumeration crosses as int, exactly like GetStyleType.        */
+TClassDefExtend(wxRichTextStyleListCtrl, wxControl) int wxRichTextStyleListCtrl_StyleIndexToType(
+    TSelf(wxRichTextStyleListCtrl) self, int index);

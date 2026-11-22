@@ -435,6 +435,15 @@ int exp_wxEVT_WEBVIEW_CREATED();
 int exp_wxEVT_WEBVIEW_NEWWINDOW_FEATURES();
 int exp_wxEVT_WEBVIEW_PDF_SAVED();
 int exp_wxEVT_WEBVIEW_WINDOW_CLOSE_REQUESTED();
+int exp_wxEVT_BOOKCTRL_PAGE_CHANGED();
+int exp_wxEVT_COMMAND_MENU_SELECTED();
+// The widgets sample aliases this name to whichever book control the build uses
+// (wxEVT_TREEBOOK_PAGE_CHANGED or wxEVT_BOOKCTRL_PAGE_CHANGED); the accessor reports the
+// default book control's page-changed id.
+int exp_wxEVT_COMMAND_WIDGETS_PAGE_CHANGED();
+int exp_wxEVT_STYLUS_DOWN();
+int exp_wxEVT_STYLUS_UP();
+int exp_wxEVT_STYLUS_UPDATE();
 
 /*
  * Sample-defined event types.

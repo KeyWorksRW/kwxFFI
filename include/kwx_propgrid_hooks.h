@@ -80,10 +80,14 @@ void kwxPropertyGridPage_SetOnInit(TSelf(kwxPropertyGridPage) pObject, void* pFu
 void kwxPropertyGridPage_SetOnOnShow(TSelf(kwxPropertyGridPage) pObject, void* pFunction);
 
 // ---------------------------------------------------------------------------
-// wxPGTextCtrlEditor — parent-only block, so a binding can name the editor
-// base that kwxPGTextCtrlEditor extends.  It carries no functions of its own.
+// wxPGTextCtrlEditor — the base block every binding names.  The one callable
+// member is the wxWidgets OnEvent implementation (R5b, plan section 6.2); its
+// body uses a qualified call so the kwxPGTextCtrlEditor override is bypassed.
 // This block is last on purpose: clang-format folds a following declaration
 // into a bare TClassDefExtend line as a macro continuation.
 // ---------------------------------------------------------------------------
 
-TClassDefExtend(wxPGTextCtrlEditor, wxPGEditor)
+TClassDefExtend(wxPGTextCtrlEditor, wxPGEditor) TBool
+    wxPGTextCtrlEditor_OnEvent(TSelf(wxPGTextCtrlEditor) pObject, TClass(wxPropertyGrid) propGrid,
+                               TClass(wxPGProperty) property, TClass(wxWindow) primaryCtrl,
+                               TClass(wxEvent) event);
