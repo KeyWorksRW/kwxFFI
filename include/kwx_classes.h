@@ -4628,6 +4628,16 @@ TBool wxMessageDialog_SetYesNoLabels(TSelf(wxMessageDialog) pObject, TClass(wxSt
 TBool wxMessageDialog_SetYesNoCancelLabels(TSelf(wxMessageDialog) pObject, TClass(wxString) yes,
                                            TClass(wxString) no, TClass(wxString) cancel);
 TBool wxMessageDialog_SetHelpLabel(TSelf(wxMessageDialog) pObject, TClass(wxString) label);
+// ButtonLabel(int stockId): the C++ setters take either a stock id or a string. These
+// reproduce the exact translation wxWidgets performs (wxGetStockLabel(id, wxSTOCK_FOR_BUTTON)),
+// so a C++ call such as dlg.SetOKCancelLabels(wxID_COPY, wxID_OK) is expressible verbatim.
+// The string overloads above are unchanged.
+TBool wxMessageDialog_SetOKLabelId(TSelf(wxMessageDialog) pObject, int labelId);
+TBool wxMessageDialog_SetOKCancelLabelsId(TSelf(wxMessageDialog) pObject, int okId, int cancelId);
+TBool wxMessageDialog_SetYesNoLabelsId(TSelf(wxMessageDialog) pObject, int yesId, int noId);
+TBool wxMessageDialog_SetYesNoCancelLabelsId(TSelf(wxMessageDialog) pObject, int yesId, int noId,
+                                             int cancelId);
+TBool wxMessageDialog_SetHelpLabelId(TSelf(wxMessageDialog) pObject, int labelId);
 int kwxMessageBox(TClass(wxString) message, TClass(wxString) caption, int style,
                   TClass(wxWindow) parent, int x, int y);
 
@@ -5355,7 +5365,7 @@ EXPORT void wxPopupTransientWindow_SetOnOnDismiss(TSelf(wxPopupTransientWindow) 
 EXPORT TBool wxPopupTransientWindow_ProcessLeftDown(TSelf(wxPopupTransientWindow) pObject,
                                                     TClass(wxMouseEvent) event);
 
-TClassDefExtend(wxPopupWindow, wxWindow)
+TClassDefExtend(wxPopupWindow, wxNonOwnedWindow)
 
     TClassDefExtend(wxPostScriptDC, wxDC) TClass(wxPostScriptDC)
         wxPostScriptDC_Create(TClass(wxPrintData) data);
@@ -6090,8 +6100,8 @@ TClassDefExtend(wxRecordSet, wxObject)
 void wxRegion_Clear(TSelf(wxRegion) pObject);
 TBool wxRegion_ContainsPoint(TSelf(wxRegion) pObject, TPoint(x, y));
 TBool wxRegion_ContainsRect(TSelf(wxRegion) pObject, TRect(x, y, width, height));
-TClass(wxRegion) wxRegion_CreateDefault();
-TClass(wxRegion) wxRegion_CreateFromRect(TRect(x, y, width, height));
+TClassOwned(wxRegion) wxRegion_CreateDefault();
+TClassOwned(wxRegion) wxRegion_CreateFromRect(TRect(x, y, width, height));
 // wxRegion(bmp, transp, tolerance): the region covers every pixel that differs from `transp`.
 TClassOwned(wxRegion)
     wxRegion_CreateFromBitmap(TClass(wxBitmap) bmp, TClass(wxColour) transColour, int tolerance);
@@ -7200,7 +7210,12 @@ TClassDefExtend(wxToolBarBase, wxControl)
 
     TClassDefExtend(wxToolTip, wxObject)
 
-        TClassDefExtend(wxTopLevelWindow, wxWindow) TBool
+    // wxTopLevelWindowBase : public wxNonOwnedWindow : public wxNonOwnedWindowBase : public
+    // wxWindow (wx/toplevel.h:139, wx/msw/nonownedwnd.h:19, wx/nonownedwnd.h:24).  SetShape and
+    // SetPathShape are members of wxNonOwnedWindow, so every top-level class (wxFrame, wxDialog,
+    // wxMiniFrame, wxSplashScreen, wxPopupWindow) reaches them through this chain; never re-declare
+    // them per class.
+    TClassDefExtend(wxTopLevelWindow, wxNonOwnedWindow) TBool
     wxTopLevelWindow_EnableCloseButton(TSelf(wxTopLevelWindow) pObject, TBool enable);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void wxTopLevelWindow_CentreOnScreen(TSelf(wxTopLevelWindow) pObject, int dir);

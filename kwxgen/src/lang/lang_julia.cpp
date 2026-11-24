@@ -34,7 +34,8 @@ namespace fs = std::filesystem;
 // class listed here still gets a constructor when the C surface exports a Create* factory for it.
 static const std::unordered_set<std::string> kSkipStruct = { "wxObject",         "wxEvtHandler",
                                                              "wxWindow",         "wxControl",
-                                                             "wxTopLevelWindow", "wxSizer" };
+                                                             "wxNonOwnedWindow", "wxTopLevelWindow",
+                                                             "wxSizer" };
 
 // Classes excluded from idiomatic generation entirely.  Only the string helper type is
 // excluded, because core/strings.jl manages its lifecycle.
@@ -287,7 +288,8 @@ static std::string StripWxPrefix(const std::string& name)
 // every event class must be dispatchable as one: the wxEvent methods take ::wxEvent, so each event
 // struct's inheritance chain has to end at that same abstract type.
 static const std::unordered_set<std::string> kFixedAbstractRoots = {
-    "wxObject", "wxEvtHandler", "wxWindow", "wxControl", "wxTopLevelWindow", "wxSizer", "wxEvent"
+    "wxObject",         "wxEvtHandler",     "wxWindow", "wxControl",
+    "wxNonOwnedWindow", "wxTopLevelWindow", "wxSizer",  "wxEvent"
 };
 
 // A pointer whose declared type is one of the abstract roots has no constructible Julia struct:
@@ -1477,6 +1479,211 @@ void JuliaEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& outDir)
     std::println(stderr, "Julia: generated files in {}", outDir.string());
 }
 
+// -------------------------------------------------------------------------
+// App output - the application lifecycle and the wxClosure event bridge
+// -------------------------------------------------------------------------
+
+void JuliaEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
+                               const fs::path& app_dir)
+{
+    // Was hand-written as the event-bridge half of src/core/kwxapp.jl (the lifecycle half is
+    // emitted into wx_app_gen.jl by GenerateAppFile).  The emitted text is byte-identical to
+    // that range after the generation banner, so the two can be diffed.
+    static constexpr std::string_view kEventBridge =
+        R"JL(# ── Event bridge ─────────────────────────────────────────────────
+# kwxgen emits `wxClosure(fun, data)` and
+# `Base.bind(obj, first, last, type, closure)`.  The C++ side wraps the closure
+# in a wxCallback that owns it; Julia only has to keep the @cfunction pointer
+# reachable, which is what the generated `closures` field on each window is
+# for.
+
+"""
+    wx_connect!(window, event_type, handler; id=-1, last_id=id)
+    wx_connect!(handler, window, event_type; id=-1, last_id=id)
+
+Bind a Julia `handler(event::wxEvent)` to `event_type` on `window`.  Both
+argument orders are accepted so `wx_connect!(window, type) do event ... end`
+works.  Exceptions are caught and logged so they never cross into C++.
+"""
+function wx_connect!(window::wxWindow, event_type::Integer, handler::Function;
+                     id::Integer = -1, last_id::Integer = id)
+    function trampoline(::Ptr{Cvoid}, ::Ptr{Cvoid}, evt::Ptr{Cvoid})::Cvoid
+        try
+            # A null event is the wxClosure cleanup signal; there is no event
+            # to deliver and no Julia state to release.
+            evt == C_NULL || handler(wxEvent(evt))
+        catch e
+            @error "Exception in event handler" exception = (e, catch_backtrace())
+        end
+        return nothing
+    end
+
+    cfun = @cfunction($trampoline, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}))
+    closure = wxClosure(Base.unsafe_convert(Ptr{Cvoid}, cfun), C_NULL)
+    Base.bind(window, id, last_id, event_type, closure)
+
+    # wxWidgets keeps only the native closure alive; the Julia C function is
+    # invisible to it, so root it on the window for the rest of the run.
+    push!(window.closures, cfun)
+    return nothing
+end
+
+wx_connect!(handler::Function, window::wxWindow, event_type::Integer;
+            id::Integer = -1, last_id::Integer = id) =
+    wx_connect!(window, event_type, handler; id = id, last_id = last_id)
+
+"""
+    wx_disconnect!(window, event_type; id=-1, last_id=id) -> Bool
+
+Remove the handlers `wx_connect!` installed for this id range and event type.
+Returns `true` when at least one handler was removed.
+"""
+function wx_disconnect!(window::wxWindow, event_type::Integer;
+                        id::Integer = -1, last_id::Integer = id)
+    return unbind(window, id, last_id, event_type) > 0
+end
+)JL";
+
+    std::ignore = fs::create_directories(app_dir);
+
+    GenerateAppFile(app_dir);
+
+    const fs::path path = app_dir / "wx_events_gen.jl";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer, "#");
+    writer << kEventBridge;
+
+    std::println(stderr, "Julia app: wrote wx_app_gen.jl and wx_events_gen.jl in {}",
+                 app_dir.string());
+}
+
+// -------------------------------------------------------------------------
+// wx_app_gen.jl - the kwxApp lifecycle
+// -------------------------------------------------------------------------
+
+void JuliaEmitter::GenerateAppFile(const fs::path& app_dir)
+{
+    // Was the lifecycle half of the hand-written src/core/kwxapp.jl.  The event bridge that
+    // followed it is emitted into wx_events_gen.jl by GenerateApp instead: wx_connect! and
+    // wx_disconnect! are already defined there, and a second definition of the same method
+    // makes the module fail to precompile ("Method overwriting is not permitted during Module
+    // precompilation").  The emitted text is byte-identical to lines 1-92 of that file after
+    // the generation banner, so the two can be diffed.
+    static constexpr std::string_view kLifecycle =
+        R"JL(# Application layer for the GUI samples.
+#
+# kwxgen generates the complete widget surface into wx/: every class, its
+# constructor, its accessors, the sizer operations, the constants, and the
+# event primitives (`wxClosure` and `Base.bind`).  Samples call that surface
+# directly.
+#
+# The two things kwxgen cannot generate are the GUI application lifecycle and
+# the Julia callback trampoline.  Both are provided by src/cpp/kwxApp.cpp,
+# which is compiled into kwxFFI.dll (see CMakeLists.txt), so this file is the
+# only hand-written Julia that remains: the kwxApp_* declarations, the
+# run_app/exit_app helpers, and the event bridge that turns a Julia Function
+# into a generated wxClosure.
+
+using ..KwxFFI: libkwxFFI
+
+# ── kwxApp lifecycle (src/cpp/kwxApp.cpp) ─────────────────────────
+function kwxapp_initialize()
+    ccall((:kwxApp_Initialize, libkwxFFI), Cint,
+          (Cint, Ptr{Ptr{Cchar}}), 0, C_NULL)
+end
+
+function kwxapp_mainloop()
+    ccall((:kwxApp_MainLoop, libkwxFFI), Cint, ())
+end
+
+function kwxapp_exit()
+    ccall((:kwxApp_ExitMainLoop, libkwxFFI), Cvoid, ())
+end
+
+function kwxapp_shutdown()
+    ccall((:kwxApp_Shutdown, libkwxFFI), Cvoid, ())
+end
+
+# ── kwxApp configuration ─────────────────────────────────────────
+function kwxapp_setappname(name::String)
+    ccall((:kwxApp_SetAppName, libkwxFFI), Cvoid, (Cstring,), name)
+end
+
+function kwxapp_settopwindow(window::Ptr{Cvoid})
+    ccall((:kwxApp_SetTopWindow, libkwxFFI), Cvoid, (Ptr{Cvoid},), window)
+end
+
+function kwxapp_setexitonframedelete(flag::Bool)
+    ccall((:kwxApp_SetExitOnFrameDelete, libkwxFFI), Cint, (Cint,), Cint(flag))
+end
+
+function kwxapp_initallimagehandlers()
+    ccall((:kwxApp_InitAllImageHandlers, libkwxFFI), Cvoid, ())
+end
+
+# ── Application entry point ──────────────────────────────────────
+"""
+    run_app(setup::Function; app_name::String="wxApp")
+
+Initialize wxWidgets, call `setup()` (where the windows are created), then
+enter the event loop.  `run_app` owns initialisation, the loop, and shutdown;
+never call the loop functions yourself.
+"""
+function run_app(setup::Function; app_name::String="wxApp")
+    result = kwxapp_initialize()
+    result == 0 && error("Failed to initialize wxWidgets")
+
+    kwxapp_setappname(app_name)
+    kwxapp_initallimagehandlers()
+
+    setup()
+
+    return kwxapp_mainloop()
+end
+
+"""
+    exit_app()
+
+Signal the event loop to exit.
+"""
+exit_app() = kwxapp_exit()
+
+"""
+    set_top_window(window)
+
+Set the top-level window.  The event loop exits when this window closes.
+"""
+set_top_window(window) = kwxapp_settopwindow(window.ptr)
+
+"""
+    set_exit_on_frame_delete(flag::Bool)
+
+Control whether the app exits when the top window is deleted.  Default is true.
+"""
+set_exit_on_frame_delete(flag::Bool) = kwxapp_setexitonframedelete(flag)
+
+)JL";
+
+    std::ignore = fs::create_directories(app_dir);
+
+    const fs::path path = app_dir / "wx_app_gen.jl";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer, "#");
+    writer << kLifecycle;
+}
+
 // The generation sequence without the summary line, so VerifyUiDescriptor can rebuild the tree
 // from the model the descriptor was built from.
 void JuliaEmitter::GenerateInto(const ParsedFFI& parsed_ffi, const fs::path& outDir)
@@ -1527,7 +1734,8 @@ void JuliaEmitter::GenerateTypePreamble(const ParsedFFI& parsed_ffi, const fs::p
     output << "    abstract type wxEvtHandler <: wxObject end\n";
     output << "    abstract type wxWindow <: wxEvtHandler end\n";
     output << "    abstract type wxControl <: wxWindow end\n";
-    output << "    abstract type wxTopLevelWindow <: wxWindow end\n";
+    output << "    abstract type wxNonOwnedWindow <: wxWindow end\n";
+    output << "    abstract type wxTopLevelWindow <: wxNonOwnedWindow end\n";
     output << "    abstract type wxSizer <: wxObject end\n";
     output << "    abstract type wxEvent <: wxObject end\n";
     // Inside the guard: at top level a second include redefined this method (see the note below).
@@ -3602,12 +3810,17 @@ UiDescriptor JuliaEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
         JuliaUiRoleCallable(parsed_ffi, "wxStdDialogButtonSizer", "Realize", {});
 
     // ---- app ----
-    // The entry point and the top-window setter live in the hand-written WxWidgets package
-    // (src/widgets/app.jl); the generated tree carries neither.
+    // GenerateApp emits the lifecycle as wx_app_gen.jl, so both the entry point and the
+    // top-window setter name symbols that file declares.
     descriptor.app.entry = "run_app";
     descriptor.app.entry_signature = "run_app(setup::Function; app_name::String=\"wxApp\")";
-    descriptor.app.set_top_window = JuliaUiUnsupported("hand_maintained");
-    descriptor.app.emit_entry = false;
+
+    UiCallable set_top_window;
+    set_top_window.symbol = "kwxapp_settopwindow";
+    set_top_window.params = { UiParam { .name = "window", .type = "Ptr{Cvoid}" } };
+    set_top_window.idiom = "procedure";
+    descriptor.app.set_top_window = set_top_window;
+    descriptor.app.emit_entry = true;
 
     return descriptor;
 }
@@ -3622,6 +3835,9 @@ std::vector<std::string> JuliaEmitter::VerifyUiDescriptor(const UiDescriptor& de
     }
 
     GenerateInto(*m_ui_model, generated_dir);
+    // app.set_top_window names a symbol from the app layer, which GenerateInto does not write,
+    // so emit that layer here too and let the scan below see its declarations.
+    GenerateAppFile(generated_dir);
 
     // symbol -> every arity the generated tree declares it with.  Any declaration of the symbol
     // with the expected arity is accepted, because a Julia generic function has one method per

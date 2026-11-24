@@ -15,6 +15,7 @@ class LuaJITEmitter : public LanguageEmitter
 {
 public:
     void Generate(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir) override;
+    void GenerateApp(const ParsedFFI& parsed_ffi, const std::filesystem::path& app_dir) override;
     VerifyResult Verify(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir) override;
     [[nodiscard]] std::string_view Name() const override { return "lua"; }
     [[nodiscard]] CoverageInfo Coverage(const ParsedFFI& ffi_data) const override;
@@ -36,6 +37,9 @@ private:
     static void GenerateFreeFunctions(const ParsedFFI& ffi_data,
                                       const std::filesystem::path& out_dir);
     static void GenerateInit(const std::filesystem::path& out_dir, const std::string& lib_name);
+
+    // App-surface output: app.lua, the wx.App wrapper over the host's kwxApp_* functions.
+    static void GenerateAppFile(const std::filesystem::path& app_dir);
 
     // Idiomatic layer: per-class Lua modules with metatables and method wrappers
     static void GenerateHelpers(const std::filesystem::path& out_dir);

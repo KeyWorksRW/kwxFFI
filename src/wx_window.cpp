@@ -1429,6 +1429,16 @@ extern "C"
         return ((wxWindow*) pObject)->IsTransparentBackgroundSupported((wxString*) reason);
     }
 
+    EXPORT char* wxWindow_GetTransparentBackgroundReason(void* pObject)
+    {
+        // The reason is only filled when the answer is false, and the query has no side
+        // effect, so repeating it here is safe; the boolean itself is reported by
+        // wxWindow_IsTransparentBackgroundSupported().
+        wxString reason;
+        ((wxWindow*) pObject)->IsTransparentBackgroundSupported(&reason);
+        return ::wxStrdup(reason.utf8_str());
+    }
+
     EXPORT void wxWindow_PostSizeEvent(void* pObject)
     {
         ((wxWindow*) pObject)->PostSizeEvent();

@@ -97,26 +97,14 @@ static std::string GoFileName(const std::string& class_name)
     return ToLower(stripped) + "_gen.go";
 }
 
-// Classes already hand-defined in the Go module (wx/types.go).  Generating them
-// would redeclare the type, so they are skipped.
-//
-// These are consumer-provided: the Go module supplies them, so the coverage report
-// counts them as covered rather than missing.  The C accessors the module calls
+// Classes whose Go value types GenerateApp emits into wx/types.go.  No <class>_gen.go wrapper
+// is emitted for them, because that file would redeclare the type (a point_gen.go would define
+// Point a second time and break the package).  The C accessors the module calls
 // (wxSize_GetWidth and friends) still come from the generated glue.
-static const std::unordered_set<std::string> kHandMaintainedClasses = {
+static const std::unordered_set<std::string> kAppValueClasses = {
     "wxPoint",
     "wxSize",
     "wxRect",
-};
-
-// Package-level functions already hand-defined in the Go module (wx/app.go).
-// A generated free function with one of these names would be a redeclaration, so they
-// are skipped.  They are consumer-provided and count as covered in the coverage report.
-static const std::unordered_set<std::string> kHandMaintainedFreeFunctions = {
-    "Bell",
-    "InitAllImageHandlers",
-    "SafeYield",
-    "Yield",
 };
 
 [[nodiscard]] static bool IsFixedGoGeneratedFile(const std::string& filename)
@@ -1867,7 +1855,7 @@ static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl
     for (const auto& class_decl: parsed_ffi.classes)
     {
         if (wrapped_classes.contains(class_decl.name) &&
-            !kHandMaintainedClasses.contains(class_decl.name))
+            !kAppValueClasses.contains(class_decl.name))
         {
             names.insert(StripPrefix(class_decl.name));
         }
@@ -1885,8 +1873,7 @@ struct GoFreeFunction
 // Canonical package-level free functions for the Go backend.
 //
 // The same C function can be reached through more than one header (wxBell from
-// kwx_constants.h and kwxBell from kwx_classes_sync.h), and some names are already
-// defined by hand-written files in the Go module.  Emitting one Go function per Go
+// kwx_constants.h and kwxBell from kwx_classes_sync.h).  Emitting one Go function per Go
 // identifier here keeps functions_gen.go and the cgo glue consistent; a free
 // function that would collide with a class type is suffixed with "Func".
 [[nodiscard]] static std::vector<GoFreeFunction> CollectFreeFunctions(const ParsedFFI& parsed_ffi)
@@ -1901,10 +1888,6 @@ struct GoFreeFunction
             continue;
         }
         std::string go_name = GoFreeFunctionName(func);
-        if (kHandMaintainedFreeFunctions.contains(go_name))
-        {
-            continue;
-        }
         if (class_names.contains(go_name))
         {
             go_name += "Func";
@@ -2068,35 +2051,35 @@ CoverageInfo GoEmitter::Coverage(const ParsedFFI& parsed_ffi) const
         class_index.emplace(class_decl.name, &class_decl);
     }
 
-    // wxPoint/wxSize/wxRect are hand-defined value types in the Go module (wx/types.go),
-    // which also drives the native accessors through the generated glue (sizeFromPtr and
-    // friends).  They are consumer-provided, so they are reported as covered rather than
-    // missing, and their model methods are counted as supplied by the consumer.
-    for (const std::string& maintained: kHandMaintainedClasses)
+    // wxPoint/wxSize/wxRect have no class file: GenerateApp writes their Go value types into
+    // wx/types.go, and the generated glue supplies the raw accessors their converters call.
+    // They are reported as supplied outside the class files (consumer_provided_classes), which
+    // is what stops the sample gate from asserting a generated constructor such as NewPoint.
+    for (const std::string& value_class: kAppValueClasses)
     {
-        report.consumer_provided_classes.push_back(maintained);
-        const std::unordered_map<std::string, const ClassInfo*>::const_iterator maintained_iter =
-            class_index.find(maintained);
-        if (maintained_iter == class_index.end())
+        report.consumer_provided_classes.push_back(value_class);
+        const std::unordered_map<std::string, const ClassInfo*>::const_iterator value_iter =
+            class_index.find(value_class);
+        if (value_iter == class_index.end())
         {
             continue;
         }
-        size_t maintained_count = 0;
-        for (const auto& func: maintained_iter->second->methods)
+        std::size_t value_method_count = 0;
+        for (const auto& func: value_iter->second->methods)
         {
             if (IsValidFunction(func))
             {
-                ++maintained_count;
+                ++value_method_count;
             }
         }
-        report.method_counts_by_class[maintained] = maintained_count;
+        report.method_counts_by_class[value_class] = value_method_count;
     }
 
     for (const auto& class_decl: parsed_ffi.classes)
     {
-        if (kHandMaintainedClasses.contains(class_decl.name))
+        if (kAppValueClasses.contains(class_decl.name))
         {
-            continue;  // already reported as consumer-provided
+            continue;  // reported above as supplied outside the class files
         }
         if (!ShouldWrapClass(class_decl, parsed_ffi))
         {
@@ -2123,22 +2106,21 @@ CoverageInfo GoEmitter::Coverage(const ParsedFFI& parsed_ffi) const
 constexpr std::string_view kGoPointerAccessor = "Ptr";
 
 // The idiomatic Go event handler type.  GenerateEvents emits the EVT_* constants; the handler
-// type itself is hand-maintained in wx/event.go.
+// type itself is generated app output in wx/event.go.
 constexpr std::string_view kGoEventHandlerType = "EventHandler";
 
-// The event surface is hand-maintained in wx/event.go:
+// The event surface is generated app output (wx/event.go):
 //
 //     func (o *EvtHandler) Bind(evtType int, fn EventHandler)
 //     func (o *EvtHandler) BindId(evtType int, id int, fn EventHandler)
 //
-// No model declaration describes either call, so the descriptor spells them out here and marks
-// them `hand_maintained` -- VerifyUiDescriptor does not look for them in the generated tree.
+// No model declaration describes either call, so the descriptor spells them out here, and
+// VerifyUiDescriptor checks them against the arities registered for that app-output file.
 [[nodiscard]] static UiCallable GoUiBindCallable(bool by_id)
 {
     UiCallable callable;
     callable.symbol = by_id ? "BindId" : "Bind";
     callable.idiom = "method-on-self";
-    callable.reason = "hand_maintained";
     callable.params.push_back(UiParam { .name = "evtType", .type = "int" });
     if (by_id)
     {
@@ -2318,8 +2300,8 @@ constexpr std::string_view kGoEventHandlerType = "EventHandler";
     {
         return { "CreateFromBase64" };
     }
-    // bind/bind_id are hand-maintained in wx/event.go (GoBindCallable); they have no model
-    // declaration to resolve.
+    // bind/bind_id are generated app output in wx/event.go (GoUiBindCallable); they have no
+    // model declaration to resolve.
     return {};
 }
 
@@ -2514,7 +2496,7 @@ UiDescriptor GoEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
     descriptor.naming["constant"] =
         "package-level var in constants_gen.go, e.g. ID_ANY = cgo_expwxID_ANY()";
     descriptor.naming["module"] = "Go package wx (package wx)";
-    descriptor.naming["event_bind"] = "Bind (hand-maintained wx/event.go)";
+    descriptor.naming["event_bind"] = "Bind (generated app output, wx/event.go)";
     // Generated parameter types name wrapper objects; a wrapper becomes the handle the wrapper
     // function expects through its pointer accessor (BaseObject.Ptr, helpers_gen.go).
     descriptor.naming["pointer_accessor"] = "." + std::string(kGoPointerAccessor) + "()";
@@ -2794,14 +2776,15 @@ UiDescriptor GoEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
     MarkUiUnavailable(descriptor.std_buttons.realize, "no_method");
 
     // ---- app ----
-    // The application entry point and SetTopWindow are hand-maintained in wx/app.go; the
-    // emitter produces neither, so the descriptor records that instead of naming a symbol
-    // the generated output does not contain.
+    // GenerateAppFile emits both Run and SetTopWindow into wx/app.go, so the descriptor names
+    // the symbols the generated output really contains.
     descriptor.app.entry = "Run";
     descriptor.app.entry_signature = "func Run(onInit func() bool)";
-    descriptor.app.set_top_window = UiCallable {};
-    MarkUiUnavailable(descriptor.app.set_top_window, "hand_maintained");
-    descriptor.app.emit_entry = false;
+    descriptor.app.set_top_window.symbol = "SetTopWindow";
+    descriptor.app.set_top_window.idiom = "procedure";
+    descriptor.app.set_top_window.params.push_back(
+        UiParam { .name = "win", .type = "unsafe.Pointer" });
+    descriptor.app.emit_entry = true;
 
     return descriptor;
 }
@@ -3005,16 +2988,23 @@ std::vector<std::string> GoEmitter::VerifyUiDescriptor(const UiDescriptor& descr
     std::vector<std::pair<std::string, const UiCallable*>> callables;
     CollectUiDescriptorCallables(descriptor, callables);
 
+    // The event-connection and app-lifecycle surface is generated app output (wx/event.go,
+    // wx/app.go), which the API-tree scan above never sees, so its emitted arities are
+    // registered here.  A symbol present in neither the scan nor this table is still a
+    // mismatch; this is not a general "unknown symbol passes" escape.
+    static const std::vector<std::pair<std::string_view, std::size_t>> APP_OUTPUT_ARITIES = {
+        { "Bind", 2 },        { "BindId", 3 },        { "Unbind", 1 },       { "UnbindId", 2 },
+        { "BindIdRange", 4 }, { "UnbindIdRange", 3 }, { "SetTopWindow", 1 },
+    };
+    for (const auto& [symbol_name, arity]: APP_OUTPUT_ARITIES)
+    {
+        arities[std::string(symbol_name)].insert(arity);
+    }
+
     std::vector<std::string> mismatches;
     for (const auto& [label, callable]: callables)
     {
         if (callable->symbol.empty())
-        {
-            continue;
-        }
-        // A hand-maintained callable (wx/event.go's Bind/BindId) has no generated
-        // declaration to match against; the reason code records why.
-        if (callable->reason.has_value() && callable->reason.value() == "hand_maintained")
         {
             continue;
         }
@@ -3049,6 +3039,429 @@ void GoEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
 
     std::println(stderr, "Go: checked {:L} files in {}", kFixedFileCount + class_file_count,
                  out_dir.string());
+}
+
+// -------------------------------------------------------------------------
+// App output — independently selectable from the API tree
+// -------------------------------------------------------------------------
+
+void GoEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi, const fs::path& app_dir)
+{
+    std::ignore = fs::create_directories(app_dir);
+
+    GenerateAppFile(app_dir);
+    GenerateXpmFile(app_dir);
+    GenerateTypesFile(app_dir);
+    GenerateEventFile(app_dir);
+
+    std::println(stderr, "Go app: checked app.go, xpm.go, types.go, event.go in {}",
+                 app_dir.string());
+}
+
+// -------------------------------------------------------------------------
+// app.go — Run, ExitMainLoop and the app-wide accessors
+// -------------------------------------------------------------------------
+
+void GoEmitter::GenerateAppFile(const fs::path& out_dir)
+{
+    // Was hand-written as wx/app.go, in the same way xpm.go was hand-written runtime.  The
+    // four helpers that duplicate wxBell/wxYield/wxSafeYield/wxInitAllImageHandlers are NOT
+    // emitted here: functions_gen.go generates them from the model.  SafeYield therefore
+    // changes from (unsafe.Pointer) bool to the generated free-function shape, an intentional
+    // downstream API change for the Phase 8 cutover.
+    static constexpr std::string_view kAppLifecycle =
+        R"GO(// Package wx — app lifecycle wrappers for kwxGO.
+//
+// Calls kwxApp_* functions compiled into libkwxGO.a (src/kwxApp.cpp).
+package wx
+
+/*
+#include <stdlib.h>
+
+extern int  kwxApp_Initialize(int argc, char **argv);
+extern int  kwxApp_MainLoop(void);
+extern void kwxApp_ExitMainLoop(void);
+extern void kwxApp_Shutdown(void);
+extern void kwxApp_SetAppName(const char *name);
+extern const char *kwxApp_GetAppName(void);
+extern void kwxApp_SetVendorName(const char *name);
+extern void kwxApp_SetTopWindow(void *window);
+extern void *kwxApp_GetTopWindow(void);
+extern void kwxApp_SetExitOnFrameDelete(int flag);
+*/
+import "C"
+import (
+	"runtime"
+	"unsafe"
+)
+
+// Run initialises wxWidgets, calls onInit (which should create the top-level
+// frame and return true), then blocks in the wx main event loop.
+// It is the idiomatic entry point for a kwxGO application.
+func Run(onInit func() bool) {
+	// wxWidgets requires every GUI call to happen on the OS thread that
+	// initialised the toolkit (wxThread::IsMain()). Between cgo calls the Go
+	// scheduler is free to move the main goroutine to another thread, which
+	// makes wx assert ("only main thread may call
+	// wxMutexGuiLeaveOrEnter()") or hang before the first window appears.
+	// Pin the goroutine for the whole lifetime of the event loop.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	// Bootstrap wx with no real argc/argv — kwxApp_Initialize accepts 0/nil.
+	if C.kwxApp_Initialize(0, nil) == 0 {
+		panic("kwxGO: kwxApp_Initialize failed")
+	}
+	// Register the global Go event callback so Bind/BindId work.
+	initEventCallback()
+
+	if onInit != nil && !onInit() {
+		C.kwxApp_Shutdown()
+		return
+	}
+	C.kwxApp_MainLoop()
+	clearEventCallback() // Stop dispatching events before cleanup
+	C.kwxApp_Shutdown()
+}
+
+// ExitMainLoop exits the wx event loop. Call from an event handler to quit.
+func ExitMainLoop() { C.kwxApp_ExitMainLoop() }
+
+// SetAppName sets the application name (used in dialogs, config files, etc.).
+func SetAppName(name string) {
+	cs := C.CString(name)
+	defer C.free(unsafe.Pointer(cs))
+	C.kwxApp_SetAppName(cs)
+}
+
+// GetAppName returns the current application name.
+func GetAppName() string { return C.GoString(C.kwxApp_GetAppName()) }
+
+// SetVendorName sets the vendor / organisation name.
+func SetVendorName(name string) {
+	cs := C.CString(name)
+	defer C.free(unsafe.Pointer(cs))
+	C.kwxApp_SetVendorName(cs)
+}
+
+// SetTopWindow tells wx which window is the "main" window.
+// Pass frame.Ptr() as the argument.
+func SetTopWindow(win unsafe.Pointer) { C.kwxApp_SetTopWindow(win) }
+
+// GetTopWindow returns the top-level window pointer set via SetTopWindow.
+func GetTopWindow() unsafe.Pointer { return C.kwxApp_GetTopWindow() }
+
+// SetExitOnFrameDelete controls whether the app exits when the last frame
+// is deleted (default: true).
+func SetExitOnFrameDelete(exit bool) {
+	flag := 0
+	if exit {
+		flag = 1
+	}
+	C.kwxApp_SetExitOnFrameDelete(C.int(flag))
+}
+)GO";
+
+    const fs::path path = out_dir / "app.go";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer);
+    writer << kAppLifecycle;
+}
+
+// -------------------------------------------------------------------------
+// xpm.go — NewIconFromXPM, the line-array to wxIcon helper
+// -------------------------------------------------------------------------
+
+void GoEmitter::GenerateXpmFile(const fs::path& out_dir)
+{
+    // Was hand-written as wx/xpm.go.  The emitted text is byte-identical to it
+    // after the generation banner, so the two can be diffed directly.
+    static constexpr std::string_view kXpmHelper = R"GO(package wx
+
+import (
+	"runtime"
+	"unsafe"
+)
+
+// NewIconFromXPM creates a wxIcon from XPM data, given as the lines of an .xpm
+// file (no terminating NULL entry needed). The lines are copied into a single
+// NUL-terminated blob plus a NULL-terminated pointer table that is valid for the
+// duration of the native call; wxWidgets copies the pixels.
+func NewIconFromXPM(lines []string) *Icon {
+	if len(lines) == 0 {
+		return nil
+	}
+
+	total := 0
+	for _, line := range lines {
+		total += len(line) + 1
+	}
+
+	blob := make([]byte, 0, total)
+	offsets := make([]int, len(lines))
+	for i, line := range lines {
+		offsets[i] = len(blob)
+		blob = append(blob, line...)
+		blob = append(blob, 0)
+	}
+
+	// NULL-terminated table of C string pointers, holding no Go pointers
+	// (a []uintptr is safe to hand to cgo, unlike a []*byte).
+	table := make([]uintptr, len(lines)+1)
+	for i, offset := range offsets {
+		table[i] = uintptr(unsafe.Pointer(&blob[offset]))
+	}
+
+	icon := NewIconFromXPMData(unsafe.Pointer(&table[0]))
+
+	runtime.KeepAlive(blob)
+	runtime.KeepAlive(table)
+
+	return icon
+}
+)GO";
+
+    const fs::path path = out_dir / "xpm.go";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer);
+    writer << kXpmHelper;
+}
+
+// -------------------------------------------------------------------------
+// types.go — the Go value types for wxPoint/wxSize/wxRect
+// -------------------------------------------------------------------------
+
+void GoEmitter::GenerateTypesFile(const fs::path& out_dir)
+{
+    // Was hand-written as wx/types.go.  The emitted text is byte-identical to it after the
+    // generation banner, so the two can be diffed directly.
+    static constexpr std::string_view kValueTypes = R"GO(package wx
+
+import "unsafe"
+
+// Size is a wxSize value: a width and a height, in pixels.
+type Size struct {
+	Width  int
+	Height int
+}
+
+// Point is a wxPoint value: a position in device coordinates.
+type Point struct {
+	X int
+	Y int
+}
+
+// Rect is a wxRect value: the position and size of a rectangle.
+type Rect struct {
+	X      int
+	Y      int
+	Width  int
+	Height int
+}
+
+// sizeFromPtr converts a heap-allocated wxSize returned by the C layer into a
+// Size value and releases the native object.
+func sizeFromPtr(ptr unsafe.Pointer) Size {
+	if ptr == nil {
+		return Size{}
+	}
+	size := Size{Width: cgo_wxSize_GetWidth(ptr), Height: cgo_wxSize_GetHeight(ptr)}
+	cgo_wxSize_Delete(ptr)
+	return size
+}
+
+// pointFromPtr converts a heap-allocated wxPoint returned by the C layer into a
+// Point value and releases the native object.
+func pointFromPtr(ptr unsafe.Pointer) Point {
+	if ptr == nil {
+		return Point{}
+	}
+	point := Point{X: cgo_wxPoint_GetX(ptr), Y: cgo_wxPoint_GetY(ptr)}
+	cgo_wxPoint_Delete(ptr)
+	return point
+}
+
+// RectApply writes r into a borrowed native wxRect* (e.g. the pointer an
+// AccGetLocationFunc callback receives). It does not allocate or free anything.
+func RectApply(ptr unsafe.Pointer, r Rect) {
+	if ptr == nil {
+		return
+	}
+	cgo_wxRect_SetX(ptr, r.X)
+	cgo_wxRect_SetY(ptr, r.Y)
+	cgo_wxRect_SetWidth(ptr, r.Width)
+	cgo_wxRect_SetHeight(ptr, r.Height)
+}
+
+// rectFromPtr converts a heap-allocated wxRect returned by the C layer into a
+// Rect value and releases the native object.
+func rectFromPtr(ptr unsafe.Pointer) Rect {
+	if ptr == nil {
+		return Rect{}
+	}
+	rect := Rect{X: cgo_wxRect_GetX(ptr), Y: cgo_wxRect_GetY(ptr),
+		Width: cgo_wxRect_GetWidth(ptr), Height: cgo_wxRect_GetHeight(ptr)}
+	cgo_wxRect_Delete(ptr)
+	return rect
+}
+)GO";
+
+    const fs::path path = out_dir / "types.go";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer);
+    writer << kValueTypes;
+}
+
+// -------------------------------------------------------------------------
+// event.go — the event-connection surface (Bind/Unbind and the C dispatcher)
+// -------------------------------------------------------------------------
+
+void GoEmitter::GenerateEventFile(const fs::path& out_dir)
+{
+    // Was hand-written as wx/event.go.  The import "C" preamble is part of the file, so the
+    // emitted text is byte-identical to it after the generation banner.
+    static constexpr std::string_view kEventSurface = R"GO(// Package wx — event binding for kwxGO.
+//
+// Bridges Go closures to the wxWidgets event system via the C callback
+// mechanism in src/go_events.cpp.
+//
+// Flow:
+//  1. Run() calls initEventCallback() which registers goEventDispatch
+//     as the global C event callback via kwxGO_SetEventCallback.
+//  2. Bind/BindId stores the Go handler in handlerRegistry keyed by a
+//     runtime/cgo.Handle, then calls kwxGO_Connect with the handle value.
+//  3. When an event fires, C calls goEventDispatch(fun, data, evt).
+//     We recover the handle from data and call the stored Go closure.
+package wx
+
+/*
+#include <stdint.h>
+
+// Callback type and registration (src/go_events.cpp)
+typedef void (*GoEventCallbackFunc)(void*, void*, void*);
+extern void kwxGO_SetEventCallback(GoEventCallbackFunc callback);
+extern int  kwxGO_Connect(void *obj, int first, int last, int type, void *data);
+extern int  kwxGO_Disconnect(void *obj, int first, int last, int type);
+
+// Forward-declare the Go-exported dispatcher with matching export attributes
+// so CGo's generated redeclaration in _cgo_export.c is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void goEventDispatch(void *fun, void *data, void *evt);
+#else
+extern void __attribute__((visibility("default"))) goEventDispatch(void *fun, void *data, void *evt);
+#endif
+
+// C-level trampoline so Go code never needs to form C.goEventDispatch.
+static void initGoEventCallback(void) {
+    kwxGO_SetEventCallback(goEventDispatch);
+}
+
+// Clear the callback so no events dispatch into Go during shutdown.
+static void clearGoEventCallback(void) {
+    kwxGO_SetEventCallback(NULL);
+}
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"unsafe"
+)
+
+// EventHandler is the Go callback signature for wx events.
+// The *Event is only valid for the duration of the handler call.
+type EventHandler func(evt *Event)
+
+// initEventCallback registers goEventDispatch with the C layer.
+// Called once by Run() before the event loop starts.
+func initEventCallback() {
+	C.initGoEventCallback()
+}
+
+// clearEventCallback removes the Go dispatch function so no events
+// are routed into Go during wxWidgets shutdown / cleanup.
+func clearEventCallback() {
+	C.clearGoEventCallback()
+}
+
+//export goEventDispatch
+func goEventDispatch(_ unsafe.Pointer, data unsafe.Pointer, evt unsafe.Pointer) {
+	h := cgo.Handle(uintptr(data))
+	if fn, ok := h.Value().(EventHandler); ok {
+		// Event embeds the wrapped wxEvent chain, not BaseObject directly, so set
+		// the pointer through the promoted SetPtr method.
+		goEvt := &Event{}
+		goEvt.SetPtr(evt)
+		fn(goEvt)
+	}
+}
+
+// Bind connects a Go handler to an event type on this window/control.
+// The handler fires whenever an event of the given type originates from
+// this object (any ID).
+func (o *EvtHandler) Bind(evtType int, fn EventHandler) {
+	h := cgo.NewHandle(fn)
+	C.kwxGO_Connect(o.Ptr(), -1, -1, C.int(evtType), unsafe.Pointer(uintptr(h)))
+}
+
+// BindId connects a Go handler to an event type for a specific command ID.
+// Used for menu items, buttons with known IDs, etc.
+func (o *EvtHandler) BindId(evtType int, id int, fn EventHandler) {
+	h := cgo.NewHandle(fn)
+	C.kwxGO_Connect(o.Ptr(), C.int(id), C.int(id), C.int(evtType), unsafe.Pointer(uintptr(h)))
+}
+
+// BindIdRange connects a Go handler to evtType for every command id in
+// [first, last] inclusive. This is the Go equivalent of EVT_MENU_RANGE and
+// EVT_UPDATE_UI_RANGE.
+func (o *EvtHandler) BindIdRange(evtType int, first int, last int, fn EventHandler) {
+	h := cgo.NewHandle(fn)
+	C.kwxGO_Connect(o.Ptr(), C.int(first), C.int(last), C.int(evtType), unsafe.Pointer(uintptr(h)))
+}
+
+// Unbind disconnects all handlers for the given event type on this object.
+func (o *EvtHandler) Unbind(evtType int) {
+	C.kwxGO_Disconnect(o.Ptr(), -1, -1, C.int(evtType))
+}
+
+// UnbindId disconnects all handlers for the given event type and ID.
+func (o *EvtHandler) UnbindId(evtType int, id int) {
+	C.kwxGO_Disconnect(o.Ptr(), C.int(id), C.int(id), C.int(evtType))
+}
+
+// UnbindIdRange disconnects all handlers for the given event type and id range.
+func (o *EvtHandler) UnbindIdRange(evtType int, first int, last int) {
+	C.kwxGO_Disconnect(o.Ptr(), C.int(first), C.int(last), C.int(evtType))
+}
+)GO";
+
+    const fs::path path = out_dir / "event.go";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer);
+    writer << kEventSurface;
 }
 
 VerifyResult GoEmitter::Verify(const ParsedFFI& /* parsed_ffi */, const fs::path& /* directory */)
@@ -3289,7 +3702,7 @@ void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::pat
     wrapped_classes.reserve(policy_classes.size());
     for (const std::string& wrapped_name: policy_classes)
     {
-        if (!kHandMaintainedClasses.contains(wrapped_name))
+        if (!kAppValueClasses.contains(wrapped_name))
         {
             wrapped_classes.insert(wrapped_name);
         }
@@ -3447,7 +3860,7 @@ void GoEmitter::GenerateEventTypes(const ParsedFFI& parsed_ffi, const fs::path& 
     for (const auto& class_decl: parsed_ffi.classes)
     {
         const std::string& c_name = class_decl.name;
-        if (c_name == "wxEvent" || kHandMaintainedClasses.contains(c_name))
+        if (c_name == "wxEvent" || kAppValueClasses.contains(c_name))
         {
             continue;
         }
@@ -3554,8 +3967,9 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
     size_t method_count = 0;
     size_t skipped_methods = 0;
 
-    // Classes already hand-defined in the Go module (wx/types.go) are skipped by
-    // kHandMaintainedClasses, which is shared with the free-function collision check.
+    // The app value types (wxPoint/wxSize/wxRect) are emitted by GenerateApp into wx/types.go,
+    // so no <class>_gen.go wrapper is emitted for them.  kAppValueClasses is shared with the
+    // free-function collision check and the event-type list.
 
     // Only include classes that will actually be generated.  The set comes from the shared
     // policy so a class is wrapped in Go exactly when it is wrapped everywhere.  This also
@@ -3567,7 +3981,7 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
     wrapped_classes.reserve(policy_classes.size());
     for (const std::string& wrapped_name: policy_classes)
     {
-        if (!kHandMaintainedClasses.contains(wrapped_name))
+        if (!kAppValueClasses.contains(wrapped_name))
         {
             wrapped_classes.insert(wrapped_name);
         }

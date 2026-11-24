@@ -15,6 +15,7 @@ class GoEmitter : public LanguageEmitter
 {
 public:
     void Generate(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir) override;
+    void GenerateApp(const ParsedFFI& parsed_ffi, const std::filesystem::path& app_dir) override;
     VerifyResult Verify(const ParsedFFI& parsed_ffi,
                         const std::filesystem::path& directory) override;
     std::string_view Name() const override { return "go"; }
@@ -28,6 +29,10 @@ public:
 private:
     static void GenerateGlueFile(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir);
     static void GenerateHelpers(const std::filesystem::path& out_dir);
+    static void GenerateAppFile(const std::filesystem::path& out_dir);
+    static void GenerateXpmFile(const std::filesystem::path& out_dir);
+    static void GenerateTypesFile(const std::filesystem::path& out_dir);
+    static void GenerateEventFile(const std::filesystem::path& out_dir);
     static void GenerateConstants(const ParsedFFI& parsed_ffi,
                                   const std::filesystem::path& out_dir);
     static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir);

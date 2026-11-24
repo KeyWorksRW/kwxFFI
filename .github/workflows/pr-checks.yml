@@ -144,6 +144,172 @@ jobs:
     - name: Run cheap tests
       run: ctest --test-dir build/standalone-tests -C Release -L cheap --output-on-failure
 
+  app-surface:
+    name: app surface generation
+    # kwxFFI-local by construction: this job generates both the API tree and the
+    # app surface into a temporary directory, twice, and compares the two runs.
+    # It needs no sibling repository, which is what lets it run on a fork and
+    # makes it the drift gate that can exist before the six consumer repos have
+    # a committed generated tree to compare against.
+    runs-on: ${{ github.actor == 'Randalphwa' && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-latest' }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v6
+
+    - name: Select a C++23 compiler
+      id: cxx
+      run: |
+        probe_dir=$(mktemp -d)
+        candidates="$probe_dir/candidates"
+        printf '#include <print>\nint main() { std::println("ok"); }\n' > "$probe_dir/probe.cpp"
+
+        add_candidates() {
+          local prefix=$1 min_major=$2 comp major
+          for comp in /usr/bin/"$prefix" /usr/bin/"$prefix"-[0-9]*; do
+            [ -x "$comp" ] || continue
+            major=$("$comp" -dumpversion 2>/dev/null | grep -oE '^[0-9]+' || true)
+            [ -n "$major" ] || continue
+            [ "$major" -ge "$min_major" ] || continue
+            printf '%s %s\n' "$major" "$comp"
+          done | sort -rn -k1,1
+        }
+        add_candidates g++ 14 > "$candidates"
+        add_candidates clang++ 20 >> "$candidates"
+
+        while read -r major comp; do
+          [ -n "$comp" ] || continue
+          if "$comp" -std=c++23 "$probe_dir/probe.cpp" -o "$probe_dir/probe" 2>/dev/null; then
+            echo "Using CXX=$comp (major $major)"
+            echo "CXX=$comp" >> "$GITHUB_ENV"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            rm -rf "$probe_dir"
+            exit 0
+          fi
+        done < "$candidates"
+
+        rm -rf "$probe_dir"
+        echo "needed=true" >> "$GITHUB_OUTPUT"
+        echo "::notice::No C++23-capable compiler (g++ >= 14 or clang++ >= 20) found; g++-14 will be installed."
+
+    - name: Install g++-14 (only if the runner has no newer compiler)
+      if: steps.cxx.outputs.needed == 'true'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y unzip python3 g++-14
+        echo "CXX=g++-14" >> "$GITHUB_ENV"
+
+    - name: Check CMake
+      id: cmake
+      run: |
+        if command -v cmake >/dev/null 2>&1; then
+          version=$(cmake --version | head -n1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)
+        else
+          version=""
+        fi
+
+        if [ -z "$version" ]; then
+          echo "CMake not found -- will install 4.2"
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+        elif [ "$(printf '4.2\n%s\n' "$version" | sort -V | head -n1)" = "4.2" ]; then
+          echo "Found CMake $version (>= 4.2) -- keeping it"
+          echo "needed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "Found CMake $version (< 4.2) -- will install 4.2"
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Check Ninja
+      id: ninja
+      run: |
+        if command -v ninja >/dev/null 2>&1; then
+          echo "Found Ninja $(ninja --version) -- keeping it"
+          echo "needed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "Ninja not found -- will install it"
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Setup CMake 4.2 (only if missing or too old)
+      if: steps.cmake.outputs.needed == 'true'
+      uses: lukka/get-cmake@latest
+      with:
+        cmakeVersion: '~4.2.0'
+        ninjaVersion: 'latest'
+
+    - name: Setup Ninja (only if missing)
+      if: steps.ninja.outputs.needed == 'true'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build
+
+    - name: Configure kwxgen
+      # kwxgen configures on its own: the root project would fetch wxWidgets,
+      # which this job never needs. Configuring from kwxgen/ still writes the
+      # Ninja Multi-Config tree at build/, so the documented build command works.
+      run: |
+        cmake -S kwxgen -B build -G "Ninja Multi-Config" \
+          -DCMAKE_CXX_COMPILER="$CXX"
+
+    - name: Build kwxgen
+      run: ninja -C build -f build-Release.ninja kwxgen
+
+    - name: Require full-coverage parity
+      run: |
+        bin="$PWD/kwxgen/bin/Release/kwxgen"
+        "$bin" coverage --headers include --defs src/kwx_defs.cpp \
+          --profile full --require-parity
+
+    - name: App surface generates deterministically
+      run: |
+        set -euo pipefail
+        bin="$PWD/kwxgen/bin/Release/kwxgen"
+        work=$(mktemp -d)
+        fail=0
+
+        tree_hash() {
+          ( cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum )
+        }
+
+        for lang in fortran go julia lua rust typescript; do
+          case "$lang" in
+            fortran)    app=wx_app.f90 ;;
+            go)         app=app.go ;;
+            julia)      app=wx_app_gen.jl ;;
+            lua)        app=app.lua ;;
+            rust)       app=src/app_host.rs ;;
+            typescript) app=kwxApp.ts ;;
+          esac
+
+          out="$work/$lang"
+          mkdir -p "$out"
+
+          # One temporary directory per backend: API output and app output share
+          # it (Rust nests the app file inside the crate), which is the layout a
+          # consumer repo uses.
+          "$bin" generate     --headers include --defs src/kwx_defs.cpp \
+                              --lang "$lang" --profile full --out "$out"
+          "$bin" generate-app --headers include --defs src/kwx_defs.cpp \
+                              --lang "$lang" --profile full --out "$out"
+          first=$(tree_hash "$out")
+
+          "$bin" generate     --headers include --defs src/kwx_defs.cpp \
+                              --lang "$lang" --profile full --out "$out"
+          "$bin" generate-app --headers include --defs src/kwx_defs.cpp \
+                              --lang "$lang" --profile full --out "$out"
+          second=$(tree_hash "$out")
+
+          if [ "$first" != "$second" ]; then
+            echo "::error::$lang: a second generate/generate-app run changed the tree"
+            fail=1
+          fi
+          if [ ! -f "$out/$app" ]; then
+            echo "::error::$lang: expected app file '$app' was not emitted"
+            fail=1
+          fi
+        done
+
+        exit "$fail"
+
   shared:
     name: shared library build
     # The `quick` job configures only tests/, so it never links kwxFFI or

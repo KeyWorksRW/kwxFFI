@@ -15,6 +15,7 @@ class JuliaEmitter : public LanguageEmitter
 {
 public:
     void Generate(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir) override;
+    void GenerateApp(const ParsedFFI& parsed_ffi, const std::filesystem::path& app_dir) override;
     VerifyResult Verify(const ParsedFFI& parsed_ffi,
                         const std::filesystem::path& directory) override;
     [[nodiscard]] std::string_view Name() const override { return "julia"; }
@@ -25,6 +26,9 @@ public:
                            const std::filesystem::path& generated_dir) const override;
 
 private:
+    // wx_app_gen.jl: the kwxApp lifecycle half of the former hand-written core/kwxapp.jl.
+    static void GenerateAppFile(const std::filesystem::path& app_dir);
+
     static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
     static void GenerateKeys(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
     static void GenerateConstants(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);

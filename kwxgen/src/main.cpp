@@ -39,6 +39,7 @@
 #include "emitter.h"
 #include "events_parser.h"
 #include "exports_gen.h"
+#include "file_writer.h"
 #include "json_dump.h"
 #include "keys_parser.h"
 #include "lang/lang_common.h"
@@ -47,6 +48,7 @@
 #include "lang/lang_julia.h"
 #include "lang/lang_luajit.h"
 // #include "lang/lang_perl.h"
+#include "kwxgen_version.h"
 #include "lang/lang_rust.h"
 #include "lang/lang_typescript.h"
 #include "md_files_gen.h"
@@ -66,6 +68,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <print>
@@ -83,6 +86,7 @@ namespace fs = std::filesystem;
 // Command names
 static constexpr std::string_view CMD_PARSE = "parse";
 static constexpr std::string_view CMD_GENERATE = "generate";
+static constexpr std::string_view CMD_GENERATE_APP = "generate-app";
 static constexpr std::string_view CMD_VERIFY = "verify";
 static constexpr std::string_view CMD_CHECK = "check";
 static constexpr std::string_view CMD_EXPORTS = "exports";
@@ -99,6 +103,7 @@ static constexpr std::string_view CMD_EMIT_UI = "emit-ui";
 static constexpr std::string_view CMD_CHECK_UI = "check-ui";
 static constexpr std::string_view CMD_MIXIN_REPORT = "mixin-report";
 static constexpr std::string_view CMD_PROBE_GEN = "probe-gen";
+static constexpr std::string_view CMD_VERSION = "version";
 
 // Argument flags
 static constexpr std::string_view ARG_HEADERS = "--headers";
@@ -136,6 +141,8 @@ static constexpr std::string_view ARG_CHECK_FLAG = "--check";
 static constexpr std::string_view ARG_COMPILE_FLAG = "--compile";
 static constexpr std::string_view ARG_TOOLCHAIN = "--toolchain";
 static constexpr std::string_view ARG_COMPILER_LINES = "--compiler-lines";
+static constexpr std::string_view ARG_ASSERT = "--assert";
+static constexpr std::string_view ARG_VERSION_FLAG = "--version";
 static constexpr std::string_view STDOUT_MARKER = "-";
 
 static void PrintUsage(const char* prog_name)
@@ -143,7 +150,13 @@ static void PrintUsage(const char* prog_name)
     std::println(stderr, "Usage:");
     std::println(stderr, "  {} parse    --headers <dir> --defs <file> [--out <file>]", prog_name);
     std::println(
-        stderr, "  {} generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--exports]",
+        stderr,
+        "  {} generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--exports] "
+        "[--check]",
+        prog_name);
+    std::println(
+        stderr,
+        "  {} generate-app --headers <dir> --defs <file> --lang <lang> [--out <dir>] [--check]",
         prog_name);
     std::println(stderr, "  {} verify   --headers <dir> --defs <file> --lang <lang> --dir <dir>",
                  prog_name);
@@ -190,8 +203,10 @@ static void PrintUsage(const char* prog_name)
                  "... --out <dir> [--compile] [--toolchain <exe>] [--only-sample <name>] "
                  "[--compiler-lines <n>]",
                  prog_name);
+    std::println(stderr, "  {} version [--assert <file>]", prog_name);
+    std::println(stderr, "  {} --version  print the kwxgen version and exit", prog_name);
     std::println(stderr, "");
-    std::println(stderr, "Global options (for generate/verify):");
+    std::println(stderr, "Global options (for generate/generate-app/verify):");
     std::println(
         stderr,
         "  --libname <name>   Runtime shared-library name in generated bindings (default: kwxFFI)");
@@ -201,6 +216,13 @@ static void PrintUsage(const char* prog_name)
                  prog_name);
     std::println(stderr,
                  "  --exports          Also generate platform export files (.def/.map/.exp)");
+    std::println(stderr,
+                 "  --check            Compare the generated tree with the target directory and "
+                 "exit non-zero on any difference (never writes the target); each command judges "
+                 "only its own surface (API tree or app tree), and the two commands may share "
+                 "one directory");
+    std::println(stderr, "  --out <dir>        For generate-app: defaults to app_out_path in "
+                         "kwxgen.config.json");
     std::println(
         stderr,
         "  --deno-check       Run `deno check` on the generated TypeScript output during verify");
@@ -221,7 +243,9 @@ struct Args
     std::string command;
     std::string headers_dir;
     std::string defs_file;
-    std::string out_path;  // file for parse, dir for generate
+    std::string out_path;      // file for parse, dir for generate
+    std::string app_out;       // --out for generate-app, resolved from app_out_path
+    std::string app_out_path;  // kwxgen.config.json only; resolved into app_out by the loader
     std::string lang;
     std::string verify_dir;
     std::string manifest_file;
@@ -253,6 +277,7 @@ struct Args
     bool sample_gate_compile = false;      // --compile (sample-gate)
     int compiler_lines = 25;               // --compiler-lines (sample-gate)
     std::string toolchain;                 // --toolchain (sample-gate)
+    std::string version_assert_path;       // --assert (version: kwxgen.version pin file)
 };
 
 static constexpr std::string_view CONFIG_FILE_NAME = "kwxgen.config.json";
@@ -278,6 +303,13 @@ static bool LoadConfigFile(Args& args)
     }
 
     std::println(stderr, "Loaded config from {}", config_path.string());
+
+    // app_out_path is relative to the config file, so a consumer repo can keep its own
+    // layout without kwxgen depending on the current directory.
+    if (!args.app_out_path.empty())
+    {
+        args.app_out = (config_path.parent_path() / args.app_out_path).lexically_normal().string();
+    }
     return true;
 }
 
@@ -329,6 +361,12 @@ static bool LoadConfigFile(Args& args)
     {
         args.command = CMD_ALL_MD_FILES;
     }
+    else if (args.command == ARG_VERSION_FLAG)
+    {
+        // `kwxgen --version` — the flag is only recognised as the command word, so it can never
+        // be mistaken for a flag of `generate`/`generate-app`.
+        args.command = CMD_VERSION;
+    }
 
     for (int i = 2; i < argc; ++i)
     {
@@ -344,6 +382,9 @@ static bool LoadConfigFile(Args& args)
         else if (argument == ARG_OUT && i + 1 < argc)
         {
             args.out_path = argv[++i];
+            // `generate-app` takes its target from this flag too.  A config file's `out_path`
+            // names the API tree, so it is never a fallback for the app output.
+            args.app_out = args.out_path;
         }
         else if (argument == ARG_LANG && i + 1 < argc)
         {
@@ -476,6 +517,10 @@ static bool LoadConfigFile(Args& args)
             }
             args.compiler_lines = value;
         }
+        else if (argument == ARG_ASSERT && i + 1 < argc)
+        {
+            args.version_assert_path = argv[++i];
+        }
         else if (argument == ARG_VERIFY_FLAG)
         {
             args.verify_ui = true;
@@ -492,6 +537,68 @@ static bool LoadConfigFile(Args& args)
         }
     }
     return true;
+}
+
+// `kwxgen version` prints one line; with --assert it reads a consumer's `kwxgen.version` pin and
+// compares only the MAJOR component, because only a major change can break a consumer that was
+// regenerated against an older tool.
+static int RunVersionCommand(const Args& args)
+{
+    if (args.version_assert_path.empty())
+    {
+        std::println("kwxgen {}", kKwxgenVersion);
+        return 0;
+    }
+
+    std::ifstream pin_file(args.version_assert_path);
+    if (!pin_file.is_open())
+    {
+        std::println(stderr, "{}: cannot read kwxgen version pin", args.version_assert_path);
+        return 1;
+    }
+
+    std::string pinned_version;
+    std::string line;
+    while (std::getline(pin_file, line))
+    {
+        // A CRLF pin file from Windows must parse the same as an LF one.
+        if (!line.empty() && line.back() == '\r')
+        {
+            line.pop_back();
+        }
+        const size_t first_char = line.find_first_not_of(" \t\v\f");
+        if (first_char == std::string::npos)
+        {
+            continue;
+        }
+        if (line[first_char] == '#')
+        {
+            continue;
+        }
+        const size_t last_char = line.find_last_not_of(" \t\v\f");
+        pinned_version = line.substr(first_char, (last_char - first_char) + 1);
+        break;
+    }
+
+    if (pinned_version.empty())
+    {
+        std::println(stderr, "{}: kwxgen version pin is empty", args.version_assert_path);
+        return 1;
+    }
+
+    // Only the MAJOR component is compared; the rest of the pin is informational.
+    const char* const pin_begin = pinned_version.data();
+    const char* const pin_end = pin_begin + pinned_version.size();
+    int pinned_major = 0;
+    const std::from_chars_result parse_result = std::from_chars(pin_begin, pin_end, pinned_major);
+    if (parse_result.ec == std::errc() && pinned_major == kKwxgenMajor)
+    {
+        return 0;
+    }
+
+    std::println(stderr, "{}: kwxgen major mismatch: pinned {}, running {}",
+                 args.version_assert_path, pinned_version, kKwxgenVersion);
+    return 1;
 }
 
 // LuaJIT's emitter identifies itself as "lua" - that is the id every command compares
@@ -1077,6 +1184,147 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
     return parity_ok;
 }
 
+// -------------------------------------------------------------------------
+// Whole-tree generation helpers
+// -------------------------------------------------------------------------
+
+// Read the complete contents of `file` byte-for-byte.  Returns false when the file cannot be
+// opened, so the caller reports a difference instead of treating a read failure as equal.
+[[nodiscard]] static bool ReadFileBytes(const fs::path& file, std::string& contents)
+{
+    std::ifstream input(file, std::ios::binary);
+    if (!input.is_open())
+    {
+        return false;
+    }
+    contents.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// Every regular file below `dir`, as paths relative to `dir`, sorted so a report is stable.
+[[nodiscard]] static std::vector<fs::path> CollectTreeFiles(const fs::path& dir)
+{
+    std::vector<fs::path> files;
+    std::error_code directory_error;
+    if (!fs::is_directory(dir, directory_error))
+    {
+        return files;
+    }
+
+    for (const fs::directory_entry& entry: fs::recursive_directory_iterator(dir, directory_error))
+    {
+        if (directory_error)
+        {
+            break;
+        }
+        if (!entry.is_regular_file())
+        {
+            continue;
+        }
+        const fs::path relative_path = fs::relative(entry.path(), dir, directory_error);
+        if (directory_error)
+        {
+            break;
+        }
+        files.push_back(relative_path.lexically_normal());
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+// A staging directory beside `target`: a `--check` run must never write into the target, and a
+// normal app run stages its output so the exact set of files it owns is known before pruning.
+[[nodiscard]] static fs::path StagingDirFor(const fs::path& target)
+{
+    const fs::path normalized_target = target.lexically_normal();
+    return normalized_target.parent_path() /
+           ("." + normalized_target.filename().string() + ".kwxgen_staging");
+}
+
+// Byte-compare the freshly generated `staging` tree with `target` and print one
+// MISSING|EXTRA|DIFF line per difference.  `app_surface` selects the surface this command owns:
+// EXTRA is reported only for a bannered file belonging to that surface, because a hand-written
+// file is not the generator's to judge and a file the sibling command owns has its own gate.
+[[nodiscard]] static bool CompareGeneratedTree(const fs::path& staging, const fs::path& target,
+                                               bool app_surface)
+{
+    bool identical = true;
+
+    const std::vector<fs::path> staged_files = CollectTreeFiles(staging);
+    for (const fs::path& relative_path: staged_files)
+    {
+        const fs::path target_file = target / relative_path;
+        if (!fs::is_regular_file(target_file))
+        {
+            std::println("MISSING {}", relative_path.generic_string());
+            identical = false;
+            continue;
+        }
+
+        std::string staged_content;
+        std::string target_content;
+        if (!ReadFileBytes(staging / relative_path, staged_content) ||
+            !ReadFileBytes(target_file, target_content) || staged_content != target_content)
+        {
+            std::println("DIFF {}", relative_path.generic_string());
+            identical = false;
+        }
+    }
+
+    const std::set<fs::path> staged_set(staged_files.begin(), staged_files.end());
+    for (const fs::path& relative_path: CollectTreeFiles(target))
+    {
+        if (staged_set.contains(relative_path))
+        {
+            continue;
+        }
+        if (!HasGeneratedBanner(target / relative_path))
+        {
+            continue;
+        }
+        // Ownership comes from the banner, not the directory: the API tree and the app tree may
+        // share one directory (Go: wx/, Rust: wx/src/), so only EXTRA files of this command's
+        // own surface are reported.
+        const bool owns_file = app_surface ? HasAppSurfaceBanner(target / relative_path) :
+                                             !HasAppSurfaceBanner(target / relative_path);
+        if (!owns_file)
+        {
+            continue;  // generated by the sibling command, which has its own gate
+        }
+        std::println("EXTRA {}", relative_path.generic_string());
+        identical = false;
+    }
+
+    return identical;
+}
+
+// Write every file of `staging` into `target` through ConditionalFileWriter, so an unchanged
+// file is not touched, and record each path relative to `target` in `expected`.
+static void SyncGeneratedTree(const fs::path& staging, const fs::path& target,
+                              std::set<fs::path>& expected)
+{
+    std::ignore = fs::create_directories(target);
+
+    for (const fs::path& relative_path: CollectTreeFiles(staging))
+    {
+        const fs::path target_file = target / relative_path;
+        std::ignore = fs::create_directories(target_file.parent_path());
+
+        std::string content;
+        if (!ReadFileBytes(staging / relative_path, content))
+        {
+            std::println(stderr, "Error: cannot read staged file '{}'",
+                         (staging / relative_path).string());
+            continue;
+        }
+
+        ConditionalFileWriter writer(target_file);
+        writer << content;
+        std::ignore = writer.Flush();
+        expected.insert(relative_path);
+    }
+}
+
 int main(int argc, char* argv[])
 {
     Args args;
@@ -1086,6 +1334,11 @@ int main(int argc, char* argv[])
     {
         PrintUsage(argc > 0 ? argv[0] : "kwxgen");
         return 1;
+    }
+
+    if (args.command == CMD_VERSION)
+    {
+        return RunVersionCommand(args);
     }
 
     NormalizeLanguageName(args);
@@ -1179,6 +1432,33 @@ int main(int argc, char* argv[])
             std::println(stderr,
                          "  Warning: --rename-report is only supported for --lang typescript");
         }
+
+        // --check regenerates beside the target and compares bytes: the target is never written,
+        // so a stale or missing generated file fails CI instead of being silently repaired.
+        if (args.check_tree)
+        {
+            const fs::path staging_dir = StagingDirFor(args.out_path);
+            std::ignore = fs::remove_all(staging_dir);
+            std::ignore = fs::create_directories(staging_dir);
+
+            emitter->Generate(ApplyProfile(parsed_ffi, profile), staging_dir);
+            if (args.exports)
+            {
+                GenerateExportFiles(parsed_ffi, staging_dir);
+            }
+
+            const bool identical = CompareGeneratedTree(staging_dir, args.out_path, false);
+            std::ignore = fs::remove_all(staging_dir);
+            if (!identical)
+            {
+                std::println("Check: DIFFERENCES FOUND");
+                return 1;
+            }
+            std::println(stderr, "Check: OK \u2014 {} matches the generated output.",
+                         args.out_path);
+            return 0;
+        }
+
         emitter->Generate(ApplyProfile(parsed_ffi, profile), args.out_path);
 
         if (args.exports)
@@ -1187,6 +1467,97 @@ int main(int argc, char* argv[])
             GenerateExportFiles(parsed_ffi, args.out_path);
         }
 
+        return 0;
+    }
+
+    if (args.command == CMD_GENERATE_APP)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'generate-app' requires --headers and --defs");
+            return 1;
+        }
+        if (args.lang.empty())
+        {
+            std::println(stderr, "Error: 'generate-app' requires --lang");
+            return 1;
+        }
+
+        // app_out holds --out when given, otherwise the config file's app_out_path resolved by
+        // the loader.  `out_path` names the API tree and is deliberately not a fallback here.
+        const std::string app_dir_text = args.app_out;
+        if (app_dir_text.empty())
+        {
+            std::println(stderr, "Error: 'generate-app' requires --out or app_out_path in "
+                                 "kwxgen.config.json");
+            return 1;
+        }
+
+        const std::vector<std::unique_ptr<LanguageEmitter>> emitters = CreateEmitters();
+        LanguageEmitter* const emitter = FindEmitter(emitters, args.lang);
+        if (!emitter)
+        {
+            std::println(stderr, "Error: unknown language '{}'", args.lang);
+            std::print(stderr, "Available:");
+            for (const auto& entry: emitters)
+            {
+                std::print(stderr, " {}", entry->Name());
+            }
+            std::println(stderr, "");
+            return 1;
+        }
+
+        std::println(stderr, "Parsing...");
+        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        parsed_ffi.lib_name = args.lib_name;
+        if (!ApplyConstantsValues(args, parsed_ffi))
+        {
+            return 1;
+        }
+
+        const std::string profile = ResolveProfile(args);
+        if (profile.empty())
+        {
+            return 1;
+        }
+
+        const fs::path app_dir = app_dir_text;
+        std::println(stderr, "Generating {} app output (profile: {})...", args.lang, profile);
+
+        // Stage first: the staged tree is exactly the set of files this run owns, which is what
+        // the banner-based prune needs to tell stale output from a hand-written file.
+        const fs::path staging_dir = StagingDirFor(app_dir);
+        std::ignore = fs::remove_all(staging_dir);
+        std::ignore = fs::create_directories(staging_dir);
+
+        emitter->GenerateApp(ApplyProfile(parsed_ffi, profile), staging_dir);
+
+        if (args.check_tree)
+        {
+            const bool identical = CompareGeneratedTree(staging_dir, app_dir, true);
+            std::ignore = fs::remove_all(staging_dir);
+            if (!identical)
+            {
+                std::println("Check: DIFFERENCES FOUND");
+                return 1;
+            }
+            std::println(stderr, "Check: OK \u2014 {} matches the generated app output.",
+                         app_dir.string());
+            return 0;
+        }
+
+        std::set<fs::path> expected_app_files;
+        SyncGeneratedTree(staging_dir, app_dir, expected_app_files);
+        std::ignore = fs::remove_all(staging_dir);
+
+        const std::size_t removed_count = RemoveStaleAppFiles(app_dir, expected_app_files);
+        if (removed_count > 0)
+        {
+            std::println(stderr, "  Removed {} stale generated file(s)", removed_count);
+        }
+
+        std::println(stderr, "{} app: {} file(s) in {}", args.lang, expected_app_files.size(),
+                     app_dir.string());
         return 0;
     }
 

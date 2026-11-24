@@ -127,3 +127,15 @@ when the surface change is intended.
 The suite is expected to be green. A `guard_lint` or `guard_parity` error is a
 real defect: do not weaken the checks or add allowlist entries to hide it. A
 digest mismatch means the FFI surface changed; triage it as described above.
+
+## Sample gate after the app surface
+
+`sample_gate` composes the API tree with the backend's app surface: it calls
+`LanguageEmitter::GenerateApp` right after `Generate`, so the compiled package contains exactly
+what `generate` plus `generate-app` would write. Each adapter's `consumer_files` /
+`consumer_members` list is now empty or reduced to what that language's cutover still owes —
+`go.json` stages nothing at all, and the remaining rows are the Phase 7-13 consumer edits, not
+missing generated output. The Lua leg needs `kwxLuaJIT/build/tools` on `PATH` (LuaJIT and the
+`kwx_ts`-style loader live there); without it the adapter reports `SKIP(<toolchain>: ...)` and
+exits 77 rather than passing silently. Run `python tests/run_checks.py` with that directory on
+`PATH` to get the full 12-check result.

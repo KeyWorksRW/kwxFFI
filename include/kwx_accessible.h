@@ -29,6 +29,10 @@ void wxAccessible_Delete(TSelf(wxAccessible) pObject);
 TClass(wxWindow) wxAccessible_GetWindow(TSelf(wxAccessible) pObject);
 void wxAccessible_SetWindow(TSelf(wxAccessible) pObject, TClass(wxWindow) win);
 int wxAccessible_NotifyEvent(int eventType, TClass(wxWindow) win, int objectType, int objectId);
+// Every setter below is a no-op when the object is not the helper wxAccessible_Create returned:
+// only kwxAccessible carries the hook storage. A plain wxWindowAccessible
+// (wxWindowAccessible_Create) cannot host hooks -- create the accessible with wxAccessible_Create
+// when you need them.
 void wxAccessible_SetOnHitTest(TSelf(wxAccessible) pObject, void* pFunction);
 void wxAccessible_SetOnGetLocation(TSelf(wxAccessible) pObject, void* pFunction);
 void wxAccessible_SetOnNavigate(TSelf(wxAccessible) pObject, void* pFunction);

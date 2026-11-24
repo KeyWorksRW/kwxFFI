@@ -2267,6 +2267,186 @@ void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
     std::println(stderr, "TypeScript: generated TypeScript FFI bindings in {}", out_dir.string());
 }
 
+// -------------------------------------------------------------------------
+// App output — independently selectable from the API tree
+// -------------------------------------------------------------------------
+
+void TypeScriptEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
+                                    const fs::path& app_dir)
+{
+    std::ignore = fs::create_directories(app_dir);
+
+    GenerateAppFile(app_dir);
+
+    std::println(stderr, "TypeScript app: checked kwxApp.ts in {}", app_dir.string());
+}
+
+// -------------------------------------------------------------------------
+// kwxApp.ts — the runtime's application lifecycle layer
+// -------------------------------------------------------------------------
+
+void TypeScriptEmitter::GenerateAppFile(const fs::path& app_dir)
+{
+    // kwxApp is the runtime's app layer rather than generated API: its dlopen("kwxFFI", {...})
+    // symbol table names the hand-written kwxApp_* C entry points that are linked into the
+    // runtime library itself, so that table is deliberately part of the emitted text.  The body
+    // below is byte-identical to the formerly hand-maintained src/kwxApp.ts after the
+    // generation banner, so the two can be diffed directly.
+    static constexpr std::string_view kAppRuntime =
+        R"TS(// kwxApp TypeScript FFI bindings — hand-written application lifecycle layer.
+//
+// kwxApp is NOT part of the standard kwxFFI headers — it's built from
+// kwxFFI's examples/CApp/ and linked into the same static library.
+//
+// The symbol names below live in the same statically linked surface as the
+// generated corpus, so dlopen() treats the library name as informational.
+
+import { dlopen, pointerOf, readCString, Pointer } from "kwx/platform";
+
+const appLib = dlopen("kwxFFI", {
+  // --- Application Lifecycle ---
+  kwxApp_Initialize:       { parameters: ["i32", "pointer"], result: "i32" },
+  kwxApp_MainLoop:         { parameters: [], result: "i32" },
+  kwxApp_ExitMainLoop:     { parameters: [], result: "void" },
+  kwxApp_Shutdown:         { parameters: [], result: "void" },
+  kwxApp_IsTerminating:    { parameters: [], result: "i32" },
+
+  // --- Application Properties ---
+  kwxApp_GetAppName:       { parameters: [], result: "pointer" },
+  kwxApp_SetAppName:       { parameters: ["pointer"], result: "void" },
+  kwxApp_GetVendorName:    { parameters: [], result: "pointer" },
+  kwxApp_SetVendorName:    { parameters: ["pointer"], result: "void" },
+  kwxApp_GetTopWindow:     { parameters: [], result: "pointer" },
+  kwxApp_SetTopWindow:     { parameters: ["pointer"], result: "void" },
+  kwxApp_SetExitOnFrameDelete: { parameters: ["i32"], result: "void" },
+  kwxApp_GetExitOnFrameDelete: { parameters: [], result: "i32" },
+
+  // --- System Information ---
+  kwxApp_GetDisplaySize:   { parameters: ["pointer", "pointer"], result: "void" },
+  kwxApp_GetMousePosition: { parameters: ["pointer", "pointer"], result: "void" },
+  kwxApp_GetOsVersion:     { parameters: ["pointer", "pointer"], result: "i32" },
+  kwxApp_GetOsDescription: { parameters: [], result: "pointer" },
+  kwxApp_GetUserId:        { parameters: [], result: "pointer" },
+  kwxApp_GetUserName:      { parameters: [], result: "pointer" },
+
+  // --- Event Processing ---
+  kwxApp_Pending:          { parameters: [], result: "i32" },
+  kwxApp_Dispatch:         { parameters: [], result: "void" },
+  kwxApp_Yield:            { parameters: [], result: "i32" },
+  kwxApp_SafeYield:        { parameters: ["pointer"], result: "i32" },
+
+  // --- Idle Timer ---
+  kwxApp_SetIdleCallback:  { parameters: ["i32", "pointer", "pointer"], result: "void" },
+  kwxApp_GetIdleInterval:  { parameters: [], result: "i32" },
+
+  // --- Utilities ---
+  kwxApp_InitAllImageHandlers: { parameters: [], result: "void" },
+  kwxApp_EnableTooltips:   { parameters: ["i32"], result: "void" },
+  kwxApp_SetTooltipDelay:  { parameters: ["i32"], result: "void" },
+  kwxApp_Bell:             { parameters: [], result: "void" },
+  kwxApp_Sleep:            { parameters: ["i32"], result: "void" },
+  kwxApp_MilliSleep:       { parameters: ["i32"], result: "void" },
+  kwxApp_FindWindowById:   { parameters: ["i32", "pointer"], result: "pointer" },
+  kwxApp_FindWindowByLabel:{ parameters: ["pointer", "pointer"], result: "pointer" },
+  kwxApp_FindWindowByName: { parameters: ["pointer", "pointer"], result: "pointer" },
+  kwxApp_FreeString:       { parameters: ["pointer"], result: "void" },
+} as const);
+
+const $ = appLib.symbols;
+
+// --- Public API ---
+
+/** Initialize wxWidgets. Call once before any other wx functions. */
+export function initialize(argc = 0, argv: Pointer = null): boolean {
+  return $.kwxApp_Initialize(argc, argv) !== 0;
+}
+
+/** Run the main event loop. Blocks until the application exits. */
+export function run(): number {
+  return $.kwxApp_MainLoop();
+}
+
+/** Exit the main event loop. Call from an event handler to quit. */
+export function exitMainLoop(): void {
+  $.kwxApp_ExitMainLoop();
+}
+
+/** Shutdown wxWidgets and clean up. Optional — called automatically on exit. */
+export function shutdown(): void {
+  $.kwxApp_Shutdown();
+}
+
+/** Returns true if the application is terminating. */
+export function isTerminating(): boolean {
+  return $.kwxApp_IsTerminating() !== 0;
+}
+
+// --- Application Properties ---
+
+export function getAppName(): string {
+  const ptr = $.kwxApp_GetAppName();
+  return ptr ? readCString(ptr) : "";
+}
+
+export function setAppName(name: string): void {
+  const buf = new TextEncoder().encode(name + "\0");
+  $.kwxApp_SetAppName(pointerOf(buf));
+}
+
+export function getVendorName(): string {
+  const ptr = $.kwxApp_GetVendorName();
+  return ptr ? readCString(ptr) : "";
+}
+
+export function setVendorName(name: string): void {
+  const buf = new TextEncoder().encode(name + "\0");
+  $.kwxApp_SetVendorName(pointerOf(buf));
+}
+
+export function getTopWindow(): Pointer {
+  return $.kwxApp_GetTopWindow();
+}
+
+export function setTopWindow(window: Pointer): void {
+  $.kwxApp_SetTopWindow(window);
+}
+
+export function setExitOnFrameDelete(flag: boolean): void {
+  $.kwxApp_SetExitOnFrameDelete(flag ? 1 : 0);
+}
+
+// --- System Information ---
+
+export function getDisplaySize(): { width: number; height: number } {
+  const wBuf = new Int32Array(1);
+  const hBuf = new Int32Array(1);
+  $.kwxApp_GetDisplaySize(pointerOf(wBuf), pointerOf(hBuf));
+  return { width: wBuf[0], height: hBuf[0] };
+}
+
+// --- Utilities ---
+
+export function initAllImageHandlers(): void {
+  $.kwxApp_InitAllImageHandlers();
+}
+
+export function bell(): void {
+  $.kwxApp_Bell();
+}
+)TS";
+
+    const fs::path path = app_dir / "kwxApp.ts";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer);
+    writer << kAppRuntime;
+}
+
 VerifyResult TypeScriptEmitter::Verify(const ParsedFFI& /* ffi */, const fs::path& /* out_dir */)
 {
     VerifyResult result;
@@ -3189,14 +3369,14 @@ UiDescriptor TypeScriptEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) c
     MarkTsUiUnavailable(descriptor.std_buttons.realize, "no_method");
 
     // ---- app ----
-    // The application lifecycle lives in the hand-maintained src/kwxApp.ts, which the emitter
-    // does not produce, so the descriptor records that instead of naming a generated symbol.
+    // The lifecycle layer is generated app output (kwxApp.ts), so the descriptor names the
+    // symbols that file exports.
     descriptor.app.entry = "run";
-    descriptor.app.entry_signature = "run(): number  // src/kwxApp.ts (hand-maintained)";
-    descriptor.app.set_top_window = UiCallable {};
-    descriptor.app.set_top_window.idiom = "unsupported";
-    descriptor.app.set_top_window.reason = std::string("hand_maintained");
-    descriptor.app.emit_entry = false;
+    descriptor.app.entry_signature = "run(): number";
+    descriptor.app.set_top_window.symbol = "setTopWindow";
+    descriptor.app.set_top_window.idiom = "procedure";
+    descriptor.app.set_top_window.params = { UiParam { .name = "window", .type = "Pointer" } };
+    descriptor.app.emit_entry = true;
 
     return descriptor;
 }
@@ -3378,6 +3558,10 @@ std::vector<std::string> TypeScriptEmitter::VerifyUiDescriptor(const UiDescripto
     {
         GenerateInto(*m_ui_model, generated_dir);
     }
+
+    // kwxApp.ts is app output, so GenerateInto (the API tree) does not write it, but the app
+    // descriptor names setTopWindow, which only that file declares.
+    GenerateAppFile(generated_dir);
 
     TsDeclarationArities arities;
     std::error_code exists_error;

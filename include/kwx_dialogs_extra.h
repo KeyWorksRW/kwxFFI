@@ -197,6 +197,10 @@ void wxRichToolTip_SetBackgroundColour(TSelf(wxRichToolTip) pObject, TClass(wxCo
 void wxRichToolTip_SetBackgroundColourSingle(TSelf(wxRichToolTip) pObject, TClass(wxColour) colour);
 void wxRichToolTip_SetIcon(TSelf(wxRichToolTip) pObject, int icon);
 void wxRichToolTip_SetIconBitmap(TSelf(wxRichToolTip) pObject, TClass(wxBitmap) icon);
+// wx 3.3's custom-icon setter takes a wxBitmapBundle (wx/richtooltip.h). SetIconBitmap above
+// reaches it only through the implicit wxBitmap conversion, which drops the asset to a single
+// size; this is the form to use for an SVG-backed bundle (wxBitmapBundle_FromSVGFile).
+void wxRichToolTip_SetIconBundle(TSelf(wxRichToolTip) pObject, TClass(wxBitmapBundle) icon);
 void wxRichToolTip_SetTimeout(TSelf(wxRichToolTip) pObject, unsigned milliseconds,
                               unsigned show_delay);
 void wxRichToolTip_ShowFor(TSelf(wxRichToolTip) pObject, TClass(wxWindow) win, TClass(wxRect) rect);

@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -426,12 +427,421 @@ void LuaJITEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& out_dir)
     std::println(stderr, "LuaJIT: generated files in {}", out_dir.string());
 }
 
+// -------------------------------------------------------------------------
+// App output: the application module and the event bridge, shipped as app/runtime
+// output, not API output
+// -------------------------------------------------------------------------
+
+void LuaJITEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
+                                const fs::path& app_dir)
+{
+    std::ignore = fs::create_directories(app_dir);
+
+    GenerateAppFile(app_dir);
+
+    // Byte-identical to the hand-written kwxLuaJIT lua/wx/events.lua apart from the
+    // app-surface banner above it, so the two can be diffed directly.
+    static constexpr std::string_view kEventsBridge = R"EVENTS(--[[
+    lua/wx/events.lua — Event callback system for wxLuaJit
+
+    Bridges LuaJIT FFI callbacks to wxWidgets events via the kwxFFI
+    wxClosure/wxCallback mechanism.
+
+    Architecture:
+        Lua handler → FFI callback → wxClosure → wxCallback → wxEvtHandler_Connect
+        wxWidgets event → wxCallback::Invoke → wxClosure::Invoke → FFI callback → pcall(Lua handler)
+
+    Usage (called internally by wxEvtHandler:Connect / :Bind):
+        local events = require("wx.events")
+        events.connect(window_ptr, wx.EVT_BUTTON, function(evt) ... end)
+
+    LuaJIT FFI callback notes:
+        - LuaJIT has a hard limit on concurrent FFI callbacks (~1000)
+        - Callbacks MUST be prevented from garbage collection via registry
+        - The ClosureFun signature is: void(void* fun, void* data, void* evt)
+        - When evt is NULL, the closure is being destroyed (cleanup opportunity)
+]]
+
+local ffi = require("ffi")
+local C = ffi.C
+
+-- ============================================================================
+-- Callback Registry
+-- ============================================================================
+-- FFI callbacks are garbage-collectable cdata.  If collected, calling them
+-- from C crashes.  We anchor every callback here until explicitly freed.
+
+local _M = {}
+
+-- callback_id → { cb = ffi_callback, closure = wxClosure*, handlers = { handler_func, ... } }
+local registry = {}
+local next_id = 1
+
+-- Map: (evthandler_ptr_as_number, event_type) → callback_id
+-- Allows reuse of a single FFI callback for all handlers of the same
+-- (object, event_type) pair, and allows Disconnect to find the right entry.
+local handler_map = {}
+
+-- Weak table mapping object pointers to their connection lists for cleanup
+local object_connections = {}
+
+-- Error handler for pcall — returns traceback
+local function error_handler(err)
+    return debug.traceback(tostring(err), 2)
+end
+
+-- ============================================================================
+-- ClosureFun callback type
+-- ============================================================================
+
+-- The FFI callback type matching ClosureFun: void(void*, void*, void*)
+local ClosureFun_ct = ffi.typeof("void(*)(void*, void*, void*)")
+
+-- ============================================================================
+-- connect()
+-- ============================================================================
+-- Connect a Lua function to a wxWidgets event on a given object.
+--
+-- Parameters:
+--   obj_ptr    — void* (the wxEvtHandler, e.g., window._ptr)
+--   event_type — integer event type (e.g., exp_wxEVT_BUTTON())
+--   handler    — Lua function, called as handler(evt_ptr) where evt_ptr is void*
+--   id         — optional: window id for the event source (default -1 = wxID_ANY)
+--
+-- The handler receives the wxEvent* as a raw pointer.  When the handler needs
+-- methods from a concrete event class, wrap it with that class's generated
+-- non-owning constructor:
+--
+--   local wxcommandevent_gen = require("wxcommandevent_gen")
+--   local checked = wxcommandevent_gen.FromPtr(evt):IsChecked()
+--
+-- FromPtr() marks the wrapper borrowed, so Delete()/GC never free the event:
+-- wxWidgets owns it for the duration of the dispatch.
+--
+-- Returns: callback_id for later disconnection
+
+function _M.connect(obj_ptr, event_type, handler, id)
+    id = id or -1
+
+    -- Allocate a new callback entry
+    local cb_id = next_id
+    next_id = next_id + 1
+
+    -- Create the FFI callback.  This function is called FROM C on every event.
+    local cb = ffi.cast(ClosureFun_ct, function(fun, data, evt)
+        -- evt == NULL means the closure is being destroyed by wxWidgets.
+        -- Mark the registry entry dead so shutdown() won't call Disconnect
+        -- on the already-freed wxEvtHandler.
+        if evt == nil then
+            local entry = registry[cb_id]
+            if entry then entry.dead = true end
+            return
+        end
+
+        -- Dispatch to the Lua handler inside a protected call
+        local ok, err = xpcall(handler, error_handler, evt)
+        if not ok then
+            io.stderr:write("wxLuaJit event handler error:\n")
+            io.stderr:write(tostring(err) .. "\n")
+        end
+    end)
+
+    -- Anchor the callback so it is not garbage-collected
+    registry[cb_id] = {
+        cb = cb,
+        handler = handler,
+        obj_ptr = obj_ptr,
+        event_type = event_type,
+        id = id,
+    }
+
+    -- Create kwxFFI closure wrapping our FFI callback
+    local closure = C.wxClosure_Create(cb, nil)
+
+    -- Store the closure pointer for later disconnect
+    registry[cb_id].closure = closure
+
+    -- Connect via kwxFFI: wxEvtHandler_Connect(obj, first, last, type, closure)
+    -- first = id, last = id  (single ID range; -1 means wxID_ANY)
+    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+
+    -- Track in handler_map for lookup
+    local key = tostring(tonumber(ffi.cast("uintptr_t", obj_ptr))) .. ":" .. event_type .. ":" .. id
+    if not handler_map[key] then
+        handler_map[key] = {}
+    end
+    table.insert(handler_map[key], cb_id)
+
+    return cb_id
+end
+
+-- ============================================================================
+-- disconnect()
+-- ============================================================================
+-- Disconnect a previously connected handler by callback_id.
+--
+-- Parameters:
+--   cb_id — the id returned by connect()
+--
+-- Returns: true if disconnected, false if not found
+
+function _M.disconnect(cb_id)
+    local entry = registry[cb_id]
+    if not entry then
+        return false
+    end
+
+    -- Disconnect from wxWidgets only if wxWidgets hasn't already destroyed
+    -- the handler (entry.dead is set by the evt==nil closure callback).
+    if not entry.dead then
+        C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type, 0)
+    end
+
+    -- Free the FFI callback (releases the LuaJIT callback slot)
+    if entry.cb then
+        entry.cb:free()
+    end
+
+    -- Remove from handler_map
+    local key = tostring(tonumber(ffi.cast("uintptr_t", entry.obj_ptr))) .. ":" .. entry.event_type .. ":" .. entry.id
+    local ids = handler_map[key]
+    if ids then
+        for i, v in ipairs(ids) do
+            if v == cb_id then
+                table.remove(ids, i)
+                break
+            end
+        end
+        if #ids == 0 then
+            handler_map[key] = nil
+        end
+    end
+
+    registry[cb_id] = nil
+    return true
+end
+
+-- ============================================================================
+-- disconnect_all()
+-- ============================================================================
+-- Disconnect ALL handlers for a given object pointer.
+-- Call this when a window is being destroyed.
+
+function _M.disconnect_all(obj_ptr)
+    local prefix = tostring(tonumber(ffi.cast("uintptr_t", obj_ptr))) .. ":"
+    local to_remove = {}
+
+    for key, ids in pairs(handler_map) do
+        if key:sub(1, #prefix) == prefix then
+            for _, cb_id in ipairs(ids) do
+                table.insert(to_remove, cb_id)
+            end
+        end
+    end
+
+    for _, cb_id in ipairs(to_remove) do
+        _M.disconnect(cb_id)
+    end
+end
+
+-- ============================================================================
+-- shutdown()
+-- ============================================================================
+-- Disconnect ALL handlers for ALL objects and free all FFI callbacks.
+-- MUST be called before lua_close() to prevent wxClosure destructors from
+-- calling freed FFI callbacks.  See wrapper.cpp ~wxClosure() which calls
+-- m_fun(fun, data, nullptr) on destruction.
+
+function _M.shutdown()
+    -- Collect all cb_ids first (disconnect modifies registry)
+    local all_ids = {}
+    for cb_id in pairs(registry) do
+        table.insert(all_ids, cb_id)
+    end
+
+    for _, cb_id in ipairs(all_ids) do
+        _M.disconnect(cb_id)
+    end
+
+    -- Clear maps
+    handler_map = {}
+end
+
+-- ============================================================================
+-- stats() — for debugging
+-- ============================================================================
+
+function _M.stats()
+    local count = 0
+    for _ in pairs(registry) do
+        count = count + 1
+    end
+    return {
+        active_callbacks = count,
+        next_id = next_id,
+    }
+end
+
+return _M
+)EVENTS";
+
+    const fs::path path = app_dir / "events.lua";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer, "--");
+    writer << kEventsBridge;
+
+    std::println(stderr, "LuaJIT app: wrote app.lua and events.lua in {}", app_dir.string());
+}
+
+// -------------------------------------------------------------------------
+// app.lua — the wx.App wrapper over the host's statically linked kwxApp_* functions
+// -------------------------------------------------------------------------
+
+void LuaJITEmitter::GenerateAppFile(const fs::path& app_dir)
+{
+    // The wxApp and the main event loop stay hand-written in the wxLuaJit executable
+    // (src/main.cpp) and are never generated: this module only wraps the statically linked
+    // kwxApp_* host functions, whose ffi.cdef declarations come from lua/wx/init.lua.  The
+    // emitted text is byte-identical to the hand-written lua/wx/app.lua after the banner.
+    static constexpr std::string_view kAppModule = R"APP(--[[
+    lua/wx/app.lua — Application class for wxLuaJit
+
+    Provides the wx.App class for managing the application lifecycle.
+    kwxApp functions are statically linked into the wxLuaJit executable;
+    their ffi.cdef declarations are provided by lua/wx/init.lua.
+
+    Usage:
+        local app = wx.App()
+        -- ... create windows ...
+        app:MainLoop()
+]]
+
+local ffi = require("ffi")
+local C = ffi.C
+
+-- ============================================================================
+-- App Class
+-- ============================================================================
+
+local App = {}
+App.__index = App
+
+-- Create a new wxApp wrapper
+-- Note: The actual wxApp is created and managed by the C++ side (main.cpp).
+-- This Lua object just provides access to the application methods.
+function App.new()
+    local self = setmetatable({}, App)
+    return self
+end
+
+-- Run the main event loop
+function App:MainLoop()
+    return C.kwxApp_MainLoop()
+end
+
+-- Request to exit the main loop
+function App:ExitMainLoop()
+    C.kwxApp_ExitMainLoop()
+end
+
+-- Exit the application (alias for ExitMainLoop)
+function App:Exit()
+    C.kwxApp_ExitMainLoop()
+end
+
+-- Process pending events without blocking
+-- @return boolean true if there are more events to process
+function App:Yield()
+    return C.kwxApp_Yield() ~= 0
+end
+
+-- Check if there are pending events
+-- @return boolean
+function App:Pending()
+    return C.kwxApp_Pending() ~= 0
+end
+
+-- Process a single event
+function App:Dispatch()
+    C.kwxApp_Dispatch()
+end
+
+-- Get the application name
+-- @return string|nil
+function App:GetAppName()
+    local cstr = C.kwxApp_GetAppName()
+    if cstr == nil then return nil end
+    return ffi.string(cstr)
+end
+
+-- Set the application name
+-- @param name string
+function App:SetAppName(name)
+    C.kwxApp_SetAppName(name)
+end
+
+-- Get the top window
+-- @return cdata void* pointer
+function App:GetTopWindow()
+    return C.kwxApp_GetTopWindow()
+end
+
+-- Set the top window
+-- @param window table with _ptr field, or nil
+function App:SetTopWindow(window)
+    local ptr = window and window._ptr or nil
+    C.kwxApp_SetTopWindow(ptr)
+end
+
+-- Initialize all image handlers (called automatically by wxLuaJit main.cpp)
+function App:InitAllImageHandlers()
+    C.kwxApp_InitAllImageHandlers()
+end
+
+-- Ring the system bell
+function App:Bell()
+    C.kwxApp_Bell()
+end
+
+-- Sleep for specified milliseconds
+-- @param ms number
+function App:MilliSleep(ms)
+    C.kwxApp_MilliSleep(ms)
+end
+
+-- Sleep for specified seconds
+-- @param seconds number
+function App:Sleep(seconds)
+    C.kwxApp_Sleep(seconds)
+end
+
+return App
+)APP";
+
+    const fs::path path = app_dir / "app.lua";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        std::println(stderr, "Error: cannot create {}", path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer, "--");
+    writer << kAppModule;
+}
+
 // The generation sequence without the closing summary line.  Generate() and
 // VerifyUiDescriptor() both run exactly these steps, so a verified tree is the tree a real
 // generation produces.
 void LuaJITEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out_dir)
 {
-    (void) fs::create_directories(out_dir);
+    std::ignore = fs::create_directories(out_dir);
 
     // Raw FFI layer
     GenerateEvents(ffi_data, out_dir);
@@ -1042,6 +1452,24 @@ void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
     writer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
     writer << "    C.kwxUtf8Buffer_Delete(buf)\n";
     writer << "    C.wxString_Delete(ws_ptr)\n";
+    writer << "    return str\n";
+    writer << "end\n";
+    writer << "\n";
+
+    // A borrowed wxString: the pointer a hook callback receives as an argument, or any wxString
+    // the callee owns.  It must be read without releasing it -- wxs_to_str() deletes its argument
+    // and would free memory wxWidgets still owns.
+    writer
+        << "--- Read a borrowed wxString pointer WITHOUT freeing it. A hook callback argument,\n";
+    writer << "--- or any wxString owned by another object, must be read this way:\n";
+    writer << "--- wxs_to_str() deletes its argument and would corrupt the heap here.\n";
+    writer << "--- @param ws_ptr cdata wxString pointer owned by the callee\n";
+    writer << "--- @return string\n";
+    writer << "function M.borrow_wxs(ws_ptr)\n";
+    writer << "    if ws_ptr == nil then return \"\" end\n";
+    writer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
+    writer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
+    writer << "    C.kwxUtf8Buffer_Delete(buf)\n";
     writer << "    return str\n";
     writer << "end\n";
     writer << "\n";
@@ -2326,13 +2754,18 @@ UiDescriptor LuaJITEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
             LuaUiRoleCallable(parsed_ffi, *std_button_class, { "Realize" });
     }
 
-    // The Lua layer owns no entry point: an application starts by requiring the idiomatic module
-    // and driving the event loop itself, so emit_entry stays false.  Nothing in the generated
-    // tree sets the top-level window (kwxApp_SetTopWindow lives in examples/CApp), so the block
-    // carries a reason instead of a symbol.
+    // The LuaJIT host executable drives the event loop: src/main.cpp, hand-written and never
+    // generated, creates the wxApp and runs it, so no entry is emitted and emit_entry stays
+    // false — a recorded decision, not an oversight.  The app module itself is generated
+    // (app.lua), and its SetTopWindow wraps the statically linked kwxApp_SetTopWindow host
+    // function, taking the wrapper handle (or nil).
     descriptor.app.entry = "kwxffi_idiomatic_gen";
     descriptor.app.entry_signature = "local wx = require(\"kwxffi_idiomatic_gen\")";
-    descriptor.app.set_top_window = LuaUiUnsupportedCallable();
+    descriptor.app.set_top_window = UiCallable {
+        .symbol = "SetTopWindow",
+        .params = { UiParam { .name = "window", .type = "cdata" } },
+        .idiom = "method-on-self",
+    };
     descriptor.app.emit_entry = false;
 
     return descriptor;
@@ -2342,15 +2775,16 @@ UiDescriptor LuaJITEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
 // LuaJITEmitter::VerifyUiDescriptor
 // -------------------------------------------------------------------------
 
-// One `function M:Name(...)` / `function M.Name(...)` declaration found in the generated tree.
+// One `function Table:Name(...)` / `function Table.Name(...)` declaration found in the generated
+// tree.  The table is usually `M`; app.lua declares its methods on `App`.
 struct LuaUiDeclaration
 {
     std::string name;
     size_t arg_count = 0;
 };
 
-// Collect every declaration in one generated file.  EmitIdiomaticClassFile() always writes a
-// signature on a single line, so a line at a time is sufficient.
+// Collect every declaration in one generated file.  EmitIdiomaticClassFile() and GenerateAppFile()
+// always write a signature on a single line, so a line at a time is sufficient.
 static void LuaCollectDeclarations(const fs::path& file_path,
                                    std::vector<LuaUiDeclaration>& declarations)
 {
@@ -2363,14 +2797,22 @@ static void LuaCollectDeclarations(const fs::path& file_path,
     std::string line;
     while (std::getline(input, line))
     {
-        const size_t header_pos = line.find("function M");
+        const size_t header_pos = line.find("function ");
         if (header_pos == std::string::npos)
         {
             continue;
         }
 
-        size_t cursor = header_pos + std::string_view("function M").size();
-        if (cursor >= line.size())
+        // `function M:Name(...)` in a class module, `function App:SetTopWindow(...)` in app.lua:
+        // skip the table name and require the ':' or '.' that makes this a method declaration.
+        size_t cursor = header_pos + std::string_view("function ").size();
+        const size_t table_start = cursor;
+        while (cursor < line.size() &&
+               (std::isalnum(static_cast<unsigned char>(line[cursor])) != 0 || line[cursor] == '_'))
+        {
+            ++cursor;
+        }
+        if (cursor == table_start || cursor >= line.size())
         {
             continue;
         }
@@ -2491,6 +2933,11 @@ std::vector<std::string> LuaJITEmitter::VerifyUiDescriptor(const UiDescriptor& d
     }
 
     GenerateInto(*m_ui_model, generated_dir);
+
+    // The app module is app-surface output, so GenerateInto() never writes it.  It is regenerated
+    // here, into the scratch tree emit-ui deletes afterwards, so app.set_top_window is verified
+    // against the text the emitter actually produces.
+    GenerateAppFile(generated_dir);
 
     std::vector<std::pair<std::string, const UiCallable*>> callables;
     LuaUiCollectCallables(descriptor, callables);

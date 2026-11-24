@@ -781,16 +781,16 @@ extern "C"
     {
         return new wxInitializer();
     }
-}
 
-// ---- wxTimer -----------------------------------------------------------
+    // ---- wxTimer -----------------------------------------------------------
 
-EXPORT int wxTimer_GetId(wxTimer* self)
-{
-    return self == nullptr ? 0 : self->GetId();
-}
+    EXPORT int wxTimer_GetId(wxTimer* self)
+    {
+        return self == nullptr ? 0 : self->GetId();
+    }
 
-EXPORT wxEvtHandler* wxTimer_GetOwner(wxTimer* self)
-{
-    return self == nullptr ? nullptr : self->GetOwner();
+    EXPORT wxEvtHandler* wxTimer_GetOwner(wxTimer* self)
+    {
+        return self == nullptr ? nullptr : self->GetOwner();
+    }
 }

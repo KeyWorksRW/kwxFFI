@@ -21,6 +21,7 @@ class FortranEmitter : public LanguageEmitter
 {
 public:
     void Generate(const ParsedFFI& ffi_data, const std::filesystem::path& outDir) override;
+    void GenerateApp(const ParsedFFI& parsed_ffi, const std::filesystem::path& app_dir) override;
     VerifyResult Verify(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir) override;
     [[nodiscard]] std::string_view Name() const override { return "fortran"; }
     [[nodiscard]] CoverageInfo Coverage(const ParsedFFI& ffi_data) const override;

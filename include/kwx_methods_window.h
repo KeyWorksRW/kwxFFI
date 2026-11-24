@@ -25,6 +25,16 @@ TClass(wxSizer) wxWindow_GetContainingSizer(TSelf(wxWindow) pObject);
 TClassOwned(wxSize) wxWindow_GetMinSizeFromKnownDirection(TSelf(wxWindow) pObject, int direction,
                                                           int size, int availableOtherDir);
 TBool wxWindow_IsTransparentBackgroundSupported(TSelf(wxWindow) pObject, void* reason);
+// The explanation wxWidgets gives for refusing a transparent background.  This is the
+// `wxString* reason` out-parameter of wxWindowBase::IsTransparentBackgroundSupported(),
+// which a foreign caller cannot supply: the callee writes into a wxString it does not own,
+// and a TClass(wxString) parameter is emitted as a throwaway input string in several
+// backends, so that slot must stay a bare pointer.  The return is an owned TString (release
+// it with wxCFree) and is empty when the background IS supported.
+// wxWindowMSW::IsTransparentBackgroundSupported() is a hard `true` and never writes the
+// reason, so this returns "" on MSW; on platforms that refuse, it carries their text.
+// Use wxWindow_IsTransparentBackgroundSupported for the boolean answer.
+TString wxWindow_GetTransparentBackgroundReason(TSelf(wxWindow) pObject);
 void wxWindow_PostSizeEvent(TSelf(wxWindow) pObject);
 void wxWindow_UnreserveControlId(int id, int count);
 int wxWindow_GetWindowVariant(TSelf(wxWindow) pObject);
@@ -251,7 +261,7 @@ TBool wxFrame_IsClientAreaChild(TSelf(wxFrame) pObject, TClass(wxWindow) child);
 /* wxTopLevelWindow                                                          */
 /* ------------------------------------------------------------------------- */
 
-TClassDefExtend(wxTopLevelWindow, wxWindow) TBool
+TClassDefExtend(wxTopLevelWindow, wxNonOwnedWindow) TBool
     wxTopLevelWindow_IsAlwaysMaximized(TSelf(wxTopLevelWindow) pObject);
 TClass(wxIconBundle) wxTopLevelWindow_GetIcons(TSelf(wxTopLevelWindow) pObject);
 TBool wxTopLevelWindow_EnableFullScreenView(TSelf(wxTopLevelWindow) pObject, TBool enable,
@@ -383,7 +393,7 @@ void wxSizerFlags_CentreVertical(TSelf(wxSizerFlags) pObject);
 
 /* wxTopLevelWindow ---------------------------------------------------------- */
 
-TClassDefExtend(wxTopLevelWindow, wxWindow) TClass(wxWindow)
+TClassDefExtend(wxTopLevelWindow, wxNonOwnedWindow) TClass(wxWindow)
     wxTopLevelWindow_GetTmpDefaultItem(TSelf(wxTopLevelWindow) pObject);
 // The public IsVisible() override; the wxWindow spelling of the same test is wxWindow_IsShown.
 TBool wxTopLevelWindow_IsVisible(TSelf(wxTopLevelWindow) pObject);

@@ -22,6 +22,7 @@ class TypeScriptEmitter : public LanguageEmitter
 {
 public:
     void Generate(const ParsedFFI& ffi, const std::filesystem::path& out_dir) override;
+    void GenerateApp(const ParsedFFI& parsed_ffi, const std::filesystem::path& app_dir) override;
     // Intentionally unsupported: this emitter has no independent Verify implementation.
     // Real verification of generated TypeScript is done by VerifyGeneratedFiles() /
     // the `kwxgen verify` command.  Any generic caller receives a guaranteed failure.
@@ -56,6 +57,9 @@ private:
 
     // Emits kwx_gen.ts — barrel re-export of all generated modules.
     static void GenerateIndex(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
+
+    // Emits kwxApp.ts — the runtime's application lifecycle layer.
+    static void GenerateAppFile(const std::filesystem::path& app_dir);
 
     // Emits the body of a single TypeScript class wrapper file.
     static void EmitClassFile(std::ostream& output, const ClassInfo& cls, const ParsedFFI& ffi,

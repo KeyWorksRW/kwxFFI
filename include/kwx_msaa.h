@@ -61,9 +61,25 @@ extern "C"
     // get_accState(); -1 when the state cannot be obtained.
     EXPORT int kwxMSAA_GetState(void* accessible, int childId);
 
-    // get_accChild(childId) as an IAccessible*, or null when that child is a
-    // simple element rather than an object. Release with kwxMSAA_Release.
+    // get_accChild(childId) as an IAccessible*, or null when there is no child object --
+    // both when that child is a simple element and when it is a child object whose
+    // QueryInterface(IID_IAccessible) failed. Use kwxMSAA_GetChildWithStatus when those
+    // two cases must be told apart. Release with kwxMSAA_Release.
     EXPORT void* kwxMSAA_GetChild(void* accessible, int childId);
+
+    // kwxMSAA_GetChild() cannot say why it returned null: a simple element and an
+    // accessible object whose QueryInterface(IID_IAccessible) failed both arrive as a null
+    // pointer. This companion answers the question the C++ sample asks with
+    // `S_OK == get_accChild(...) && pDisp`:
+    //   *result == 0     -- a real accessible object was obtained: get_accChild() returned
+    //                       S_OK and produced a dispatch. The returned pointer is that
+    //                       object's IAccessible*, or null when its QueryInterface failed;
+    //                       either way "this is a real object" is the true answer.
+    //   *result == 1     -- S_FALSE: a simple element, with no child object.
+    //   any other value  -- get_accChild() itself failed; that HRESULT is reported.
+    // A null `accessible` reports E_FAIL. On platforms without MSAA, *result is -1 and the
+    // function returns null. The returned object is released with kwxMSAA_Release.
+    EXPORT void* kwxMSAA_GetChildWithStatus(void* accessible, int childId, TIntOut result);
 
     // AccessibleChildren(): the number of children the OS enumerates, or -1 when
     // the call fails. This is the count the accessibility layer itself reports,

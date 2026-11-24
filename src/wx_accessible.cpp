@@ -677,6 +677,20 @@ wxAccStatus kwxAccessible::GetSelections(wxVariant* selections)
     return static_cast<wxAccStatus>(m_get_selections_func(m_object, selections));
 }
 
+// Every hook setter below is declared with TSelf(wxAccessible), which the C ABI spells void*, so a
+// caller can hand one any wxAccessible -- including the plain wxWindowAccessible that
+// wxWindowAccessible_Create builds. Only kwxAccessible carries the hook storage, and writing a
+// callback through an unchecked cast would put it past the end of a plain wxWindowAccessible. The
+// setters therefore resolve the receiver with this checked cast and do nothing when it is not our
+// helper.
+namespace
+{
+    kwxAccessible* AsHookHelper(void* object)
+    {
+        return object ? dynamic_cast<kwxAccessible*>(static_cast<wxAccessible*>(object)) : nullptr;
+    }
+}  // namespace
+
 extern "C"
 {
     EXPORT void* wxAccessible_Create(wxWindow* win, void* pObject)
@@ -726,247 +740,377 @@ extern "C"
     #endif
     }
 
-    EXPORT void wxAccessible_SetOnHitTest(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnHitTest(void* self, void* pFunction)
     {
-        self->SetOnHitTest(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnHitTest(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetLocation(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetLocation(void* self, void* pFunction)
     {
-        self->SetOnGetLocation(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetLocation(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnNavigate(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnNavigate(void* self, void* pFunction)
     {
-        self->SetOnNavigate(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnNavigate(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetName(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetName(void* self, void* pFunction)
     {
-        self->SetOnGetName(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetName(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetChildCount(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetChildCount(void* self, void* pFunction)
     {
-        self->SetOnGetChildCount(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetChildCount(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetChild(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetChild(void* self, void* pFunction)
     {
-        self->SetOnGetChild(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetChild(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetParent(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetParent(void* self, void* pFunction)
     {
-        self->SetOnGetParent(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetParent(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnDoDefaultAction(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnDoDefaultAction(void* self, void* pFunction)
     {
-        self->SetOnDoDefaultAction(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnDoDefaultAction(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetDefaultAction(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetDefaultAction(void* self, void* pFunction)
     {
-        self->SetOnGetDefaultAction(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetDefaultAction(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetDescription(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetDescription(void* self, void* pFunction)
     {
-        self->SetOnGetDescription(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetDescription(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetHelpText(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetHelpText(void* self, void* pFunction)
     {
-        self->SetOnGetHelpText(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetHelpText(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetKeyboardShortcut(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetKeyboardShortcut(void* self, void* pFunction)
     {
-        self->SetOnGetKeyboardShortcut(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetKeyboardShortcut(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetRole(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetRole(void* self, void* pFunction)
     {
-        self->SetOnGetRole(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetRole(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetState(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetState(void* self, void* pFunction)
     {
-        self->SetOnGetState(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetState(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetValue(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetValue(void* self, void* pFunction)
     {
-        self->SetOnGetValue(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetValue(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnSelect(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnSelect(void* self, void* pFunction)
     {
-        self->SetOnSelect(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnSelect(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetFocus(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetFocus(void* self, void* pFunction)
     {
-        self->SetOnGetFocus(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetFocus(pFunction);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetSelections(kwxAccessible* self, void* pFunction)
+    EXPORT void wxAccessible_SetOnGetSelections(void* self, void* pFunction)
     {
-        self->SetOnGetSelections(pFunction);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetSelections(pFunction);
+        }
     }
 
     // Uniform single-thunk form: one thunk plus a per-hook token, so a runtime with a
     // single native 3-argument void thunk can install every accessibility hook. A
     // …WithData setter takes precedence over the plain typed setter for the same hook.
-    EXPORT void wxAccessible_SetOnHitTestWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnHitTestWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnHitTestWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnHitTestWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetLocationWithData(kwxAccessible* self, void* pFunction,
-                                                      void* data)
+    EXPORT void wxAccessible_SetOnGetLocationWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetLocationWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetLocationWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnNavigateWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnNavigateWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnNavigateWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnNavigateWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetNameWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnGetNameWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetNameWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetNameWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetChildCountWithData(kwxAccessible* self, void* pFunction,
-                                                        void* data)
+    EXPORT void wxAccessible_SetOnGetChildCountWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetChildCountWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetChildCountWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetChildWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnGetChildWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetChildWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetChildWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetParentWithData(kwxAccessible* self, void* pFunction,
-                                                    void* data)
+    EXPORT void wxAccessible_SetOnGetParentWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetParentWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetParentWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnDoDefaultActionWithData(kwxAccessible* self, void* pFunction,
-                                                          void* data)
+    EXPORT void wxAccessible_SetOnDoDefaultActionWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnDoDefaultActionWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnDoDefaultActionWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetDefaultActionWithData(kwxAccessible* self, void* pFunction,
-                                                           void* data)
+    EXPORT void wxAccessible_SetOnGetDefaultActionWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetDefaultActionWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetDefaultActionWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetDescriptionWithData(kwxAccessible* self, void* pFunction,
-                                                         void* data)
+    EXPORT void wxAccessible_SetOnGetDescriptionWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetDescriptionWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetDescriptionWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetHelpTextWithData(kwxAccessible* self, void* pFunction,
-                                                      void* data)
+    EXPORT void wxAccessible_SetOnGetHelpTextWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetHelpTextWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetHelpTextWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetKeyboardShortcutWithData(kwxAccessible* self, void* pFunction,
+    EXPORT void wxAccessible_SetOnGetKeyboardShortcutWithData(void* self, void* pFunction,
                                                               void* data)
     {
-        self->SetOnGetKeyboardShortcutWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetKeyboardShortcutWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetRoleWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnGetRoleWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetRoleWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetRoleWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetStateWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnGetStateWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetStateWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetStateWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetValueWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnGetValueWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetValueWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetValueWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnSelectWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnSelectWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnSelectWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnSelectWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetFocusWithData(kwxAccessible* self, void* pFunction, void* data)
+    EXPORT void wxAccessible_SetOnGetFocusWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetFocusWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetFocusWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetOnGetSelectionsWithData(kwxAccessible* self, void* pFunction,
-                                                        void* data)
+    EXPORT void wxAccessible_SetOnGetSelectionsWithData(void* self, void* pFunction, void* data)
     {
-        self->SetOnGetSelectionsWithData(pFunction, data);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetOnGetSelectionsWithData(pFunction, data);
+        }
     }
 
-    EXPORT void wxAccessible_SetHookResult(kwxAccessible* self, int result)
+    EXPORT void wxAccessible_SetHookResult(void* self, int result)
     {
-        self->SetHookResult(result);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetHookResult(result);
+        }
     }
 
-    EXPORT void wxAccessible_SetHitTestResult(kwxAccessible* self, int childId, void* childObject)
+    EXPORT void wxAccessible_SetHitTestResult(void* self, int childId, void* childObject)
     {
-        self->SetHitTestResult(childId, childObject);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetHitTestResult(childId, childObject);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetLocationResult(kwxAccessible* self, int xPos, int yPos,
-                                                  int rectWidth, int rectHeight)
+    EXPORT void wxAccessible_SetGetLocationResult(void* self, int xPos, int yPos, int rectWidth,
+                                                  int rectHeight)
     {
-        self->SetGetLocationResult(xPos, yPos, rectWidth, rectHeight);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetLocationResult(xPos, yPos, rectWidth, rectHeight);
+        }
     }
 
-    EXPORT void wxAccessible_SetNavigateResult(kwxAccessible* self, int toId, void* toObject)
+    EXPORT void wxAccessible_SetNavigateResult(void* self, int toId, void* toObject)
     {
-        self->SetNavigateResult(toId, toObject);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetNavigateResult(toId, toObject);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetChildCountResult(kwxAccessible* self, int childCount)
+    EXPORT void wxAccessible_SetGetChildCountResult(void* self, int childCount)
     {
-        self->SetGetChildCountResult(childCount);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetChildCountResult(childCount);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetChildResult(kwxAccessible* self, void* child)
+    EXPORT void wxAccessible_SetGetChildResult(void* self, void* child)
     {
-        self->SetGetChildResult(child);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetChildResult(child);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetParentResult(kwxAccessible* self, void* parent)
+    EXPORT void wxAccessible_SetGetParentResult(void* self, void* parent)
     {
-        self->SetGetParentResult(parent);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetParentResult(parent);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetRoleResult(kwxAccessible* self, int role)
+    EXPORT void wxAccessible_SetGetRoleResult(void* self, int role)
     {
-        self->SetGetRoleResult(role);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetRoleResult(role);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetStateResult(kwxAccessible* self, int state)
+    EXPORT void wxAccessible_SetGetStateResult(void* self, int state)
     {
-        self->SetGetStateResult(state);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetStateResult(state);
+        }
     }
 
-    EXPORT void wxAccessible_SetGetFocusResult(kwxAccessible* self, int childId, void* child)
+    EXPORT void wxAccessible_SetGetFocusResult(void* self, int childId, void* child)
     {
-        self->SetGetFocusResult(childId, child);
+        if (kwxAccessible* helper = AsHookHelper(self))
+        {
+            helper->SetGetFocusResult(childId, child);
+        }
     }
 
     // `name` is the const char** CallStringFunc() handed to a string-returning callback.

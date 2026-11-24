@@ -61,6 +61,13 @@ public:
     // Generate all output files for this language into outDir.
     virtual void Generate(const ParsedFFI& ffi, const std::filesystem::path& outDir) = 0;
 
+    // Generate this language's app/runtime surface into appDir.  The API tree is emitted by
+    // Generate(); the two outputs are independently selectable commands.  default: this
+    // backend emits no app surface.
+    virtual void GenerateApp(const ParsedFFI& /* ffi */, const std::filesystem::path& /* appDir */)
+    {
+    }
+
     // Verify existing generated files in dir match the current FFI model.
     virtual VerifyResult Verify(const ParsedFFI& ffi, const std::filesystem::path& dir) = 0;
 

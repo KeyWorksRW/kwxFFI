@@ -8,7 +8,7 @@
 // reached from a foreign language without hand-writing vtables, so this file
 // exposes the same read-only view through plain C entry points. Only MSW
 // implements the API; the platform split lives in the anonymous-namespace
-// helpers below, so all fifteen exported definitions stay unguarded and the
+// helpers below, so all sixteen exported definitions stay unguarded and the
 // bindings and the export manifest carry an identical surface on every
 // platform.
 
@@ -67,7 +67,7 @@ static void StoreStatus(int* result, HRESULT status)
 
 // The Windows accessibility API is the only real implementation; every other
 // platform answers "nothing available". Keeping the split in this static
-// helper layer leaves all 15 exported definitions unguarded, which is what
+// helper layer leaves all 16 exported definitions unguarded, which is what
 // tests/checks/guard_parity.py requires.
 namespace
 {
@@ -268,8 +268,9 @@ namespace
         return state;
     }
 
-    void* MSAAGetChild(void* accessible, int child_id)
+    void* MSAAGetChildWithStatus(void* accessible, int child_id, int* result)
     {
+        StoreStatus(result, E_FAIL);
         if (!accessible)
         {
             return nullptr;
@@ -277,22 +278,34 @@ namespace
 
         VARIANT var = MakeChildVariant(child_id);
         IDispatch* dispatch = nullptr;
-        const HRESULT result = static_cast<IAccessible*>(accessible)->get_accChild(var, &dispatch);
+        const HRESULT status = static_cast<IAccessible*>(accessible)->get_accChild(var, &dispatch);
         VariantClear(&var);
-        if (FAILED(result) || !dispatch)
+        if (status != S_OK || !dispatch)
         {
-            // A simple element is not an object and has no child interface.
+            // A simple element is not an object and has no child interface; report S_FALSE
+            // so the caller's `result == 0` test reproduces `S_OK == get_accChild && pDisp`.
+            StoreStatus(result, FAILED(status) ? status : S_FALSE);
+            if (dispatch)
+            {
+                dispatch->Release();
+            }
             return nullptr;
         }
 
+        // Real object: the answer is "yes" even if the accessibility QueryInterface below fails.
+        StoreStatus(result, S_OK);
         void* child = nullptr;
-        const HRESULT query_result = dispatch->QueryInterface(IID_IAccessible, &child);
-        dispatch->Release();
-        if (FAILED(query_result))
+        if (FAILED(dispatch->QueryInterface(IID_IAccessible, &child)))
         {
-            return nullptr;
+            child = nullptr;
         }
+        dispatch->Release();
         return child;
+    }
+
+    void* MSAAGetChild(void* accessible, int child_id)
+    {
+        return MSAAGetChildWithStatus(accessible, child_id, nullptr);
     }
 
     int MSAAGetAccessibleChildCount(void* accessible)
@@ -444,9 +457,19 @@ namespace
         return 0;
     }
 
+    void* MSAAGetChildWithStatus([[maybe_unused]] void* accessible, [[maybe_unused]] int child_id,
+                                 int* result)
+    {
+        if (result)
+        {
+            *result = -1;
+        }
+        return nullptr;
+    }
+
     void* MSAAGetChild([[maybe_unused]] void* accessible, [[maybe_unused]] int child_id)
     {
-        return nullptr;
+        return MSAAGetChildWithStatus(accessible, child_id, nullptr);
     }
 
     int MSAAGetAccessibleChildCount([[maybe_unused]] void* accessible)
@@ -526,6 +549,11 @@ extern "C"
     EXPORT void* kwxMSAA_GetChild(void* accessible, int child_id)
     {
         return MSAAGetChild(accessible, child_id);
+    }
+
+    EXPORT void* kwxMSAA_GetChildWithStatus(void* accessible, int childId, TIntOut result)
+    {
+        return MSAAGetChildWithStatus(accessible, childId, result);
     }
 
     EXPORT int kwxMSAA_GetAccessibleChildCount(void* accessible)

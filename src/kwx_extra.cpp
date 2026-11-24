@@ -2709,6 +2709,23 @@ extern "C"
         wxConfigBase::Set(self);
     }
 
+    // wxConfigBase::Set() is a static. The receiver-less declaration in
+    // include/kwx_classes_sync.h is what makes every emitter place this function at module
+    // scope instead of on the class. A null argument detaches the current config and is the
+    // port of `delete wxConfig::Set(nullptr)`.
+    EXPORT wxConfigBase* wxConfigBase_SetCurrent(wxConfigBase* config)
+    {
+        return wxConfigBase::Set(config);
+    }
+
+    // The parameterless form: detach the current config and return it. Rust's
+    // class-valued parameters are non-null references, so this is the form every backend
+    // can call; `delete wxConfig::Set(nullptr)` is its C++ spelling.
+    EXPORT wxConfigBase* wxConfigBase_DetachCurrent()
+    {
+        return wxConfigBase::Set(nullptr);
+    }
+
     EXPORT wxFileConfig* wxFileConfig_Create(wxInputStream* inp)
     {
         return new wxFileConfig(*inp);

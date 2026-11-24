@@ -256,7 +256,7 @@ namespace
         // (Go's wx/event.go implements EvtHandler.Bind/Unbind idiomatically).
         std::map<std::string, std::vector<std::string>> consumer_members;
         // Consumer-owned hand-written runtime files that the emitter deliberately does not
-        // generate (Go's wx/types.go, event.go, app.go, xpm.go).  A real consumer build has
+        // generate (Go's wx/types.go, event.go, app.go).  A real consumer build has
         // them, so the isolated gate package must stage the same files to be a fair test.
         // {kwx_root} in consumer_files_root expands to the current working directory.
         std::string consumer_files_root;
@@ -2482,6 +2482,10 @@ int RunSampleGate(const SampleGateOptions& options)
         }
     }
     emitter->Generate(parsed_ffi, language_dir);
+    // The app/runtime surface is a separate command, so the gate must compose both: generated
+    // API files reference app-output types and converters (e.g. Go's Size/Point/Rect and their
+    // pointer converters) that the API tree alone does not provide.
+    emitter->GenerateApp(parsed_ffi, language_dir);
     const GeneratedTree tree = IndexGeneratedTree(language_dir);
     const FortranTypeIndex fortran_types =
         options.lang == "fortran" ? BuildFortranTypeIndex(tree) : FortranTypeIndex {};

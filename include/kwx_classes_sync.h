@@ -163,6 +163,21 @@ void wxComboCtrl_UseAltPopupWindow(TSelf(wxComboCtrl) pObject, TBool enable);
 
 TClassDef(wxConfigBase) TClass(wxConfigBase) wxConfigBase_Get();
 void wxConfigBase_Set(TSelf(wxConfigBase) pObject);
+// wxConfigBase::Set() is a STATIC that swaps the global current config object and returns
+// the previous one (wx/confbase.h:98). wxConfigBase_Set() above declares it as an instance
+// method taking no argument, so a caller can neither detach the current config nor reach the
+// pointer it returns. This receiver-less declaration is the correct shape: pass a config
+// object to make it current. A NULL argument does detach the current config, but that is not
+// portable across backends - Rust's class-valued parameters are non-null references - so
+// wxConfigBase_DetachCurrent below is the form to use for detaching. The returned pointer is
+// the PREVIOUS current config; wxWidgets no longer owns it once it has been swapped out, so
+// the caller releases it with wxConfigBase_Delete. TClassOwned is what makes the generated
+// TypeScript free function return an owning wrapper instead of a raw Pointer.
+TClassOwned(wxConfigBase) wxConfigBase_SetCurrent(TClass(wxConfigBase) config);
+// The parameterless form of the same static: detach the current config and hand it back.
+// This is the exact port of `delete wxConfig::Set(nullptr)` and needs no nullable argument,
+// which Rust's class-valued parameters cannot express.
+TClassOwned(wxConfigBase) wxConfigBase_DetachCurrent();
 
 TClassDef(wxcPrintEvent) TBool wxcPrintEvent_GetContinue(TSelf(wxcPrintEvent) pObject);
 int wxcPrintEvent_GetEndPage(TSelf(wxcPrintEvent) pObject);
@@ -289,6 +304,8 @@ TBool wxFrame_IsIconized(TSelf(wxFrame) pObject);
 TBool wxFrame_IsMaximized(TSelf(wxFrame) pObject);
 void wxFrame_Maximize(TSelf(wxFrame) pObject);
 void wxFrame_SetIcon(TSelf(wxFrame) pObject, TClass(wxIcon) icon);
+// Redundant since wxFrame inherits wxNonOwnedWindow_SetShape; kept because dropping an export is
+// an ABI break.
 TBool wxFrame_SetShape(TSelf(wxFrame) pObject, TClass(wxRegion) region);
 void wxFrame_SetTitle(TSelf(wxFrame) pObject, TClass(wxString) text);
 TBool wxFrame_ShowFullScreen(TSelf(wxFrame) pObject, TBool show, int style);
