@@ -674,8 +674,9 @@ static std::vector<JuliaIdiomParam>
         const std::vector<std::string> names = JuliaSplitMacroArg(param.macro_arg);
         if (names.size() < 2)
         {
-            std::println(stderr, "Warning: {}({}) expected 2 names, got {}", param.macro_name,
-                         param.macro_arg, names.size());
+            ReportDiagnostic(DiagnosticSeverity::warning, param.macro_name + "(" + param.macro_arg +
+                                                              ") expected 2 names, got " +
+                                                              std::to_string(names.size()));
             return result;
         }
         result.push_back({ names[0] + "::Integer", "Cint(" + names[0] + ")", "", "" });
@@ -1246,8 +1247,9 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
     std::string method_name = naming.name;
     if (method_name.empty())
     {
-        std::println(stderr, "Warning: {}_{} produced an empty Julia method name; skipped",
-                     func.class_name, func.method_name);
+        ReportDiagnostic(DiagnosticSeverity::warning,
+                         func.class_name + "_" + func.method_name +
+                             " produced an empty Julia method name; skipped");
         return false;
     }
 
@@ -1475,8 +1477,14 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
 
 void JuliaEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& outDir)
 {
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
     GenerateInto(parsed_ffi, outDir);
-    std::println(stderr, "Julia: generated files in {}", outDir.string());
+    // Do not claim the tree was generated after an error: the run is about to fail.
+    if (ErrorCount() == 0)
+    {
+        std::println(stderr, "Julia: generated files in {}", outDir.string());
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -1486,6 +1494,8 @@ void JuliaEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& outDir)
 void JuliaEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
                                const fs::path& app_dir)
 {
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
     // Was hand-written as the event-bridge half of src/core/kwxapp.jl (the lifecycle half is
     // emitted into wx_app_gen.jl by GenerateAppFile).  The emitted text is byte-identical to
     // that range after the generation banner, so the two can be diffed.
@@ -1544,7 +1554,10 @@ function wx_disconnect!(window::wxWindow, event_type::Integer;
 end
 )JL";
 
-    std::ignore = fs::create_directories(app_dir);
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
 
     GenerateAppFile(app_dir);
 
@@ -1552,7 +1565,7 @@ end
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1670,13 +1683,16 @@ set_exit_on_frame_delete(flag::Bool) = kwxapp_setexitonframedelete(flag)
 
 )JL";
 
-    std::ignore = fs::create_directories(app_dir);
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
 
     const fs::path path = app_dir / "wx_app_gen.jl";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1688,7 +1704,10 @@ set_exit_on_frame_delete(flag::Bool) = kwxapp_setexitonframedelete(flag)
 // from the model the descriptor was built from.
 void JuliaEmitter::GenerateInto(const ParsedFFI& parsed_ffi, const fs::path& outDir)
 {
-    std::ignore = fs::create_directories(outDir);
+    if (!EnsureDirectory(outDir))
+    {
+        return;
+    }
 
     s_polymorphic_bases = ComputePolymorphicBases(parsed_ffi);
     s_parent_map = parsed_ffi.parent_map;
@@ -1721,7 +1740,7 @@ void JuliaEmitter::GenerateTypePreamble(const ParsedFFI& parsed_ffi, const fs::p
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1839,7 +1858,7 @@ void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2256,7 +2275,7 @@ void JuliaEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& o
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2295,7 +2314,7 @@ void JuliaEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2327,7 +2346,7 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2393,7 +2412,7 @@ void JuliaEmitter::GenerateClasses(const ParsedFFI& parsed_ffi, const fs::path& 
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2443,7 +2462,7 @@ void JuliaEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2474,7 +2493,7 @@ void JuliaEmitter::GenerateModule(const fs::path& outDir, const std::string& lib
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2848,7 +2867,7 @@ void JuliaEmitter::GenerateIdiomaticStructs(const ParsedFFI& parsed_ffi, const f
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2880,7 +2899,7 @@ void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const f
     ConditionalFileWriter master(masterPath);
     if (!master.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", masterPath.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + masterPath.string());
         return;
     }
     master << "# Code generated by kwxgen. DO NOT EDIT.\n";
@@ -2923,7 +2942,7 @@ void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const f
         ConditionalFileWriter output(filePath);
         if (!output.is_open())
         {
-            std::println(stderr, "Error: cannot create {}", filePath.string());
+            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + filePath.string());
             continue;
         }
         ++classCount;
@@ -2999,7 +3018,7 @@ void JuliaEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& parsed_ffi,
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3028,7 +3047,7 @@ void JuliaEmitter::GenerateIdiomaticExports(const fs::path& outDir)
     ConditionalFileWriter output(path);
     if (!output.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 

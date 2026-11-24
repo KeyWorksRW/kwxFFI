@@ -312,7 +312,15 @@ static void EmitFunctionInterface(std::ostream& output, const FunctionDecl& func
 
 void FortranEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& outDir)
 {
-    std::ignore = fs::create_directories(outDir);
+    // The counts describe exactly this run, so a reused emitter cannot report a stale result.
+    ResetDiagnostics();
+    diagnostics_.clear();
+    const DiagnosticSinkScope sink_scope(*this);
+
+    if (!EnsureDirectory(outDir))
+    {
+        return;
+    }
 
     // Sort once; passed to all sub-generators that need ordered output.
     std::vector<EventDecl> sorted_events = ffi_data.events;
@@ -343,8 +351,8 @@ void FortranEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& outDir)
     GenerateTypeTree(ffi_data, plan, outDir, generated_files);
     GenerateStringModule(plan, outDir, generated_files);
     GenerateEventsModule(ffi_data, plan, outDir, generated_files);
-    GenerateClassModules(ffi_data, plan, outDir, generated_files);
-    GenerateFreeFunctionModule(ffi_data, plan, outDir, generated_files);
+    GenerateClassModules(ffi_data, plan, outDir, generated_files, diagnostics_);
+    GenerateFreeFunctionModule(ffi_data, plan, outDir, generated_files, diagnostics_);
 
     // Every file is registered before the sweep, so a file this run did not write is either
     // stale (removed) or not generated at all.
@@ -371,9 +379,81 @@ VerifyResult FortranEmitter::Verify(const ParsedFFI& /* ffi_data */, const fs::p
 // wrapper types inherit.
 static constexpr std::string_view FORTRAN_ROOT_CLASS = "wxObject";
 
+// The FFI spells a few macro arguments with stray whitespace (TClass( wxArrayString)), so a
+// name used as a type key is trimmed before it reaches the type tree.
+[[nodiscard]] static std::string TrimFortranTypeName(std::string_view name)
+{
+    std::size_t first = 0;
+    while (first < name.size() && std::isspace(static_cast<unsigned char>(name[first])) != 0)
+    {
+        ++first;
+    }
+    std::size_t last = name.size();
+    while (last > first && std::isspace(static_cast<unsigned char>(name[last - 1])) != 0)
+    {
+        --last;
+    }
+    return std::string(name.substr(first, last - first));
+}
+
+// Class names a wrapper procedure declares as `class(<name>_t)` but the parsed model has no
+// ClassInfo for: an internal implementation class whose header is outside the parsed surface
+// (wxReadOnlyDC, wxFileDialogButtonImpl), a class defined by another translation unit
+// (wxRichTextLine), or a plain typedef/enum the FFI spells with TClass(...) (wxCoord,
+// wxDouble). Without its own type a wrapper degrades to type(c_ptr), so every name a signature
+// references is collected here and given a type in the kwx_types tree.
+[[nodiscard]] static std::set<std::string>
+    CollectFortranReferencedClassNames(const ParsedFFI& ffi_data)
+{
+    std::set<std::string> referenced_names;
+
+    const auto collect_from = [&referenced_names](const FunctionDecl& func)
+    {
+        for (const Param& param: func.params)
+        {
+            if (ClassifyFortranParam(param) != FortranParamKind::class_pointer)
+            {
+                continue;
+            }
+            const std::string class_name = TrimFortranTypeName(param.macro_arg);
+            if (!class_name.empty())
+            {
+                referenced_names.insert(class_name);
+            }
+        }
+        // Mirrors the returns_class branch of BuildFortranWrapperProcedure(): a wxString return
+        // becomes a native Fortran string, so it never names a class type.
+        if ((func.return_macro == "TClass" || func.return_macro == "TClassRef") &&
+            !func.return_arg.empty() && func.return_arg != "wxString")
+        {
+            referenced_names.insert(TrimFortranTypeName(func.return_arg));
+        }
+    };
+
+    for (const ClassInfo& class_info: ffi_data.classes)
+    {
+        for (const FunctionDecl& method: class_info.methods)
+        {
+            if (IsValidFunction(method))
+            {
+                collect_from(method);
+            }
+        }
+    }
+    for (const FunctionDecl& free_function: ffi_data.free_functions)
+    {
+        if (IsValidFunction(free_function))
+        {
+            collect_from(free_function);
+        }
+    }
+    return referenced_names;
+}
+
 // Every class the model knows about: parsed classes, every parent named by the hierarchy,
-// and every mixin. A mixin is not itself instantiated by a consumer, but wrapper modules
-// take `class(<mixin>_t)` arguments, so the type must exist.
+// every mixin, and every class a signature references without a ClassInfo entry. A mixin is
+// not itself instantiated by a consumer, but wrapper modules take `class(<mixin>_t)`
+// arguments, so the type must exist.
 [[nodiscard]] static std::set<std::string> CollectFortranClassNames(const ParsedFFI& ffi_data)
 {
     std::set<std::string> class_names;
@@ -397,6 +477,12 @@ static constexpr std::string_view FORTRAN_ROOT_CLASS = "wxObject";
         {
             class_names.insert(mixin_name);
         }
+    }
+    // A class only ever named by a signature still needs a type, or the wrapper that names it
+    // falls back to type(c_ptr) and emits a signature that does not match the model.
+    for (const std::string& referenced_name: CollectFortranReferencedClassNames(ffi_data))
+    {
+        class_names.insert(referenced_name);
     }
     class_names.insert(std::string(FORTRAN_ROOT_CLASS));
     return class_names;
@@ -467,6 +553,34 @@ static void CountFortranClassProcedures(const ClassInfo& class_info, const Parse
 // kwx_types.f90, so the whole type set counts as wrapped. A class contributes method counts
 // only when GenerateClassModules() actually writes a module for it, so the report measures
 // the emitted wrapper surface rather than the type tree.
+std::size_t FortranEmitter::ErrorCount() const
+{
+    // Wrapper diagnostics live in diagnostics_; an I/O failure reported through
+    // ReportDiagnostic() lands in the base counters, so a run must add both.
+    std::size_t error_count = LanguageEmitter::ErrorCount();
+    for (const FortranDiagnostic& diagnostic: diagnostics_)
+    {
+        if (diagnostic.severity == FortranDiagnostic::Severity::error)
+        {
+            ++error_count;
+        }
+    }
+    return error_count;
+}
+
+std::size_t FortranEmitter::WarningCount() const
+{
+    std::size_t warning_count = LanguageEmitter::WarningCount();
+    for (const FortranDiagnostic& diagnostic: diagnostics_)
+    {
+        if (diagnostic.severity == FortranDiagnostic::Severity::warning)
+        {
+            ++warning_count;
+        }
+    }
+    return warning_count;
+}
+
 CoverageInfo FortranEmitter::Coverage(const ParsedFFI& ffi_data) const
 {
     CoverageInfo report;
@@ -2203,6 +2317,22 @@ struct FortranClassModuleState
     return name_pos == std::string::npos ? declaration : declaration.substr(0, name_pos);
 }
 
+// Record one diagnostic and echo it, so a reader of the build log still sees which class and
+// method lost type information.  `diagnostics` is null when the caller only resolves names
+// (BuildFortranUiProcedureIndex()) and is not emitting output.
+static void RecordFortranDiagnostic(std::vector<FortranDiagnostic>* diagnostics,
+                                    FortranDiagnostic::Severity severity, std::string message)
+{
+    std::println(stderr, "{}: {}",
+                 severity == FortranDiagnostic::Severity::error ? "Fortran error" :
+                                                                  "Fortran warning",
+                 message);
+    if (diagnostics != nullptr)
+    {
+        diagnostics->push_back(FortranDiagnostic { severity, std::move(message) });
+    }
+}
+
 // Build the wrapper procedure for one model method or one free function. `self_type` is the
 // type the receiver is declared as, which is the consumer class for a mixin method.
 // `is_mixin_method` is true when the method comes from a mixin, which allows the folded-signature
@@ -2212,6 +2342,7 @@ struct FortranClassModuleState
 static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const FunctionDecl& func,
                                          const std::string& self_type,
                                          const std::map<std::string, std::string>& type_names,
+                                         std::vector<FortranDiagnostic>* diagnostics,
                                          bool is_mixin_method, bool is_free_function)
 {
     const std::string c_function = CFuncName(func);
@@ -2490,22 +2621,24 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
         if (kind == FortranParamKind::class_pointer || kind == FortranParamKind::self)
         {
+            // The type key is trimmed to match the type tree; see TrimFortranTypeName().
+            const std::string class_name = TrimFortranTypeName(param.macro_arg);
             const std::map<std::string, std::string>::const_iterator type_iter =
-                type_names.find(param.macro_arg);
+                type_names.find(class_name);
             if (type_iter != type_names.end())
             {
                 dummy_declarations.push_back("class(" + type_iter->second +
                                              "_t), intent(in) :: " + base_name);
                 call_arguments.push_back(base_name + "%ptr");
-                state.used_types.insert(param.macro_arg);
+                state.used_types.insert(class_name);
                 continue;
             }
             dummy_declarations.push_back("type(c_ptr), intent(in), value :: " + base_name);
             call_arguments.push_back(base_name);
-            std::println(stderr,
-                         "Fortran: {}.{} parameter '{}' uses an unknown class, "
-                         "falling back to type(c_ptr)",
-                         state.class_name, func.method_name, param.macro_arg);
+            RecordFortranDiagnostic(diagnostics, FortranDiagnostic::Severity::error,
+                                    state.class_name + "." + func.method_name + " parameter '" +
+                                        class_name +
+                                        "' uses an unknown class, falling back to type(c_ptr)");
             continue;
         }
 
@@ -2601,15 +2734,22 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
                 " :: " + raw_name);
             call_arguments.push_back(raw_name);
         }
-        std::println(stderr, "Fortran: {}.{} parameter '{}' ({}) falls back to type(c_ptr)",
-                     state.class_name, func.method_name, base_name,
-                     param.raw_type.empty() ? std::string("unknown") : param.raw_type);
+        // The emitted declaration is the exact ISO_C_BINDING expansion of the C interface, so
+        // the call is correct; only the wrapper's type sugar is lost.  Warning, not error.
+        RecordFortranDiagnostic(
+            diagnostics, FortranDiagnostic::Severity::warning,
+            state.class_name + "." + func.method_name + " parameter '" + base_name + "' (" +
+                (param.raw_type.empty() ? std::string("unknown") : param.raw_type) +
+                ") falls back to type(c_ptr)");
     }
 
     // Return handling. TBool becomes logical, TClass(wxString) and TString become Fortran
     // strings, a known class becomes its wrapper type, and everything else keeps the
     // ISO_C_BINDING type.
     bool returns_value = !func.return_type.empty() && func.return_type != "void";
+    // The type key a class return resolves through, trimmed to match the type tree; see
+    // TrimFortranTypeName().
+    const std::string return_class_name = TrimFortranTypeName(func.return_arg);
     std::string result_declaration;
     std::string result_assignment;
     std::string result_name = "result_value";
@@ -2659,22 +2799,22 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         else if (returns_class)
         {
             const std::map<std::string, std::string>::const_iterator type_iter =
-                type_names.find(func.return_arg);
+                type_names.find(return_class_name);
             if (type_iter != type_names.end())
             {
                 result_name = make_dummy_name("result_object");
                 result_is_wrapper = true;
                 result_declaration = "type(" + type_iter->second + "_t) :: " + result_name;
-                state.used_types.insert(func.return_arg);
+                state.used_types.insert(return_class_name);
             }
             else
             {
                 result_name = "result_value";
                 result_declaration = "type(c_ptr) :: result_value";
-                std::println(stderr,
-                             "Fortran: {}.{} returns an unknown class '{}', falling back to "
-                             "type(c_ptr)",
-                             state.class_name, func.method_name, func.return_arg);
+                RecordFortranDiagnostic(diagnostics, FortranDiagnostic::Severity::error,
+                                        state.class_name + "." + func.method_name +
+                                            " returns an unknown class '" + return_class_name +
+                                            "', falling back to type(c_ptr)");
             }
         }
         else if (func.return_type == "TBool" || func.return_type == "TBoolInt")
@@ -2754,7 +2894,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     else if (returns_value && result_is_wrapper)
     {
         const std::string owned_flag = func.returns_owned ? ".true." : ".false.";
-        result_assignment = result_name + " = " + type_names.at(func.return_arg) + "_from_ptr(" +
+        result_assignment = result_name + " = " + type_names.at(return_class_name) + "_from_ptr(" +
                             call_expression + ", " + owned_flag + ")";
     }
     else if (returns_value && result_declaration.starts_with("logical"))
@@ -2867,6 +3007,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 static void CollectFortranClassProcedures(FortranClassModuleState& state,
                                           const ClassInfo& class_info, const ParsedFFI& ffi_data,
                                           const std::map<std::string, std::string>& type_names,
+                                          std::vector<FortranDiagnostic>* diagnostics,
                                           std::set<std::string>& emitted_c_functions)
 {
     const auto emit_methods = [&](const ClassInfo& method_owner, bool is_mixin_method)
@@ -2882,7 +3023,7 @@ static void CollectFortranClassProcedures(FortranClassModuleState& state,
                 ++state.deduplicated_count;
                 continue;
             }
-            BuildFortranWrapperProcedure(state, method, state.type_name, type_names,
+            BuildFortranWrapperProcedure(state, method, state.type_name, type_names, diagnostics,
                                          is_mixin_method, false);
         }
     };
@@ -2972,7 +3113,8 @@ static void CollectFortranClassProcedures(FortranClassModuleState& state,
 }
 
 void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& class_info,
-                                     const ParsedFFI& ffi_data, const FortranModulePlan& plan)
+                                     const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                     std::vector<FortranDiagnostic>& diagnostics)
 {
     const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
     const std::map<std::string, std::string> type_names = BuildFortranTypeIdentifiers(class_names);
@@ -2996,7 +3138,8 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
     }
 
     std::set<std::string> emitted_c_functions;
-    CollectFortranClassProcedures(state, class_info, ffi_data, type_names, emitted_c_functions);
+    CollectFortranClassProcedures(state, class_info, ffi_data, type_names, &diagnostics,
+                                  emitted_c_functions);
 
     // Interfaces must be built before the public statements are written, because the builder
     // adds a public name for every generic it emits.
@@ -3058,7 +3201,8 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
 
 void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                           const fs::path& outDir,
-                                          std::set<std::string>& generated_files)
+                                          std::set<std::string>& generated_files,
+                                          std::vector<FortranDiagnostic>& diagnostics)
 {
     const std::unordered_set<std::string> wrapped_classes = CollectWrappedClasses(ffi_data);
     std::vector<std::string> ordered_classes(wrapped_classes.begin(), wrapped_classes.end());
@@ -3108,7 +3252,7 @@ void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const Fortr
         const fs::path module_path = outDir / (module_name + ".f90");
         {
             ConditionalFileWriter output(module_path);
-            EmitClassModule(output, *class_info, ffi_data, plan);
+            EmitClassModule(output, *class_info, ffi_data, plan, diagnostics);
         }
         generated_files.insert(module_name + ".f90");
         ++module_count;
@@ -3165,7 +3309,8 @@ void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const Fortr
 void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
                                                 const FortranModulePlan& plan,
                                                 const fs::path& outDir,
-                                                std::set<std::string>& generated_files)
+                                                std::set<std::string>& generated_files,
+                                                std::vector<FortranDiagnostic>& diagnostics)
 {
     std::vector<const FunctionDecl*> free_functions;
     free_functions.reserve(ffi_data.free_functions.size());
@@ -3246,7 +3391,8 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
             ++state.deduplicated_count;
             continue;
         }
-        BuildFortranWrapperProcedure(state, *func, std::string {}, type_names, false, true);
+        BuildFortranWrapperProcedure(state, *func, std::string {}, type_names, &diagnostics, false,
+                                     true);
     }
     if (!string_constants.empty())
     {
@@ -4048,7 +4194,14 @@ end module wx_app
 void FortranEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
                                  const fs::path& app_dir)
 {
-    std::ignore = fs::create_directories(app_dir);
+    ResetDiagnostics();
+    diagnostics_.clear();
+    const DiagnosticSinkScope sink_scope(*this);
+
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
 
     ConditionalFileWriter writer(app_dir / "wx_app.f90");
     WriteGeneratedAppHeader(writer, "!");
@@ -4170,7 +4323,9 @@ using FortranDeclarationArities = std::map<std::string, std::set<std::size_t>>;
         state.type_name = type_iter->second + "_t";
 
         std::set<std::string> emitted_c_functions;
-        CollectFortranClassProcedures(state, *class_info, ffi_data, type_names,
+        // This index only resolves names, so a diagnostic a real emission would record is not
+        // collected here.
+        CollectFortranClassProcedures(state, *class_info, ffi_data, type_names, nullptr,
                                       emitted_c_functions);
 
         std::map<std::string, FortranUiProcedure>& module_procedures = index[class_name];

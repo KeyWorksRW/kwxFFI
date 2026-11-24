@@ -76,6 +76,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <vector>
 
@@ -640,6 +641,22 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
         }
     }
     return nullptr;
+}
+
+// Create `directory` and any missing parents.  The throwing overload of create_directories
+// aborts the process when the path cannot be created, which hides the failure behind a crash;
+// report it instead so the command exits non-zero with a reason.
+[[nodiscard]] static bool CreateDirectoryTree(const fs::path& directory)
+{
+    std::error_code dir_error;
+    fs::create_directories(directory, dir_error);
+    if (dir_error)
+    {
+        std::println(stderr, "Error: cannot create directory {}: {}", directory.string(),
+                     dir_error.message());
+        return false;
+    }
+    return true;
 }
 
 // -------------------------------------------------------------------------
@@ -1303,12 +1320,18 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
 static void SyncGeneratedTree(const fs::path& staging, const fs::path& target,
                               std::set<fs::path>& expected)
 {
-    std::ignore = fs::create_directories(target);
+    if (!CreateDirectoryTree(target))
+    {
+        return;
+    }
 
     for (const fs::path& relative_path: CollectTreeFiles(staging))
     {
         const fs::path target_file = target / relative_path;
-        std::ignore = fs::create_directories(target_file.parent_path());
+        if (!CreateDirectoryTree(target_file.parent_path()))
+        {
+            continue;
+        }
 
         std::string content;
         if (!ReadFileBytes(staging / relative_path, content))
@@ -1439,7 +1462,10 @@ int main(int argc, char* argv[])
         {
             const fs::path staging_dir = StagingDirFor(args.out_path);
             std::ignore = fs::remove_all(staging_dir);
-            std::ignore = fs::create_directories(staging_dir);
+            if (!CreateDirectoryTree(staging_dir))
+            {
+                return 1;
+            }
 
             emitter->Generate(ApplyProfile(parsed_ffi, profile), staging_dir);
             if (args.exports)
@@ -1447,8 +1473,18 @@ int main(int argc, char* argv[])
                 GenerateExportFiles(parsed_ffi, staging_dir);
             }
 
+            const std::size_t error_count = emitter->ErrorCount();
+            std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                         emitter->WarningCount());
+
             const bool identical = CompareGeneratedTree(staging_dir, args.out_path, false);
             std::ignore = fs::remove_all(staging_dir);
+            if (error_count != 0)
+            {
+                std::println(stderr, "Check: FAILED - {} error-severity diagnostic(s)",
+                             error_count);
+                return 1;
+            }
             if (!identical)
             {
                 std::println("Check: DIFFERENCES FOUND");
@@ -1467,7 +1503,12 @@ int main(int argc, char* argv[])
             GenerateExportFiles(parsed_ffi, args.out_path);
         }
 
-        return 0;
+        // A backend that knows its output disagrees with the model must not report success:
+        // the caller would compile against a binding the generator has already flagged.
+        const std::size_t error_count = emitter->ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter->WarningCount());
+        return error_count == 0 ? 0 : 1;
     }
 
     if (args.command == CMD_GENERATE_APP)
@@ -1528,9 +1569,25 @@ int main(int argc, char* argv[])
         // the banner-based prune needs to tell stale output from a hand-written file.
         const fs::path staging_dir = StagingDirFor(app_dir);
         std::ignore = fs::remove_all(staging_dir);
-        std::ignore = fs::create_directories(staging_dir);
+        if (!CreateDirectoryTree(staging_dir))
+        {
+            return 1;
+        }
 
         emitter->GenerateApp(ApplyProfile(parsed_ffi, profile), staging_dir);
+
+        // App output is a build gate too: a backend that flagged its app surface as wrong must
+        // not leave the run reporting success.
+        const std::size_t error_count = emitter->ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter->WarningCount());
+        if (error_count != 0)
+        {
+            std::ignore = fs::remove_all(staging_dir);
+            std::println(stderr, "{} app: FAILED - {} error-severity diagnostic(s)", args.lang,
+                         error_count);
+            return 1;
+        }
 
         if (args.check_tree)
         {
@@ -1590,7 +1647,10 @@ int main(int argc, char* argv[])
         // Generate into a temp directory, then compare with the reference dir
         const fs::path temp_dir = fs::temp_directory_path() / "kwxgen_verify";
         std::ignore = fs::remove_all(temp_dir);
-        std::ignore = fs::create_directories(temp_dir);
+        if (!CreateDirectoryTree(temp_dir))
+        {
+            return 1;
+        }
 
         std::println(stderr, "Parsing...");
         ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
@@ -1608,6 +1668,18 @@ int main(int argc, char* argv[])
 
         std::println(stderr, "Generating to temp dir: {}", temp_dir.string());
         emitter->Generate(ApplyProfile(parsed_ffi, profile), temp_dir);
+
+        // Generation diagnostics gate verification: comparing against a tree the emitter has
+        // already flagged would report a difference with no cause worth reading.
+        const std::size_t error_count = emitter->ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter->WarningCount());
+        if (error_count != 0)
+        {
+            std::ignore = fs::remove_all(temp_dir);
+            std::println(stderr, "Verify: FAILED - {} error-severity diagnostic(s)", error_count);
+            return 1;
+        }
 
         // The Julia emitter adds content checks the file diff cannot make (nothing defines an
         // anonymous method, every generated signature is unique).  The other backends leave
@@ -1733,11 +1805,25 @@ int main(int argc, char* argv[])
         // Generate into a temp directory so the caller's tree is untouched.
         const fs::path temp_dir = fs::temp_directory_path() / "kwxgen_check";
         std::ignore = fs::remove_all(temp_dir);
-        std::ignore = fs::create_directories(temp_dir);
+        if (!CreateDirectoryTree(temp_dir))
+        {
+            return 1;
+        }
 
         std::println(stderr, "Generating TypeScript bindings to temp dir: {}", temp_dir.string());
         TypeScriptEmitter emitter;
         emitter.Generate(ApplyProfile(parsed_ffi, profile), temp_dir);
+
+        // Same gate as 'generate': a corpus the emitter flagged must not pass the check.
+        const std::size_t error_count = emitter.ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter.WarningCount());
+        if (error_count != 0)
+        {
+            std::ignore = fs::remove_all(temp_dir);
+            std::println(stderr, "Check: FAILED - {} error-severity diagnostic(s)", error_count);
+            return 1;
+        }
 
         fs::path deno_config = args.deno_config;
         if (deno_config.empty())
@@ -2284,7 +2370,10 @@ int main(int argc, char* argv[])
 
         const fs::path temp_dir = fs::temp_directory_path() / ("kwxgen_emit_ui_" + args.lang);
         std::ignore = fs::remove_all(temp_dir);
-        std::ignore = fs::create_directories(temp_dir);
+        if (!CreateDirectoryTree(temp_dir))
+        {
+            return 1;
+        }
 
         // The contract for --verify is that the emitter is run into the temp dir first; the
         // backend's VerifyUiDescriptor only inspects that output.

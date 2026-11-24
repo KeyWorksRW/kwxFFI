@@ -7,14 +7,31 @@
 
 #include "file_writer.h"
 
+#include "diagnostics.h"
+
 #include <array>
 #include <fstream>
-#include <iostream>
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
+#include <utility>
 #include <vector>
+
+ConditionalFileWriter::ConditionalFileWriter(std::filesystem::path path) : m_path(std::move(path))
+{
+    // Create the destination directory up front so is_open() can report a directory that cannot
+    // be created: the buffered stream cannot fail until Flush(), which the destructor calls
+    // with the result ignored.  create_directories() treats "already exists" as success.
+    std::error_code dir_error;
+    const std::filesystem::path parent = m_path.parent_path();
+    if (!parent.empty())
+    {
+        std::filesystem::create_directories(parent, dir_error);
+    }
+    m_valid = !dir_error;
+}
 
 ConditionalFileWriter::~ConditionalFileWriter()
 {
@@ -28,6 +45,11 @@ bool ConditionalFileWriter::Flush()
         return m_wrote;
     }
     m_flushed = true;
+
+    if (!m_valid)
+    {
+        return false;  // The destination directory was never created; is_open() reported it.
+    }
 
     const std::string content = str();
 
@@ -52,7 +74,7 @@ bool ConditionalFileWriter::Flush()
     std::ofstream file(m_path, std::ios::binary | std::ios::trunc);
     if (!file.is_open())
     {
-        std::cerr << "Error: cannot write " << m_path << "\n";
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot write " + m_path.string());
         return false;
     }
     file << content;

@@ -422,9 +422,15 @@ static std::string FindWrappedParent(const std::string& class_name, const Parsed
 
 void LuaJITEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& out_dir)
 {
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
     GenerateInto(ffi_data, out_dir);
 
-    std::println(stderr, "LuaJIT: generated files in {}", out_dir.string());
+    // Do not claim the tree was generated after an error: the run is about to fail.
+    if (ErrorCount() == 0)
+    {
+        std::println(stderr, "LuaJIT: generated files in {}", out_dir.string());
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -435,7 +441,12 @@ void LuaJITEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& out_dir)
 void LuaJITEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
                                 const fs::path& app_dir)
 {
-    std::ignore = fs::create_directories(app_dir);
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
 
     GenerateAppFile(app_dir);
 
@@ -689,7 +700,7 @@ return _M
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -828,7 +839,7 @@ return App
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -841,7 +852,10 @@ return App
 // generation produces.
 void LuaJITEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out_dir)
 {
-    std::ignore = fs::create_directories(out_dir);
+    if (!EnsureDirectory(out_dir))
+    {
+        return;
+    }
 
     // Raw FFI layer
     GenerateEvents(ffi_data, out_dir);
@@ -1103,7 +1117,7 @@ void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& ou
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1163,7 +1177,7 @@ void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1208,7 +1222,7 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1281,7 +1295,7 @@ void LuaJITEmitter::GenerateClasses(const ParsedFFI& ffi_data, const fs::path& o
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1341,7 +1355,7 @@ void LuaJITEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, const fs::p
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1375,7 +1389,7 @@ void LuaJITEmitter::GenerateInit(const fs::path& out_dir, const std::string& /* 
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1411,7 +1425,7 @@ void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1675,7 +1689,7 @@ void LuaJITEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2001,7 +2015,7 @@ void LuaJITEmitter::GenerateIdiomaticClasses(const ParsedFFI& ffi_data, const fs
     ConditionalFileWriter master(master_path);
     if (!master.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", master_path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + master_path.string());
         return;
     }
     WriteGeneratedHeader(master, "--", false);
@@ -2040,7 +2054,7 @@ void LuaJITEmitter::GenerateIdiomaticClasses(const ParsedFFI& ffi_data, const fs
         ConditionalFileWriter writer(file_path);
         if (!writer.is_open())
         {
-            std::println(stderr, "Error: cannot create {}", file_path.string());
+            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
             continue;
         }
         ++class_count;

@@ -9,13 +9,33 @@
 
 #include "../emitter.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Area partition and generated module names. Defined in lang_fortran.cpp.
 struct FortranModulePlan;
+
+// A problem the Fortran emitter could not resolve while building one wrapper procedure.
+//
+// `error` means the emitted declaration no longer matches the model — a class-typed parameter
+// or result degraded to type(c_ptr) — so the generated signature is wrong.  `warning` means the
+// emitted declaration is the exact ISO_C_BINDING expansion of the C interface: the call is
+// correct and only type information is lost.
+struct FortranDiagnostic
+{
+    enum class Severity
+    {
+        error,
+        warning
+    };
+
+    Severity severity = Severity::warning;
+    std::string message;
+};
 
 class FortranEmitter : public LanguageEmitter
 {
@@ -25,6 +45,8 @@ public:
     VerifyResult Verify(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir) override;
     [[nodiscard]] std::string_view Name() const override { return "fortran"; }
     [[nodiscard]] CoverageInfo Coverage(const ParsedFFI& ffi_data) const override;
+    [[nodiscard]] std::size_t ErrorCount() const override;
+    [[nodiscard]] std::size_t WarningCount() const override;
 
     // Describe how this backend expresses the UI idioms (emit-ui), built from the same
     // naming helpers and wrapper builder Generate() uses.
@@ -37,6 +59,10 @@ public:
                            const std::filesystem::path& generated_dir) const override;
 
 private:
+    // Diagnostics recorded by the current run. Generate() and GenerateApp() clear them first, so
+    // the counts and messages describe exactly one run.
+    std::vector<FortranDiagnostic> diagnostics_;
+
     // Raw C interface declarations, one module per area (kwxffi_core.f90, kwxffi_gdi.f90, …).
     static void GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output);
     static void GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output);
@@ -70,11 +96,14 @@ private:
     // One generated module per class that has at least one valid method.
     static void GenerateClassModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                      const std::filesystem::path& out_dir,
-                                     std::set<std::string>& generated_files);
+                                     std::set<std::string>& generated_files,
+                                     std::vector<FortranDiagnostic>& diagnostics);
     // wx_free_functions.f90 — typed wrappers for every valid free function.
     static void GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                            const std::filesystem::path& out_dir,
-                                           std::set<std::string>& generated_files);
+                                           std::set<std::string>& generated_files,
+                                           std::vector<FortranDiagnostic>& diagnostics);
     static void EmitClassModule(std::ostream& output, const ClassInfo& class_info,
-                                const ParsedFFI& ffi_data, const FortranModulePlan& plan);
+                                const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                std::vector<FortranDiagnostic>& diagnostics);
 };

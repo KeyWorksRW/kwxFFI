@@ -295,8 +295,9 @@ struct ConstTableEntry
         }
         if (!IsIntegerConstType(cnst.return_type))
         {
-            std::println(stderr, "  Warning: constant {} has unsupported return type {} — omitted",
-                         cnst.constant_name, cnst.return_type);
+            ReportDiagnostic(DiagnosticSeverity::warning, "constant " + cnst.constant_name +
+                                                              " has unsupported return type " +
+                                                              cnst.return_type + " — omitted");
             continue;
         }
         entries.push_back({ cnst.constant_name, cnst.export_name, cnst.return_type });
@@ -896,10 +897,9 @@ static void ComputeDeniedWrappedReturns(const ParsedFFI& ffi)
         {
             if (TsEdgesReach(edges, parent_name, entry.first))
             {
-                std::println(stderr,
-                             "  Error: TypeScript module cycle through {} extends {} — the "
-                             "generated corpus will not load",
-                             entry.first, parent_name);
+                ReportDiagnostic(DiagnosticSeverity::error,
+                                 "TypeScript module cycle through " + entry.first + " extends " +
+                                     parent_name + " — the generated corpus will not load");
             }
         }
     }
@@ -1494,8 +1494,8 @@ static void WriteRenameReport()
     std::ofstream report(s_rename_report_path, std::ios::binary | std::ios::trunc);
     if (!report.is_open())
     {
-        std::println(stderr, "  Warning: could not write rename report to {}",
-                     s_rename_report_path);
+        ReportDiagnostic(DiagnosticSeverity::warning,
+                         "could not write rename report to " + s_rename_report_path);
         return;
     }
     report << "{\n  \"count\": " << s_rename_records.size() << ",\n  \"renames\": [\n";
@@ -2198,9 +2198,7 @@ void TypeScriptEmitter::GenerateInto(const ParsedFFI& ffi, const fs::path& out_d
     // consult the deny set, and they have to agree.
     ComputeDeniedWrappedReturns(ffi);
 
-    std::error_code dir_error;
-    fs::create_directories(out_dir, dir_error);
-    if (dir_error)
+    if (!EnsureDirectory(out_dir))
     {
         return;
     }
@@ -2217,17 +2215,15 @@ void TypeScriptEmitter::GenerateInto(const ParsedFFI& ffi, const fs::path& out_d
 
 void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
 {
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
     s_rename_records.clear();
     // Must run before any class file is emitted: the return-type and return-body emitters
     // both consult the deny set, and they have to agree.
     ComputeDeniedWrappedReturns(ffi);
 
-    std::error_code dir_error;
-    fs::create_directories(out_dir, dir_error);
-    if (dir_error)
+    if (!EnsureDirectory(out_dir))
     {
-        std::println(stderr, "Error: cannot create output directory {}: {}", out_dir.string(),
-                     dir_error.message());
         return;
     }
 
@@ -2274,7 +2270,12 @@ void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
 void TypeScriptEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
                                     const fs::path& app_dir)
 {
-    std::ignore = fs::create_directories(app_dir);
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
 
     GenerateAppFile(app_dir);
 
@@ -2439,7 +2440,7 @@ export function bell(): void {
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -4218,8 +4219,9 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
             const std::string export_name = cls.name + "_" + TsEscapeName(func.method_name);
             if (!emitted_static_names.insert(export_name).second)
             {
-                std::println(stderr, "  Warning: {}: dropping duplicate static {} (C symbol {})",
-                             cls.name, export_name, CFuncName(func));
+                ReportDiagnostic(DiagnosticSeverity::warning,
+                                 cls.name + ": dropping duplicate static " + export_name +
+                                     " (C symbol " + CFuncName(func) + ")");
                 continue;
             }
 
@@ -4402,8 +4404,9 @@ void TypeScriptEmitter::EmitClassFile(
                     continue;  // duplicate with the same visible signature
                 }
             }
-            std::println(stderr, "  Warning: {}: dropping duplicate method {} (C symbol {})",
-                         cls.name, method_name, CFuncName(func));
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             cls.name + ": dropping duplicate method " + method_name +
+                                 " (C symbol " + CFuncName(func) + ")");
             continue;  // skip duplicate overload
         }
         const std::string emitted_name = EmitInstanceMethod(
@@ -4490,8 +4493,9 @@ void TypeScriptEmitter::EmitClassFile(
         const std::string factory_name = TsFactoryName(cls.name, func);
         if (!emitted_factory_names.insert(factory_name).second)
         {
-            std::println(stderr, "  Warning: {}: dropping duplicate factory {} (C symbol {})",
-                         cls.name, factory_name, CFuncName(func));
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             cls.name + ": dropping duplicate factory " + factory_name +
+                                 " (C symbol " + CFuncName(func) + ")");
             continue;  // skip duplicate overload
         }
 

@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "diagnostics.h"
 #include "model.h"
 #include "ui_descriptor.h"
 
@@ -53,7 +54,7 @@ struct CoverageInfo
     size_t constant_count = 0;
 };
 
-class LanguageEmitter
+class LanguageEmitter : public DiagnosticSink
 {
 public:
     virtual ~LanguageEmitter() = default;
@@ -73,6 +74,36 @@ public:
 
     // Short name of the language backend (e.g., "go", "lua").
     virtual std::string_view Name() const = 0;
+
+    // Diagnostics the last Generate() run recorded at error severity: the emitted code is known
+    // to disagree with the model.  A non-zero count must fail the run, otherwise the generator
+    // reports success while writing a binding it has already flagged as wrong.
+    [[nodiscard]] virtual std::size_t ErrorCount() const { return error_count_; }
+
+    // Diagnostics the last Generate() run recorded at warning severity: the emitted code is
+    // correct, but type information was lost.
+    [[nodiscard]] virtual std::size_t WarningCount() const { return warning_count_; }
+
+    // Diagnostics recorded by the current run, in the order they were reported.
+    const std::vector<std::pair<DiagnosticSeverity, std::string>>& Diagnostics() const
+    {
+        return diagnostics_;
+    }
+
+    // DiagnosticSink: record one diagnostic.  ReportDiagnostic() echoes it first; this only
+    // keeps the counts a command gates on.
+    void AddDiagnostic(DiagnosticSeverity severity, std::string message) override
+    {
+        diagnostics_.emplace_back(severity, std::move(message));
+        if (severity == DiagnosticSeverity::error)
+        {
+            ++error_count_;
+        }
+        else
+        {
+            ++warning_count_;
+        }
+    }
 
     // Report which classes, methods and symbols this backend wraps.  The default report is
     // empty, which the coverage command shows as zero coverage.
@@ -103,5 +134,19 @@ public:
     const UiClassSelection& GetUiClassSelection() const { return ui_class_selection_; }
 
 protected:
+    // Clear the diagnostics so a reused emitter reports only the current run.  Generate() and
+    // GenerateApp() call this before doing anything else.
+    void ResetDiagnostics()
+    {
+        diagnostics_.clear();
+        error_count_ = 0;
+        warning_count_ = 0;
+    }
+
     UiClassSelection ui_class_selection_;
+
+private:
+    std::size_t error_count_ = 0;
+    std::size_t warning_count_ = 0;
+    std::vector<std::pair<DiagnosticSeverity, std::string>> diagnostics_;
 };

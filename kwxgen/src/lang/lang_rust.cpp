@@ -940,9 +940,17 @@ struct RustReturnContext
 
 void RustEmitter::Generate(const ParsedFFI& ffi, const fs::path& outDir)
 {
-    std::ignore = fs::create_directories(outDir);
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
+    if (!EnsureDirectory(outDir))
+    {
+        return;
+    }
     const fs::path srcDir = outDir / "src";
-    std::ignore = fs::create_directories(srcDir);
+    if (!EnsureDirectory(srcDir))
+    {
+        return;
+    }
 
     GenerateCargoToml(outDir);
     GenerateSys(ffi, srcDir);
@@ -953,6 +961,9 @@ void RustEmitter::Generate(const ParsedFFI& ffi, const fs::path& outDir)
     GenerateKeys(ffi, srcDir);
     GenerateConstants(ffi, srcDir);
     GenerateFreeFunctions(ffi, srcDir);
+    // Emitted with the crate, not left to generate-app: lib.rs declares `pub mod app_host;`
+    // unconditionally, so the file must exist for cargo to parse the generated module tree.
+    GenerateAppHostFile(srcDir);
 
     std::vector<std::string> classModules;
     GenerateClassFiles(ffi, srcDir, classModules);
@@ -975,11 +986,16 @@ VerifyResult RustEmitter::Verify(const ParsedFFI& /* ffi */, const fs::path& /* 
 
 void RustEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& ffi, const fs::path& appDir)
 {
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
     // appDir is the crate root, exactly like generate-app's --out and sample-gate's per-language
     // directory. The generated src/lib.rs declares `pub mod app_host;`, which Rust resolves as
     // <crate root>/src/app_host.rs, so the file cannot be written beside Cargo.toml.
     const fs::path srcDir = appDir / "src";
-    std::ignore = fs::create_directories(srcDir);
+    if (!EnsureDirectory(srcDir))
+    {
+        return;
+    }
     GenerateAppHostFile(srcDir);
 
     std::println(stderr, "Rust app: checked src/app_host.rs in {}", appDir.string());
@@ -989,7 +1005,8 @@ void RustEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& ffi, const fs::p
 // The file is deliberately NOT app.rs: the crate already has a generated src/app.rs holding the
 // wxApp class wrapper, so generate-app must never overwrite it.
 // appDir is the directory the file is written into, which GenerateApp computes as
-// <crate root>/src because the generated lib.rs declares `pub mod app_host;`.
+// <crate root>/src because the generated lib.rs declares `pub mod app_host;`. Generate calls this
+// with the generated crate's src/ for the same reason, keeping declaration and file in lockstep.
 void RustEmitter::GenerateAppHostFile(const fs::path& appDir)
 {
     // Diffed against ../kwxRust/samples/minimal/src/app_host.rs, the text below differs twice,
@@ -1051,7 +1068,7 @@ pub fn init_all_image_handlers() {
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1273,7 +1290,7 @@ void RustEmitter::GenerateCargoToml(const fs::path& outDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1307,7 +1324,7 @@ void RustEmitter::GenerateSys(const ParsedFFI& ffi, const fs::path& srcDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1423,7 +1440,7 @@ void RustEmitter::GenerateTraits(const ParsedFFI& ffi, const fs::path& srcDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1588,7 +1605,7 @@ void RustEmitter::GenerateEvents(const ParsedFFI& ffi, const fs::path& srcDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1636,7 +1653,7 @@ void RustEmitter::GenerateKeys(const ParsedFFI& ffi, const fs::path& srcDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1688,7 +1705,7 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -1783,7 +1800,7 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2515,7 +2532,7 @@ void RustEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path& srcDi
         ConditionalFileWriter out(path);
         if (!out.is_open())
         {
-            std::println(stderr, "Error: cannot create {}", path.string());
+            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
             continue;
         }
 
@@ -2630,7 +2647,7 @@ void RustEmitter::GenerateSupport(const fs::path& srcDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2797,7 +2814,7 @@ void RustEmitter::GenerateObject(const ParsedFFI& ffi, const fs::path& srcDir)
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2865,7 +2882,7 @@ void RustEmitter::GenerateLib(const ParsedFFI& ffi, const fs::path& srcDir,
     ConditionalFileWriter out(path);
     if (!out.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -2886,8 +2903,9 @@ void RustEmitter::GenerateLib(const ParsedFFI& ffi, const fs::path& srcDir,
         out << "pub mod freefuncs;\n";
     }
 
-    // Emitted unconditionally so the crate surface is deterministic: generate-app must run
-    // before cargo build, and app_host.rs is app-surface output pruned only by generate-app.
+    // Emitted unconditionally so the crate surface is deterministic: Generate writes
+    // src/app_host.rs together with this declaration, and generate-app rewrites the same file into
+    // a sample crate, so the module always resolves without a separate generate-app step.
     out << "pub mod app_host;\n";
 
     out << "\n";

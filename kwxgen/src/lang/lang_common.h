@@ -10,19 +10,39 @@
 // Common inline utilities shared across all kwxgen language emitters.
 // Include this header in lang_*.cpp files only.
 
+#include "../diagnostics.h"
 #include "../file_writer.h"
 #include "../model.h"
 
 #include <cctype>
 #include <cstddef>
+#include <filesystem>
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 
 constexpr std::string_view WX_PREFIX { "wx" };
 constexpr std::string_view KWX_PREFIX { "kwx" };
+
+// Create `dir` and any missing parents.  Reports an error diagnostic and returns false when the
+// directory cannot be created: every emitter writes its whole tree into a directory it must
+// own, so a failed create leaves an incomplete tree and the run must fail.  Uses the
+// error_code overload because the throwing one aborts the process instead.
+[[nodiscard]] inline bool EnsureDirectory(const std::filesystem::path& dir)
+{
+    std::error_code dir_error;
+    std::filesystem::create_directories(dir, dir_error);
+    if (dir_error)
+    {
+        ReportDiagnostic(DiagnosticSeverity::error,
+                         "cannot create directory " + dir.string() + ": " + dir_error.message());
+        return false;
+    }
+    return true;
+}
 
 // Returns true if a FunctionDecl is well-formed (no comment artifacts, non-empty method name).
 [[nodiscard]] inline bool IsValidFunction(const FunctionDecl& func)

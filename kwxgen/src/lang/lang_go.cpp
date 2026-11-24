@@ -107,6 +107,21 @@ static const std::unordered_set<std::string> kAppValueClasses = {
     "wxRect",
 };
 
+// Package-level Go identifiers the app layer (wx/app.go) already declares.
+//
+// wx/app.go implements these four on top of the kwxApp_* runtime (kwxApp_Yield,
+// kwxApp_SafeYield, kwxApp_InitAllImageHandlers, kwxApp_Bell), so emitting the same Go names
+// from the free-function model redeclares them in package wx and the generated package no
+// longer compiles (`Yield redeclared in this block`).  The app layer owns the names and the
+// generated free-function layer skips them; adding a name here is a deliberate decision, not
+// a way to silence a compile error.
+static const std::unordered_set<std::string> kAppLayerFreeFunctions = {
+    "Bell",
+    "InitAllImageHandlers",
+    "SafeYield",
+    "Yield",
+};
+
 [[nodiscard]] static bool IsFixedGoGeneratedFile(const std::string& filename)
 {
     return filename == "cgo_glue_gen.go" || filename == "helpers_gen.go" ||
@@ -158,8 +173,9 @@ static size_t RemoveStaleGoClassFiles(const fs::path& out_dir,
         std::ignore = fs::remove(entry.path(), errc);
         if (errc)
         {
-            std::println(stderr, "Warning: failed to remove stale generated file {}: {}",
-                         entry.path().string(), errc.message());
+            ReportDiagnostic(DiagnosticSeverity::warning, "failed to remove stale generated file " +
+                                                              entry.path().string() + ": " +
+                                                              errc.message());
         }
         else
         {
@@ -582,8 +598,9 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
         const std::vector<std::string> names = SplitMacroArg(param.macro_arg);
         if (names.size() < 2)
         {
-            std::println(stderr, "Warning: TArrayString macro_arg '{}' has fewer than 2 components",
-                         param.macro_arg);
+            ReportDiagnostic(DiagnosticSeverity::warning, "TArrayString macro_arg '" +
+                                                              param.macro_arg +
+                                                              "' has fewer than 2 components");
             return result;
         }
         const std::string count_name = ParamName(names[0], reserved_name);
@@ -637,8 +654,9 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
         }
         else
         {
-            std::println(stderr, "Warning: TArrayInt macro_arg '{}' has fewer than 2 components",
-                         param.macro_arg);
+            ReportDiagnostic(DiagnosticSeverity::warning, "TArrayInt macro_arg '" +
+                                                              param.macro_arg +
+                                                              "' has fewer than 2 components");
         }
         return result;
     }
@@ -657,8 +675,9 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
         }
         else
         {
-            std::println(stderr, "Warning: TByteString macro_arg '{}' has fewer than 2 components",
-                         param.macro_arg);
+            ReportDiagnostic(DiagnosticSeverity::warning, "TByteString macro_arg '" +
+                                                              param.macro_arg +
+                                                              "' has fewer than 2 components");
         }
         return result;
     }
@@ -672,8 +691,9 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
         const std::vector<std::string> names = SplitMacroArg(param.macro_arg);
         if (names.size() < 3)
         {
-            std::println(stderr, "Warning: TArrayObject macro_arg '{}' has fewer than 3 components",
-                         param.macro_arg);
+            ReportDiagnostic(DiagnosticSeverity::warning, "TArrayObject macro_arg '" +
+                                                              param.macro_arg +
+                                                              "' has fewer than 3 components");
             return result;
         }
         const std::string count_name = ParamName(names[0], reserved_name);
@@ -925,6 +945,12 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
             go_param.go_type = "uintptr";
             go_param.cgo_expr = "C.uintptr_t(" + go_param.name + ")";
         }
+        else if (raw_type == "TArrayLen" || raw_type == "TByteStringLen")
+        {
+            // Array length: the C wrapper declares it as int, so both layers use C.int.
+            go_param.go_type = "int";
+            go_param.cgo_expr = "C.int(" + go_param.name + ")";
+        }
         else if (raw_type == "double")
         {
             go_param.go_type = "float64";
@@ -1000,7 +1026,10 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
         }
         else
         {
-            // Unknown — treat as int
+            // An error, not a silent default: the emitted signature no longer matches the model.
+            ReportDiagnostic(DiagnosticSeverity::error, "unknown parameter type '" + raw_type +
+                                                            "' for parameter '" + go_param.name +
+                                                            "' — emitted as int");
             go_param.go_type = "int";
             go_param.cgo_expr = "C.int(" + go_param.name + ")";
         }
@@ -1131,17 +1160,44 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
     {
         return "uint16";
     }
+    if (func_decl.return_type == "unsigned char")
+    {
+        return "uint8";
+    }
+    if (func_decl.return_type == "signed char" || func_decl.return_type == "int8_t")
+    {
+        return "int8";
+    }
+    if (func_decl.return_type == "int16_t")
+    {
+        return "int16";
+    }
+    if (func_decl.return_type == "int32_t")
+    {
+        return "int32";
+    }
+    if (func_decl.return_type == "intptr_t")
+    {
+        return "int64";
+    }
     if (func_decl.return_type == "void*")
     {
         return "unsafe.Pointer";
     }
 
-    // Fallback — if it has pointer, use unsafe.Pointer
+    // Type information is lost, but the call is still valid: report it rather than let the run
+    // look clean while the emitted signature is degraded.
     if (func_decl.return_type.find('*') != std::string::npos)
     {
+        ReportDiagnostic(DiagnosticSeverity::warning,
+                         "unknown pointer return type '" + func_decl.return_type + "' for " +
+                             CFuncName(func_decl) + " — emitted as unsafe.Pointer");
         return "unsafe.Pointer";
     }
 
+    ReportDiagnostic(DiagnosticSeverity::error, "unknown return type '" + func_decl.return_type +
+                                                    "' for " + CFuncName(func_decl) +
+                                                    " — emitted as int");
     return "int";
 }
 
@@ -1340,6 +1396,26 @@ static std::string GlueReturnType(const FunctionDecl& func_decl)
     if (func_decl.return_type == "unsigned short")
     {
         return "uint16";
+    }
+    if (func_decl.return_type == "unsigned char")
+    {
+        return "uint8";
+    }
+    if (func_decl.return_type == "signed char" || func_decl.return_type == "int8_t")
+    {
+        return "int8";
+    }
+    if (func_decl.return_type == "int16_t")
+    {
+        return "int16";
+    }
+    if (func_decl.return_type == "int32_t")
+    {
+        return "int32";
+    }
+    if (func_decl.return_type == "intptr_t")
+    {
+        return "int64";
     }
     if (func_decl.return_type == "void*")
     {
@@ -1888,6 +1964,10 @@ struct GoFreeFunction
             continue;
         }
         std::string go_name = GoFreeFunctionName(func);
+        if (kAppLayerFreeFunctions.contains(go_name))
+        {
+            continue;  // wx/app.go declares this package-level function
+        }
         if (class_names.contains(go_name))
         {
             go_name += "Func";
@@ -3026,7 +3106,12 @@ std::vector<std::string> GoEmitter::VerifyUiDescriptor(const UiDescriptor& descr
 
 void GoEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
 {
-    std::ignore = fs::create_directories(out_dir);
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
+    if (!EnsureDirectory(out_dir))
+    {
+        return;
+    }
 
     GenerateGlueFile(parsed_ffi, out_dir);
     GenerateHelpers(out_dir);
@@ -3047,7 +3132,12 @@ void GoEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
 
 void GoEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi, const fs::path& app_dir)
 {
-    std::ignore = fs::create_directories(app_dir);
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
 
     GenerateAppFile(app_dir);
     GenerateXpmFile(app_dir);
@@ -3064,11 +3154,10 @@ void GoEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi, const 
 
 void GoEmitter::GenerateAppFile(const fs::path& out_dir)
 {
-    // Was hand-written as wx/app.go, in the same way xpm.go was hand-written runtime.  The
-    // four helpers that duplicate wxBell/wxYield/wxSafeYield/wxInitAllImageHandlers are NOT
-    // emitted here: functions_gen.go generates them from the model.  SafeYield therefore
-    // changes from (unsafe.Pointer) bool to the generated free-function shape, an intentional
-    // downstream API change for the Phase 8 cutover.
+    // Was hand-written as wx/app.go, in the same way xpm.go was hand-written runtime.  This is
+    // the app layer, and it owns Yield/SafeYield/InitAllImageHandlers/Bell on top of the
+    // kwxApp_* runtime.  functions_gen.go skips those four Go names (kAppLayerFreeFunctions)
+    // so the package declares each exactly once.
     static constexpr std::string_view kAppLifecycle =
         R"GO(// Package wx — app lifecycle wrappers for kwxGO.
 //
@@ -3088,6 +3177,10 @@ extern void kwxApp_SetVendorName(const char *name);
 extern void kwxApp_SetTopWindow(void *window);
 extern void *kwxApp_GetTopWindow(void);
 extern void kwxApp_SetExitOnFrameDelete(int flag);
+extern int  kwxApp_Yield(void);
+extern int  kwxApp_SafeYield(void *window);
+extern void kwxApp_InitAllImageHandlers(void);
+extern void kwxApp_Bell(void);
 */
 import "C"
 import (
@@ -3160,13 +3253,26 @@ func SetExitOnFrameDelete(exit bool) {
 	}
 	C.kwxApp_SetExitOnFrameDelete(C.int(flag))
 }
+
+// Yield processes pending events. Safe to call from non-event context.
+func Yield() bool { return C.kwxApp_Yield() != 0 }
+
+// SafeYield processes pending events safely from within an event handler.
+// Pass the window that should remain interactive, or nil for any window.
+func SafeYield(win unsafe.Pointer) bool { return C.kwxApp_SafeYield(win) != 0 }
+
+// InitAllImageHandlers initialises PNG, JPEG, GIF, and other image handlers.
+func InitAllImageHandlers() { C.kwxApp_InitAllImageHandlers() }
+
+// Bell sounds the system bell.
+func Bell() { C.kwxApp_Bell() }
 )GO";
 
     const fs::path path = out_dir / "app.go";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3231,7 +3337,7 @@ func NewIconFromXPM(lines []string) *Icon {
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3322,7 +3428,7 @@ func rectFromPtr(ptr unsafe.Pointer) Rect {
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3456,7 +3562,7 @@ func (o *EvtHandler) UnbindIdRange(evtType int, first int, last int) {
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3482,7 +3588,7 @@ void GoEmitter::GenerateHelpers(const fs::path& out_dir)
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3688,7 +3794,7 @@ void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::pat
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3744,7 +3850,7 @@ void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& o
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3781,7 +3887,7 @@ void GoEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& out_
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3841,7 +3947,7 @@ void GoEmitter::GenerateEventTypes(const ParsedFFI& parsed_ffi, const fs::path& 
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -3929,7 +4035,7 @@ void GoEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out_di
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 
@@ -4004,7 +4110,7 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
         ConditionalFileWriter writer(path);
         if (!writer.is_open())
         {
-            std::println(stderr, "Error: cannot create {}", path.string());
+            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
             continue;
         }
 
@@ -4117,6 +4223,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         if (is_free_function)
         {
             member_name = GoFreeFunctionName(func);
+            if (kAppLayerFreeFunctions.contains(member_name))
+            {
+                continue;  // wx/app.go declares this package-level function
+            }
         }
         else if (is_class_static)
         {
@@ -4208,7 +4318,7 @@ void GoEmitter::GenerateGlueFile(const ParsedFFI& parsed_ffi, const fs::path& ou
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
     {
-        std::println(stderr, "Error: cannot create {}", path.string());
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
 

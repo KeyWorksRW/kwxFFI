@@ -26,7 +26,9 @@
 class ConditionalFileWriter : public std::ostringstream
 {
 public:
-    explicit ConditionalFileWriter(std::filesystem::path path) : m_path(std::move(path)) {}
+    // Creates the destination directory if needed.  A directory that cannot be created makes
+    // is_open() report failure, because the buffered stream itself cannot fail until Flush().
+    explicit ConditionalFileWriter(std::filesystem::path path);
 
     ~ConditionalFileWriter();
 
@@ -36,8 +38,9 @@ public:
 
     // Compatibility with the std::ofstream error-check pattern:
     //   if (!out.is_open()) { ... }
-    // Always returns true because we buffer in an ostringstream.
-    [[nodiscard]] bool is_open() const { return true; }
+    // False when the destination directory could not be created.  Every emitter guards its
+    // writes with this, so a failure has to be reported here rather than swallowed.
+    [[nodiscard]] bool is_open() const { return m_valid; }
 
     // Compare buffered content with existing file and write only if different.
     // Returns true if the file was (re)written.
@@ -47,6 +50,7 @@ public:
 
 private:
     std::filesystem::path m_path;
+    bool m_valid = true;
     bool m_flushed = false;
     bool m_wrote = false;
 };
