@@ -651,6 +651,30 @@ Because the module declaration is unconditional, a Rust crate must run `generate
 
 ---
 
+## Decision: The binding-surface manifest is emitted by the code that writes the binding
+
+**Date**: 2026-11-24
+
+**Context**: `rwKeyCode` resolves "does this wxWidgets symbol exist in language X, and what is the exact call form" with a tool, not an LLM reading a binding tree. The tool needs one machine-readable manifest per language. Deriving it from the model in a second pass would re-implement every naming decision (`TsFactoryName`, rename resolution, mixin and ancestor merging, overload suffixing, Rust `new`/`new_full` selection), and those decisions *are* the binding: a second implementation would drift silently.
+
+**Decision**: `kwxgen generate --wx_surface <dir>` writes `<dir>/<lang>_surface.json` (JSON schema 1) as a by-product of the normal `Generate()` run. Each backend records every constructor, method, constant, event, key and free function next to the statement that writes it; `SurfaceRecorder` resolves each record's line by scanning the finished file text, so a record without a real line fails the run. When the option is absent the recorder is null and the emitted bytes are unchanged. `--check` builds the manifest from the staging emission and byte-compares it against the existing file. `--lang all` is convenience only: it runs each backend into a throwaway staging directory, writes that language's manifest and deletes the tree, so the JSON always comes from a real emission.
+
+**Rationale**:
+
+1. **No drift by construction.** A record is produced at the same `output << ...` that produces the declaration, so a rename or a merged overload reaches the manifest without a second naming implementation.
+2. **`line` is real provenance, not an estimate.** A consumer can point a human at the exact declaration, and a broken anchor is a generator error instead of a silently wrong line number.
+3. **The digest is a cache key.** FNV-1a/64 over the schema, language, profile, library, generator version, `--defs` bytes, every header and every recorded declaration in emission order lets a consumer detect a stale manifest instead of re-reading the tree.
+
+**Implications**:
+
+- A consumer treats `digest` as its cache key and refuses a manifest whose `errors` is non-zero or whose `profile` is not the one it asked for.
+- `--wx_surface` must not resolve inside `--out`: stale-file removal would fight the manifest directory and a surface describing its own tree is a trap, so the run is rejected.
+- The manifest format is additive within `schema: 1`; a consumer ignores unknown fields.
+
+**Status**: Accepted
+
+---
+
 <!-- Template for future decisions:
 
 ## Decision: [Title]

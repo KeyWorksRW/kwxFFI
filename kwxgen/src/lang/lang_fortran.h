@@ -64,17 +64,21 @@ private:
     std::vector<FortranDiagnostic> diagnostics_;
 
     // Raw C interface declarations, one module per area (kwxffi_core.f90, kwxffi_gdi.f90, …).
-    static void GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output);
-    static void GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output);
-    static void GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output);
+    static void GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output,
+                               SurfaceRecorder* recorder, const std::string& file);
+    static void GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output,
+                             SurfaceRecorder* recorder, const std::string& file);
+    static void GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output,
+                                  SurfaceRecorder* recorder, const std::string& file);
     static std::size_t GenerateClassInterfaces(const ClassInfo& class_info, std::ostream& output,
                                                std::set<std::string>& emitted_interfaces);
     static void GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output);
     static void GenerateInterfaceModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                          const std::vector<EventDecl>& events,
                                          const std::vector<KeyDecl>& keys,
-                                         const std::filesystem::path& out_dir,
-                                         std::set<std::string>& generated_files);
+                                         const std::filesystem::path& outDir,
+                                         std::set<std::string>& generated_files,
+                                         SurfaceRecorder* recorder);
 
     // kwxffi_gen.f90 — umbrella module that re-exports every area module, so `use kwxffi`
     // keeps working for hand-written consumer code.
@@ -95,15 +99,18 @@ private:
 
     // One generated module per class that has at least one valid method.
     static void GenerateClassModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
-                                     const std::filesystem::path& out_dir,
+                                     const std::filesystem::path& outDir,
                                      std::set<std::string>& generated_files,
-                                     std::vector<FortranDiagnostic>& diagnostics);
+                                     std::vector<FortranDiagnostic>& diagnostics,
+                                     SurfaceRecorder* recorder);
     // wx_free_functions.f90 — typed wrappers for every valid free function.
     static void GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
-                                           const std::filesystem::path& out_dir,
+                                           const std::filesystem::path& outDir,
                                            std::set<std::string>& generated_files,
-                                           std::vector<FortranDiagnostic>& diagnostics);
+                                           std::vector<FortranDiagnostic>& diagnostics,
+                                           SurfaceRecorder* recorder);
     static void EmitClassModule(std::ostream& output, const ClassInfo& class_info,
                                 const ParsedFFI& ffi_data, const FortranModulePlan& plan,
-                                std::vector<FortranDiagnostic>& diagnostics);
+                                std::vector<FortranDiagnostic>& diagnostics,
+                                SurfaceRecorder* recorder);
 };

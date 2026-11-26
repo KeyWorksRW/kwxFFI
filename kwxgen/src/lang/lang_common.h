@@ -151,8 +151,8 @@ inline std::string CFuncName(const FunctionDecl& func)
 // A parameter the C declaration spells `TClass(wxString)` / `TClassOwned(wxString)` and
 // that is not a pointer-to-pointer is an INPUT string: the idiomatic wrapper of every
 // backend converts the host's native string to a temporary it owns for the duration of the
-// call.  A trailing `*` (`TClass(wxString) *choices` in include/kwx_classes_sync.h:867) is an
-// array/out slot and is never converted.
+// call.  A trailing `*` (an array/out slot such as `TClass(wxString) *items`) is never
+// converted; string arrays are declared with the TArrayString / TArrayStringOut macros.
 [[nodiscard]] inline bool IsWxStringInputParam(const Param& param)
 {
     if ((param.macro_name != "TClass" && param.macro_name != "TClassOwned") ||

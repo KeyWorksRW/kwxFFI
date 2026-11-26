@@ -980,8 +980,7 @@ void* wxOwnerDrawnComboBox_Create(TClass(wxWindow) parent, int id, TClass(wxStri
                                   int y, int width, int height, long style);
 void* wxOwnerDrawnComboBox_CreateWithChoices(TClass(wxWindow) parent, int id,
                                              TClass(wxString) value, int x, int y, int width,
-                                             int height, int count, TClass(wxString) * choices,
-                                             long style);
+                                             int height, TArrayString(count, choices), long style);
 void wxOwnerDrawnComboBox_Delete(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
 int wxOwnerDrawnComboBox_FindString(TSelf(wxOwnerDrawnComboBox) pObject, TClass(wxString) str,
                                     TBool caseSensitive);

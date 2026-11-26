@@ -259,9 +259,22 @@ static std::string StripWxPrefix(const std::string& name)
     return receiver_count != 0 && (receiver_count * 2U) > method_count;
 }
 
-// True when a destructor's only parameter is the receiver (TSelf, or TClass of its own
-// class).  A method merely named "Delete" that takes an index (wxItemContainer_Delete) is an
-// ordinary method, so it is re-emitted on a mixin's consumers like any other.
+// True when a destructor's receiver is spelled as a raw opaque pointer instead of TSelf.
+// The value structs (wxRect, wxVariantVector) declare their whole surface that way: the C
+// wrapper new/delete's a plain C++ value type, so there is no TSelf marker to recognise.  The
+// parameter must still be treated as the receiver, otherwise the destructor is emitted as a
+// free `wxRect_Delete(ptr)` and the only delete! in scope for the wrapper is the generic
+// Base.delete!(obj::wxObject) -- which sends a non-polymorphic value struct to wxObject_Delete
+// and corrupts the heap.
+[[nodiscard]] static bool IsJuliaOpaqueReceiverParam(const Param& param)
+{
+    return param.macro_name.empty() && (param.raw_type == "void*" || param.raw_type == "void *");
+}
+
+// True when a destructor's only parameter is the receiver (TSelf, TClass of its own class, or
+// the raw opaque pointer a value struct declares).  A method merely named "Delete" that takes
+// an index (wxItemContainer_Delete) is an ordinary method, so it is re-emitted on a mixin's
+// consumers like any other.
 [[nodiscard]] static bool IsJuliaTrueDestructor(const FunctionDecl& func)
 {
     if (!func.is_destructor || func.params.empty())
@@ -278,9 +291,45 @@ static std::string StripWxPrefix(const std::string& name)
         {
             continue;
         }
+        if (IsJuliaOpaqueReceiverParam(param))
+        {
+            continue;
+        }
         return false;
     }
     return true;
+}
+
+// True when a class's destructor takes the object itself as TClass(own class) while the class does
+// not otherwise use that receiver shape.  That is the malformed case: wxDataViewItem_Delete takes
+// the handle by value (kwx_classes.h:5070), so the receiver must be consumed by the delete! wrapper
+// or the wrapper forwards two arguments to a one-argument C export.  kwxFFI declares no wxObject
+// base for such a class (kwx_methods_window.h:1344 is a bare TClassDef), so subtyping the wxObject
+// root is wrong twice over: a plain Base.delete!(handle) binds the generic
+// Base.delete!(obj::wxObject) and runs wxObject_Delete on a handle that is not a wxObject.
+// A class whose methods all name the receiver that way (wxDataViewItemArray, wxDataViewItemAttr)
+// already gets a correct one-argument delete!, so its hierarchy is left alone.
+[[nodiscard]] static bool JuliaIsByValueHandle(const ClassInfo& class_info)
+{
+    if (JuliaUsesExplicitReceiver(class_info))
+    {
+        return false;
+    }
+    return std::ranges::any_of(
+        class_info.methods,
+        [&class_info](const FunctionDecl& func)
+        {
+            if (!IsValidFunction(func) || !func.is_destructor || !IsJuliaTrueDestructor(func))
+            {
+                return false;
+            }
+            return std::ranges::any_of(func.params,
+                                       [&class_info](const Param& param)
+                                       {
+                                           return param.macro_name == "TClass" &&
+                                                  param.macro_arg == class_info.name;
+                                       });
+        });
 }
 
 // Abstract roots declared unconditionally in types_gen.jl.  A generated struct's supertype is
@@ -567,7 +616,8 @@ static bool IsRetainedScalarInMacro(const Param& param)
 // class with a generated struct, so a class-typed argument becomes a typed nullable wrapper
 // instead of an untyped pointer.
 static std::vector<JuliaIdiomParam>
-    ConvertToIdiomParams(const Param& param, const std::unordered_set<std::string>& wrapped_classes)
+    ConvertToIdiomParams(const Param& param, const std::unordered_set<std::string>& wrapped_classes,
+                         bool nullable_class_params = true)
 {
     std::vector<JuliaIdiomParam> result;
 
@@ -759,8 +809,14 @@ static std::vector<JuliaIdiomParam>
             {
                 declared = base_iter->second;
             }
+            // A class-typed argument is normally nullable, so `nothing` can clear the parameter.
+            // The flattened-base re-emission turns that off: two nullable class-typed overloads on
+            // overlapping receivers are ambiguous on a `nothing` argument.
+            const std::string declared_param = nullable_class_params ?
+                                                   name + "::Union{" + declared + ", Nothing}" :
+                                                   name + "::" + declared;
             const std::string pointer = name + "_ptr";
-            result.push_back({ name + "::Union{" + declared + ", Nothing}", pointer,
+            result.push_back({ declared_param, pointer,
                                pointer + " = isnothing(" + name + ") ? C_NULL : " + name + ".ptr",
                                "" });
             return result;
@@ -998,6 +1054,67 @@ static std::string JuliaReturnExpr(const FunctionDecl& func, const std::string& 
     return call;
 }
 
+// Return type as the surface manifest reports it.  Julia declares no return annotation, so this
+// mirrors the value class JuliaReturnExpr actually returns.
+[[nodiscard]] static std::string
+    JuliaSurfaceReturnType(const FunctionDecl& func,
+                           const std::unordered_set<std::string>& wrapped_classes)
+{
+    if (IsVoidReturn(func.return_type, func.return_macro))
+    {
+        return "nothing";
+    }
+    if (func.return_type == "TBool" || func.return_type == "TBoolInt")
+    {
+        return "Bool";
+    }
+    if (func.return_macro == "TClass" || func.return_macro == "TSelf" ||
+        func.return_macro == "TClassRef")
+    {
+        const std::string type_name = func.return_arg.empty() ? func.class_name : func.return_arg;
+        if (type_name == "wxString" || type_name.empty())
+        {
+            return type_name.empty() ? "Ptr{Cvoid}" : "String";
+        }
+        if (wrapped_classes.contains(type_name) || FindJuliaRootRef(type_name) != nullptr)
+        {
+            return type_name;
+        }
+        return "Ptr{Cvoid}";
+    }
+    if (func.return_type == "TString" || func.return_type == "TStringOut")
+    {
+        return "String";
+    }
+    if (func.return_type == "TStringVoid")
+    {
+        return "Ptr{Cvoid}";
+    }
+    if (func.return_type == "int" || func.return_type == "TArrayLen" ||
+        func.return_type == "TByteStringLen" || func.return_type == "long")
+    {
+        return "Int";
+    }
+    if (func.return_type == "double")
+    {
+        return "Float64";
+    }
+    if (func.return_type == "float")
+    {
+        return "Float32";
+    }
+    if (func.return_type == "time_t" || func.return_type == "TInt64" ||
+        func.return_type == "int64_t")
+    {
+        return "Int64";
+    }
+    if (func.return_type == "wxUIntPtr" || func.return_type == "uintptr_t")
+    {
+        return "UInt";
+    }
+    return "Ptr{Cvoid}";
+}
+
 // One shared naming decision for the idiomatic method layer.  EmitIdiomaticMethod writes with
 // it and BuildUiDescriptor declares the same spelling, so a descriptor symbol can never drift
 // from the emitted text.
@@ -1210,6 +1327,52 @@ static bool WidenConflictingUnions(const std::string& method_name, const std::st
     return widened;
 }
 
+// A dispatch signature with the nullable arm of every class-typed argument removed.  A method
+// declared only on a flattened base compares equal to the class's own nullable overload of it, so
+// the re-emission can skip a wrapper this class already provides with a more precise signature.
+[[nodiscard]] static std::string
+    JuliaNormalizedSignature(const FunctionDecl& func, bool explicit_receiver,
+                             const std::unordered_set<std::string>& wrapped_classes)
+{
+    const JuliaMethodNaming naming = JuliaDeriveMethodNaming(func, explicit_receiver);
+    std::string signature = naming.name + "(";
+    bool first_param = true;
+    bool skipped_receiver = !naming.pseudo_self;
+    for (const auto& param: func.params)
+    {
+        if (param.macro_name == "TSelf")
+        {
+            continue;
+        }
+        if (naming.is_true_destructor && IsJuliaOpaqueReceiverParam(param))
+        {
+            continue;  // a value struct's raw pointer receiver
+        }
+        if ((!skipped_receiver || naming.is_true_destructor) && param.macro_name == "TClass" &&
+            param.macro_arg == func.class_name)
+        {
+            skipped_receiver = true;
+            continue;
+        }
+        for (const JuliaIdiomParam& julia_param:
+             ConvertToIdiomParams(param, wrapped_classes, false))
+        {
+            if (julia_param.decl.empty())
+            {
+                continue;
+            }
+            if (!first_param)
+            {
+                signature += ", ";
+            }
+            signature += JuliaParamType(julia_param.decl);
+            first_param = false;
+        }
+    }
+    signature += ")";
+    return signature;
+}
+
 // Emit one idiomatic Julia method (non-constructor, non-duplicate-name guard
 // is the caller's responsibility).
 //
@@ -1224,7 +1387,10 @@ static bool WidenConflictingUnions(const std::string& method_name, const std::st
 static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
                                 const std::string& julia_cls, bool explicit_receiver,
                                 const std::unordered_set<std::string>& wrapped_classes,
-                                std::unordered_map<std::string, JuliaEmittedSignature>& emitted)
+                                std::unordered_map<std::string, JuliaEmittedSignature>& emitted,
+                                SurfaceRecorder* recorder = nullptr,
+                                const std::string& emitted_class = {},
+                                bool nullable_class_params = true)
 {
     if (!IsValidFunction(func) || (func.is_constructor && !func.has_self))
     {
@@ -1264,12 +1430,22 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
         {
             continue;
         }
-        if (!skipped_receiver && param.macro_name == "TClass" && param.macro_arg == func.class_name)
+        if (is_true_destructor && IsJuliaOpaqueReceiverParam(param))
         {
-            skipped_receiver = true;  // the mixin's TClass(own class) receiver
+            continue;  // a value struct's raw pointer receiver
+        }
+        if ((!skipped_receiver || is_true_destructor) && param.macro_name == "TClass" &&
+            param.macro_arg == func.class_name)
+        {
+            // The mixin's TClass(own class) receiver, or the receiver of a by-value handle
+            // destructor (wxDataViewItem_Delete takes the handle itself, not a TSelf pointer).
+            // Skipping it whatever the receiver shape keeps the delete! wrapper one-argument;
+            // emitting it as an argument forwarded two arguments to a one-argument C export.
+            skipped_receiver = true;
             continue;
         }
-        std::vector<JuliaIdiomParam> group = ConvertToIdiomParams(param, wrapped_classes);
+        std::vector<JuliaIdiomParam> group =
+            ConvertToIdiomParams(param, wrapped_classes, nullable_class_params);
         for (const auto& julia_param: group)
         {
             if (!julia_param.post_call.empty())
@@ -1466,6 +1642,49 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
     }
 
     output << "end\n\n";
+
+    if (recorder != nullptr)
+    {
+        std::vector<std::string> surface_params;
+        for (const auto& group: param_groups)
+        {
+            for (const auto& julia_param: group)
+            {
+                if (!julia_param.decl.empty())
+                {
+                    surface_params.push_back(julia_param.decl);
+                }
+            }
+        }
+        const std::string surface_ret = JuliaSurfaceReturnType(func, wrapped_classes);
+        if (julia_cls.empty() && !has_receiver)
+        {
+            SurfaceFreeFunction free_record;
+            free_record.name = method_name;
+            free_record.params = std::move(surface_params);
+            free_record.ret = surface_ret;
+            free_record.anchor = "function " + method_name + "(";
+            recorder->AddFree(std::move(free_record));
+        }
+        else
+        {
+            SurfaceMethod record;
+            record.name = method_name;
+            if (func.method_name != method_name)
+            {
+                record.cpp = func.method_name;
+            }
+            record.params = std::move(surface_params);
+            record.ret = surface_ret;
+            if (!emitted_class.empty() && julia_cls != emitted_class)
+            {
+                record.from = julia_cls;
+            }
+            record.anchor = "function " + method_name + "(";
+            recorder->AddMethod(emitted_class.empty() ? julia_cls : emitted_class,
+                                std::move(record));
+        }
+    }
     return true;
 }
 
@@ -1479,7 +1698,7 @@ void JuliaEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& outDir)
 {
     ResetDiagnostics();
     const DiagnosticSinkScope sink_scope(*this);
-    GenerateInto(parsed_ffi, outDir);
+    GenerateInto(parsed_ffi, outDir, surface_recorder());
     // Do not claim the tree was generated after an error: the run is about to fail.
     if (ErrorCount() == 0)
     {
@@ -1702,7 +1921,8 @@ set_exit_on_frame_delete(flag::Bool) = kwxapp_setexitonframedelete(flag)
 
 // The generation sequence without the summary line, so VerifyUiDescriptor can rebuild the tree
 // from the model the descriptor was built from.
-void JuliaEmitter::GenerateInto(const ParsedFFI& parsed_ffi, const fs::path& outDir)
+void JuliaEmitter::GenerateInto(const ParsedFFI& parsed_ffi, const fs::path& outDir,
+                                SurfaceRecorder* recorder)
 {
     if (!EnsureDirectory(outDir))
     {
@@ -1714,18 +1934,18 @@ void JuliaEmitter::GenerateInto(const ParsedFFI& parsed_ffi, const fs::path& out
     s_idiomatic_exports.clear();
     s_union_positions.clear();
 
-    GenerateEvents(parsed_ffi, outDir);
-    GenerateKeys(parsed_ffi, outDir);
-    GenerateConstants(parsed_ffi, outDir);
+    GenerateEvents(parsed_ffi, outDir, recorder);
+    GenerateKeys(parsed_ffi, outDir, recorder);
+    GenerateConstants(parsed_ffi, outDir, recorder);
     GenerateClasses(parsed_ffi, outDir);  // raw ccall layer (KwxFFI module)
     GenerateFreeFunctions(parsed_ffi, outDir);
     GenerateModule(outDir, parsed_ffi.lib_name);
-    GenerateTypePreamble(parsed_ffi, outDir);            // abstract roots + _wx_wrap
-    GenerateStringRuntime(outDir);                       // wxString + C string helpers
-    GenerateIdiomaticStructs(parsed_ffi, outDir);        // every wrapper struct, ahead of use
-    GenerateIdiomaticClasses(parsed_ffi, outDir);        // idiomatic Julia wrappers
-    GenerateIdiomaticFreeFunctions(parsed_ffi, outDir);  // idiomatic top-level wrappers
-    GenerateIdiomaticExports(outDir);                    // export lines for everything above
+    GenerateTypePreamble(parsed_ffi, outDir);                // abstract roots + _wx_wrap
+    GenerateStringRuntime(outDir);                           // wxString + C string helpers
+    GenerateIdiomaticStructs(parsed_ffi, outDir);            // every wrapper struct, ahead of use
+    GenerateIdiomaticClasses(parsed_ffi, outDir, recorder);  // idiomatic Julia wrappers
+    GenerateIdiomaticFreeFunctions(parsed_ffi, outDir, recorder);  // idiomatic top-level wrappers
+    GenerateIdiomaticExports(outDir);  // export lines for everything above
 }
 
 // -------------------------------------------------------------------------
@@ -2269,7 +2489,8 @@ CoverageInfo JuliaEmitter::Coverage(const ParsedFFI& parsed_ffi) const
 // events_gen.jl
 // -------------------------------------------------------------------------
 
-void JuliaEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& outDir)
+void JuliaEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& outDir,
+                                  SurfaceRecorder* recorder)
 {
     const fs::path path = outDir / "events_gen.jl";
     ConditionalFileWriter output(path);
@@ -2280,6 +2501,11 @@ void JuliaEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& o
     }
 
     WriteGeneratedHeader(output, "#");
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("events_gen.jl");
+        recorder->SetGroupFile("events", "events_gen.jl");
+    }
 
     std::vector<EventDecl> sorted = parsed_ffi.events;
     std::ranges::sort(sorted,
@@ -2292,6 +2518,16 @@ void JuliaEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& o
     {
         output << event.event_name << "() = ccall((:" << event.export_name
                << ", libkwxFFI), Cint, ())\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = event.event_name;
+            item.usage = event.event_name + "()";
+            item.form = "function";
+            item.type = "Cint";
+            item.anchor = event.event_name + "() = ccall";
+            recorder->AddEvent(std::move(item));
+        }
         // Every docstring refers to the wxEVT_ spelling, but the export symbol only records
         // the un-prefixed name.  Emit the prefixed form as a deprecated alias.
         if (event.export_name.starts_with("exp_wx") && !event.event_name.starts_with("wx"))
@@ -2302,13 +2538,18 @@ void JuliaEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& o
     }
 
     std::println(stderr, "  events_gen.jl:       {} events", parsed_ffi.events.size());
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
 }
 
 // -------------------------------------------------------------------------
 // keys_gen.jl
 // -------------------------------------------------------------------------
 
-void JuliaEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& outDir)
+void JuliaEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& outDir,
+                                SurfaceRecorder* recorder)
 {
     const fs::path path = outDir / "keys_gen.jl";
     ConditionalFileWriter output(path);
@@ -2319,6 +2560,11 @@ void JuliaEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out
     }
 
     WriteGeneratedHeader(output, "#");
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("keys_gen.jl");
+        recorder->SetGroupFile("keys", "keys_gen.jl");
+    }
 
     std::vector<KeyDecl> sorted = parsed_ffi.keys;
     std::ranges::sort(sorted,
@@ -2331,16 +2577,31 @@ void JuliaEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out
     {
         output << key_item.key_name << "() = ccall((:" << key_item.export_name
                << ", libkwxFFI), Cint, ())\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = key_item.key_name;
+            item.usage = key_item.key_name + "()";
+            item.form = "function";
+            item.type = "Cint";
+            item.anchor = key_item.key_name + "() = ccall";
+            recorder->AddKey(std::move(item));
+        }
     }
 
     std::println(stderr, "  keys_gen.jl:         {} keys", parsed_ffi.keys.size());
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
 }
 
 // -------------------------------------------------------------------------
 // constants_gen.jl
 // -------------------------------------------------------------------------
 
-void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& outDir)
+void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& outDir,
+                                     SurfaceRecorder* recorder)
 {
     const fs::path path = outDir / "constants_gen.jl";
     ConditionalFileWriter output(path);
@@ -2351,6 +2612,11 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
     }
 
     WriteGeneratedHeader(output, "#");
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("constants_gen.jl");
+        recorder->SetGroupFile("constants", "constants_gen.jl");
+    }
 
     // This file is included inside `module KwxFFI` (see GenerateModule), where the idiomatic helper
     // `_wx_take_wxstring` from wxstring_gen.jl is NOT in scope: that one lives in the consumer's
@@ -2393,6 +2659,16 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
             output << constant.constant_name
                    << "() = _wx_constant_wxstring(ccall((:" << constant.export_name
                    << ", libkwxFFI), Ptr{Cvoid}, ()))\n";
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = constant.constant_name;
+                item.usage = constant.constant_name + "()";
+                item.form = "function";
+                item.type = "String";
+                item.anchor = constant.constant_name + "() = ";
+                recorder->AddConstant(std::move(item));
+            }
             continue;
         }
 
@@ -2401,9 +2677,29 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
 
         output << constant.constant_name << "() = ccall((:" << constant.export_name
                << ", libkwxFFI), " << retType << ", ())\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = constant.constant_name;
+            item.usage = constant.constant_name + "()";
+            item.form = "function";
+            item.type = retType;
+            item.anchor = constant.constant_name + "() = ";
+            const std::unordered_map<std::string, long long>::const_iterator value_iter =
+                parsed_ffi.constant_values.find(constant.constant_name);
+            if (value_iter != parsed_ffi.constant_values.end())
+            {
+                item.value = value_iter->second;
+            }
+            recorder->AddConstant(std::move(item));
+        }
     }
 
     std::println(stderr, "  constants_gen.jl:    {} constants", parsed_ffi.constants.size());
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
 }
 
 void JuliaEmitter::GenerateClasses(const ParsedFFI& parsed_ffi, const fs::path& outDir)
@@ -2515,8 +2811,44 @@ void JuliaEmitter::GenerateModule(const fs::path& outDir, const std::string& lib
 // + a master wx_idiomatic_gen.jl that includes them all.
 // -------------------------------------------------------------------------
 
+// The parsed class with this name, or nullptr.
+[[nodiscard]] static const ClassInfo* JuliaFindClass(const ParsedFFI& parsed_ffi,
+                                                     const std::string& class_name)
+{
+    for (const auto& class_info: parsed_ffi.classes)
+    {
+        if (class_info.name == class_name)
+        {
+            return &class_info;
+        }
+    }
+    return nullptr;
+}
+
+// True when the curated surface flattened wxFoo's inheritance: both wxFoo and wxFooBase are wrapped
+// classes declared with the same parent, although wxFoo really derives from wxFooBase.
+[[nodiscard]] static bool
+    JuliaIsFlattenedBase(const ParsedFFI& parsed_ffi, const std::string& class_name,
+                         const std::string& base_name,
+                         const std::unordered_set<std::string>& wrapped_classes)
+{
+    if (!wrapped_classes.contains(class_name) || !wrapped_classes.contains(base_name))
+    {
+        return false;
+    }
+    const std::unordered_map<std::string, std::string>::const_iterator class_parent =
+        parsed_ffi.parent_map.find(class_name);
+    const std::unordered_map<std::string, std::string>::const_iterator base_parent =
+        parsed_ffi.parent_map.find(base_name);
+    if (class_parent == parsed_ffi.parent_map.end() || base_parent == parsed_ffi.parent_map.end())
+    {
+        return false;
+    }
+    return class_parent->second == base_parent->second;
+}
+
 void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo& class_info,
-                                          const ParsedFFI& parsed_ffi)
+                                          const ParsedFFI& parsed_ffi, SurfaceRecorder* recorder)
 {
     WriteGeneratedHeader(output, "#");
 
@@ -2663,6 +2995,26 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
 
         // Constructor signature.
         output << "function " << julia_name << "(" << declaration << ")\n";
+        if (recorder != nullptr)
+        {
+            SurfaceMethod ctor_record;
+            ctor_record.name = julia_name;
+            ctor_record.kind = "function";
+            for (const auto& group: param_groups)
+            {
+                for (const auto& julia_param: group)
+                {
+                    if (!julia_param.decl.empty())
+                    {
+                        ctor_record.params.push_back(julia_param.decl);
+                    }
+                }
+            }
+            ctor_record.ret = class_info.name;
+            ctor_record.owned = true;
+            ctor_record.anchor = "function " + julia_name + "(";
+            recorder->AddCtor(class_info.name, std::move(ctor_record));
+        }
 
         // Pre-call statements.
         for (const auto& group: param_groups)
@@ -2805,8 +3157,9 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
                     {
                         continue;
                     }
-                    EmitIdiomaticMethod(output, func, class_info.name, mixin_explicit_receiver,
-                                        wrapped_classes, emitted_signatures);
+                    std::ignore = EmitIdiomaticMethod(
+                        output, func, class_info.name, mixin_explicit_receiver, wrapped_classes,
+                        emitted_signatures, recorder, class_info.name);
                 }
                 break;
             }
@@ -2837,8 +3190,85 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
             continue;  // true constructors already emitted (or skipped for abstract)
         }
 
-        EmitIdiomaticMethod(output, func, receiver_type, explicit_receiver, wrapped_classes,
-                            emitted_signatures);
+        std::ignore =
+            EmitIdiomaticMethod(output, func, receiver_type, explicit_receiver, wrapped_classes,
+                                emitted_signatures, recorder, class_info.name);
+    }
+
+    // ---------- methods hidden by a flattened wxFoo/wxFooBase pair ----------
+    // The curated C surface declares some wxWidgets base classes as siblings of their derived
+    // class (wxStaticBitmap and wxStaticBitmapBase both derive from wxControl) instead of chaining
+    // wxFoo : wxFooBase.  A Julia struct carries one supertype, so the derived class silently loses
+    // every wxFooBase method: set_bitmap!(obj::wxStaticBitmap, ::wxBitmapBundle) was missing for
+    // exactly that reason, even though wxStaticBitmapBase_SetBitmap takes a bundle.  Re-emit the
+    // sibling's own instance methods against this class; EmitIdiomaticMethod drops every signature
+    // this class already declares.  Class-typed arguments are non-nullable here: two nullable
+    // class-typed overloads on overlapping receivers are ambiguous on a `nothing` argument, and the
+    // union widener would otherwise degrade both of them to Ptr{Cvoid}.
+    const std::string flattened_base_name = class_info.name + "Base";
+    const ClassInfo* const flattened_base = JuliaFindClass(parsed_ffi, flattened_base_name);
+    if (flattened_base != nullptr && !flattened_base->is_mixin &&
+        JuliaIsFlattenedBase(parsed_ffi, class_info.name, flattened_base_name, wrapped_classes))
+    {
+        std::unordered_set<std::string> own_signatures;
+        for (const auto& func: class_info.methods)
+        {
+            if (!IsValidFunction(func) || (func.is_constructor && !func.has_self))
+            {
+                continue;
+            }
+            own_signatures.insert(
+                JuliaNormalizedSignature(func, explicit_receiver, wrapped_classes));
+        }
+
+        const bool base_explicit_receiver = JuliaUsesExplicitReceiver(*flattened_base);
+        for (const auto& func: flattened_base->methods)
+        {
+            if (!IsValidFunction(func) || func.is_constructor || func.is_destructor)
+            {
+                continue;
+            }
+            // A receiver-less static helper belongs to the base class, not to each subclass.
+            if (!func.has_self && !IsJuliaPseudoSelf(func))
+            {
+                continue;
+            }
+            // This class already dispatches the same call through its own wrapper.
+            if (own_signatures.contains(
+                    JuliaNormalizedSignature(func, base_explicit_receiver, wrapped_classes)))
+            {
+                continue;
+            }
+            std::ignore = EmitIdiomaticMethod(output, func, receiver_type, base_explicit_receiver,
+                                              wrapped_classes, emitted_signatures, recorder,
+                                              class_info.name, false);
+        }
+    }
+
+    if (recorder != nullptr)
+    {
+        SurfaceClass class_record;
+        class_record.name = class_info.name;
+        class_record.file = JuliaClassFileName(class_info.name);
+        const std::unordered_map<std::string, std::string>::const_iterator parent_iter =
+            parsed_ffi.parent_map.find(class_info.name);
+        if (parent_iter != parsed_ffi.parent_map.end())
+        {
+            class_record.parent = parent_iter->second;
+        }
+        if (class_info.is_mixin)
+        {
+            class_record.kind = "mixin";
+        }
+        for (const FunctionDecl& method: class_info.methods)
+        {
+            if (IsValidFunction(method) && method.is_destructor && IsJuliaTrueDestructor(method))
+            {
+                class_record.dispose = "Base.delete!";
+                break;
+            }
+        }
+        recorder->AddClass(std::move(class_record));
     }
 }
 
@@ -2848,10 +3278,23 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
 static void EmitIdiomaticStruct(std::ostream& output, const ClassInfo& class_info,
                                 const ParsedFFI& parsed_ffi)
 {
-    // Determine Julia abstract parent by walking the parent_map.
-    const std::string abstract_parent = JuliaAbstractParent(class_info.name, parsed_ffi.parent_map);
+    // Determine Julia abstract parent by walking the parent_map.  A by-value handle keeps no
+    // supertype when the walk would fall back to the wxObject root: kwxFFI declares no wxObject
+    // base for it, so the root is a false supertype that hijacks Base.delete! dispatch.
+    std::string abstract_parent = JuliaAbstractParent(class_info.name, parsed_ffi.parent_map);
+    if (abstract_parent == "wxObject" && JuliaIsByValueHandle(class_info))
+    {
+        abstract_parent.clear();
+    }
 
-    output << "mutable struct " << class_info.name << " <: " << abstract_parent << "\n";
+    if (abstract_parent.empty())
+    {
+        output << "mutable struct " << class_info.name << "\n";
+    }
+    else
+    {
+        output << "mutable struct " << class_info.name << " <: " << abstract_parent << "\n";
+    }
     output << "    ptr::Ptr{Cvoid}\n";
     if (class_info.is_window_derived)
     {
@@ -2890,7 +3333,8 @@ void JuliaEmitter::GenerateIdiomaticStructs(const ParsedFFI& parsed_ffi, const f
     std::println(stderr, "  wx_structs_gen.jl:  {} structs", count);
 }
 
-void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const fs::path& outDir)
+void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const fs::path& outDir,
+                                            SurfaceRecorder* recorder)
 {
     // Master include file that a package includes after the raw KwxFFI module.  types_gen.jl
     // is included here so the tree loads with no hand-written type preamble; its definitions
@@ -2951,7 +3395,15 @@ void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const f
             s_idiomatic_exports.insert(class_entry.name);
         }
 
-        EmitIdiomaticClassFile(output, class_entry, parsed_ffi);
+        if (recorder != nullptr)
+        {
+            recorder->BeginFile(fileName);
+        }
+        EmitIdiomaticClassFile(output, class_entry, parsed_ffi, recorder);
+        if (recorder != nullptr)
+        {
+            recorder->EndFile(output.str());
+        }
 
         for (const auto& func: class_entry.methods)
         {
@@ -3012,7 +3464,7 @@ void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const f
 }
 
 void JuliaEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& parsed_ffi,
-                                                  const fs::path& outDir)
+                                                  const fs::path& outDir, SurfaceRecorder* recorder)
 {
     const fs::path path = outDir / "wx_freefuncs_gen.jl";
     ConditionalFileWriter output(path);
@@ -3023,6 +3475,11 @@ void JuliaEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& parsed_ffi,
     }
 
     WriteGeneratedHeader(output, "#");
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("wx_freefuncs_gen.jl");
+        recorder->SetFreeFile("wx_freefuncs_gen.jl");
+    }
 
     // The same emitter the class files use: a free function has no receiver, so
     // JuliaDeriveMethodNaming keeps its C symbol name and no class-specific logic applies.
@@ -3032,13 +3489,18 @@ void JuliaEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& parsed_ffi,
     size_t count = 0;
     for (const auto& func: parsed_ffi.free_functions)
     {
-        if (EmitIdiomaticMethod(output, func, "", false, wrapped_classes, emitted_signatures))
+        if (EmitIdiomaticMethod(output, func, "", false, wrapped_classes, emitted_signatures,
+                                recorder, {}))
         {
             ++count;
         }
     }
 
     std::println(stderr, "  wx_freefuncs_gen.jl: {} free functions", count);
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
 }
 
 void JuliaEmitter::GenerateIdiomaticExports(const fs::path& outDir)
@@ -3295,12 +3757,19 @@ static std::unordered_set<std::string> s_ui_wrapped_classes;
                   const std::unordered_set<std::string>& wrapped_classes)
 {
     std::vector<UiParam> params;
-    bool receiver_pending = explicit_receiver && IsJuliaPseudoSelf(func);
+    const bool opaque_destructor = func.is_destructor && IsJuliaTrueDestructor(func);
+    // A by-value handle destructor names its receiver with TClass(own class) even though the class
+    // does not use the mixin shape for its other methods (explicit_receiver false).
+    bool receiver_pending = (explicit_receiver || opaque_destructor) && IsJuliaPseudoSelf(func);
     for (const Param& param: func.params)
     {
         if (param.macro_name == "TSelf")
         {
             continue;
+        }
+        if (opaque_destructor && IsJuliaOpaqueReceiverParam(param))
+        {
+            continue;  // a value struct's raw pointer receiver
         }
         if (receiver_pending && param.macro_name == "TClass" && param.macro_arg == func.class_name)
         {

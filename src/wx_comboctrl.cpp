@@ -220,14 +220,20 @@ extern "C"
                                                 wxSize(width, height), wxArrayString(), style);
     }
 
+    // The choices arrive as a `const char*[]` -- the same shape wxComboBox_Create takes
+    // (src/wx_combobox.cpp:15-21) -- because no script can own an array of wxString*.
+    // Passing a char* array into a `wxString**` parameter dereferenced each string buffer as
+    // a wxString and crashed the host with 0xC0000005, so the wxStrings are built here.
     EXPORT void* wxOwnerDrawnComboBox_CreateWithChoices(wxWindow* parent, int id, wxString* value,
                                                         int x, int y, int width, int height,
-                                                        int count, wxString** choices, long style)
+                                                        int count, char** choices, long style)
     {
         wxString val = value ? *value : wxString();
         wxArrayString arr;
         for (int i = 0; i < count; i++)
-            arr.Add(*choices[i]);
+        {
+            arr.Add(choices[i] ? wxString::FromUTF8(choices[i]) : wxString());
+        }
         return (void*) new wxOwnerDrawnComboBox(parent, id, val, wxPoint(x, y),
                                                 wxSize(width, height), arr, style);
     }

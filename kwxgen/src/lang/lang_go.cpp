@@ -1189,6 +1189,14 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
     // look clean while the emitted signature is degraded.
     if (func_decl.return_type.find('*') != std::string::npos)
     {
+        // A pointer to a known C scalar (TChar*, const int*, double*) is fully represented by
+        // unsafe.Pointer: cgo has no Go slice type for a raw C buffer, and the declaration
+        // carries no element count.  Only a pointer whose element type cannot be named is a
+        // genuine type gap worth reporting.
+        if (!CgoScalarNameFor(func_decl.return_type).empty())
+        {
+            return "unsafe.Pointer";
+        }
         ReportDiagnostic(DiagnosticSeverity::warning,
                          "unknown pointer return type '" + func_decl.return_type + "' for " +
                              CFuncName(func_decl) + " — emitted as unsafe.Pointer");
@@ -1579,7 +1587,8 @@ static std::string GoConstructorName(const std::string& go_class_name,
 
 // Emit a constructor function: NewClassName(...) or NewClassNameSuffix(...)
 static void EmitConstructor(std::ostream& output, const ClassInfo& /*class_info*/,
-                            const FunctionDecl& func_decl, const std::string& go_class_name)
+                            const FunctionDecl& func_decl, const std::string& go_class_name,
+                            SurfaceRecorder* recorder = nullptr)
 {
     // Collect Go params (excluding TSelf since constructors typically don't have it)
     std::vector<std::vector<GoParam>> param_groups;
@@ -1644,12 +1653,34 @@ static void EmitConstructor(std::ostream& output, const ClassInfo& /*class_info*
     output << "\tobj.SetPtr(ptr)\n";
     output << "\treturn obj\n";
     output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod record;
+        record.name = func_name;
+        record.kind = "function";
+        for (const auto& group: param_groups)
+        {
+            for (const GoParam& go_param: group)
+            {
+                if (!go_param.signature_hidden)
+                {
+                    record.params.push_back(go_param.name + " " + go_param.go_type);
+                }
+            }
+        }
+        record.ret = "*" + go_class_name;
+        record.anchor = "func " + func_name + "(";
+        record.owned = true;
+        recorder->AddCtor(go_class_name, std::move(record));
+    }
 }
 
 // Emit a method: func (recv *ClassName) MethodName(...)
 static void EmitMethod(std::ostream& output, const ClassInfo& /*class_info*/,
                        const FunctionDecl& func_decl, const std::string& go_class_name,
-                       const std::unordered_set<std::string>& wrapped_classes)
+                       const std::unordered_set<std::string>& wrapped_classes,
+                       const std::string& member_name, SurfaceRecorder* recorder = nullptr)
 {
     const std::string recv(kReceiverVar);
     const std::string go_ret_type = GoReturnType(func_decl, go_class_name, wrapped_classes);
@@ -1789,13 +1820,42 @@ static void EmitMethod(std::ostream& output, const ClassInfo& /*class_info*/,
     }
 
     output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod record;
+        record.name = member_name;
+        if (func_decl.method_name != member_name)
+        {
+            record.cpp = func_decl.method_name;
+        }
+        for (const auto& group: param_groups)
+        {
+            for (const GoParam& go_param: group)
+            {
+                if (!go_param.signature_hidden)
+                {
+                    record.params.push_back(go_param.name + " " + go_param.go_type);
+                }
+            }
+        }
+        record.ret = go_ret_type.empty() ? "void" : go_ret_type;
+        record.anchor = "func (" + recv + " *" + go_class_name + ") " + member_name + "(";
+        record.owned = IsOwnedWrappedReturn(func_decl, wrapped_classes);
+        if (go_ret_type.starts_with('*'))
+        {
+            record.failure = "nil";
+        }
+        recorder->AddMethod(go_class_name, std::move(record));
+    }
 }
 
 // Emit a C free function (class_name empty, no TSelf) as a package-level Go function.
 // kwxMessageBox → MessageBox, kwxFoo → Foo, wxFoo → Foo
 static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl,
                              const std::string& go_name,
-                             const std::unordered_set<std::string>& wrapped_classes)
+                             const std::unordered_set<std::string>& wrapped_classes,
+                             SurfaceRecorder* recorder = nullptr, const std::string& free_file = {})
 {
     std::vector<std::vector<GoParam>> param_groups;
     param_groups.reserve(func_decl.params.size());
@@ -1896,6 +1956,26 @@ static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl
     }
 
     output << "}\n\n";
+
+    if (recorder != nullptr && !free_file.empty())
+    {
+        SurfaceFreeFunction record;
+        record.name = SafeGoIdentifier(go_name);
+        for (const auto& group: param_groups)
+        {
+            for (const GoParam& go_param: group)
+            {
+                if (!go_param.signature_hidden)
+                {
+                    record.params.push_back(go_param.name + " " + go_param.go_type);
+                }
+            }
+        }
+        record.ret = go_ret_type.empty() ? "void" : go_ret_type;
+        record.anchor = "func " + SafeGoIdentifier(go_name) + "(";
+        record.failure = go_ret_type.starts_with('*') ? "nil" : "";
+        recorder->AddFree(std::move(record));
+    }
 }
 
 // Strip the kwx/wx prefix and capitalize for an exported Go identifier.
@@ -3115,12 +3195,12 @@ void GoEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
 
     GenerateGlueFile(parsed_ffi, out_dir);
     GenerateHelpers(out_dir);
-    GenerateConstants(parsed_ffi, out_dir);
-    GenerateEvents(parsed_ffi, out_dir);
+    GenerateConstants(parsed_ffi, out_dir, surface_recorder());
+    GenerateEvents(parsed_ffi, out_dir, surface_recorder());
     GenerateEventTypes(parsed_ffi, out_dir);
-    GenerateKeys(parsed_ffi, out_dir);
-    GenerateFreeFunctions(parsed_ffi, out_dir);
-    const size_t class_file_count = GenerateClassFiles(parsed_ffi, out_dir);
+    GenerateKeys(parsed_ffi, out_dir, surface_recorder());
+    GenerateFreeFunctions(parsed_ffi, out_dir, surface_recorder());
+    const size_t class_file_count = GenerateClassFiles(parsed_ffi, out_dir, surface_recorder());
 
     std::println(stderr, "Go: checked {:L} files in {}", kFixedFileCount + class_file_count,
                  out_dir.string());
@@ -3782,7 +3862,8 @@ void GoEmitter::GenerateHelpers(const fs::path& out_dir)
 // functions_gen.go — package-level free functions (e.g. kwxMessageBox → MessageBox)
 // -------------------------------------------------------------------------
 
-void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
+void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::path& out_dir,
+                                      SurfaceRecorder* recorder)
 {
     const std::vector<GoFreeFunction> free_functions = CollectFreeFunctions(parsed_ffi);
     if (free_functions.empty())
@@ -3829,12 +3910,22 @@ void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::pat
         writer << "import \"unsafe\"\n\n";
     }
 
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("functions_gen.go");
+        recorder->SetFreeFile("functions_gen.go");
+    }
     for (const auto& func: free_functions)
     {
-        EmitFreeFunction(writer, *func.decl, func.go_name, wrapped_classes);
+        EmitFreeFunction(writer, *func.decl, func.go_name, wrapped_classes, recorder,
+                         "functions_gen.go");
     }
     const size_t count = free_functions.size();
 
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(writer.str());
+    }
     std::ignore = writer.Flush();
     std::println(stderr, "  functions_gen.go: {:L} free functions{}", count,
                  writer.WasWritten() ? "" : " (unchanged)");
@@ -3844,7 +3935,8 @@ void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::pat
 // constants_gen.go
 // -------------------------------------------------------------------------
 
-void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
+void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& out_dir,
+                                  SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "constants_gen.go";
     ConditionalFileWriter writer(path);
@@ -3865,13 +3957,37 @@ void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& o
                           return left->constant_name < right->constant_name;
                       });
 
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("constants_gen.go");
+        recorder->SetGroupFile("constants", "constants_gen.go");
+    }
     writer << "var (\n";
     for (const ConstantDecl* constant: sorted)
     {
         writer << "\t" << constant->constant_name << " = " << GoConstantExpr(*constant) << "\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = constant->constant_name;
+            item.usage = constant->constant_name;
+            item.form = "const";
+            item.anchor = "\t" + constant->constant_name + " =";
+            const std::unordered_map<std::string, long long>::const_iterator value_iter =
+                parsed_ffi.constant_values.find(constant->constant_name);
+            if (value_iter != parsed_ffi.constant_values.end())
+            {
+                item.value = value_iter->second;
+            }
+            recorder->AddConstant(std::move(item));
+        }
     }
     writer << ")\n";
 
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(writer.str());
+    }
     std::ignore = writer.Flush();
     std::println(stderr, "  constants_gen.go: {:L} constants{}", sorted.size(),
                  writer.WasWritten() ? "" : " (unchanged)");
@@ -3881,7 +3997,8 @@ void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& o
 // events_gen.go
 // -------------------------------------------------------------------------
 
-void GoEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
+void GoEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& out_dir,
+                               SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "events_gen.go";
     ConditionalFileWriter writer(path);
@@ -3889,6 +4006,11 @@ void GoEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& out_
     {
         ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
+    }
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("events_gen.go");
     }
 
     WriteGeneratedHeader(writer);
@@ -3906,9 +4028,24 @@ void GoEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& out_
     for (const auto& event: sorted)
     {
         writer << "\t" << event.event_name << " = cgo_" << event.export_name << "()\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = event.event_name;
+            item.usage = event.event_name;
+            item.form = "const";
+            item.type = "int";
+            item.anchor = "\t" + event.event_name + " = cgo_";
+            recorder->AddEvent(std::move(item));
+        }
     }
     writer << ")\n";
 
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("events", "events_gen.go");
+        recorder->EndFile(writer.str());
+    }
     std::ignore = writer.Flush();
     std::println(stderr, "  events_gen.go:    {:L} events{}", parsed_ffi.events.size(),
                  writer.WasWritten() ? "" : " (unchanged)");
@@ -4029,7 +4166,8 @@ void GoEmitter::GenerateEventTypes(const ParsedFFI& parsed_ffi, const fs::path& 
 // keys_gen.go
 // -------------------------------------------------------------------------
 
-void GoEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
+void GoEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out_dir,
+                             SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "keys_gen.go";
     ConditionalFileWriter writer(path);
@@ -4037,6 +4175,11 @@ void GoEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out_di
     {
         ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
+    }
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("keys_gen.go");
     }
 
     WriteGeneratedHeader(writer);
@@ -4054,9 +4197,24 @@ void GoEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out_di
     for (const auto& k: sorted)
     {
         writer << "\t" << k.key_name << " = cgo_" << k.export_name << "()\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = k.key_name;
+            item.usage = k.key_name;
+            item.form = "const";
+            item.type = "int";
+            item.anchor = "\t" + k.key_name + " = cgo_";
+            recorder->AddKey(std::move(item));
+        }
     }
     writer << ")\n";
 
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("keys", "keys_gen.go");
+        recorder->EndFile(writer.str());
+    }
     std::ignore = writer.Flush();
     std::println(stderr, "  keys_gen.go:      {:L} keys{}", parsed_ffi.keys.size(),
                  writer.WasWritten() ? "" : " (unchanged)");
@@ -4066,7 +4224,8 @@ void GoEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out_di
 // Class files: one file per class
 // -------------------------------------------------------------------------
 
-size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
+size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path& out_dir,
+                                     SurfaceRecorder* recorder)
 {
     size_t file_count = 0;
     size_t written_count = 0;
@@ -4114,7 +4273,15 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
             continue;
         }
 
-        EmitClassFile(writer, class_decl, parsed_ffi, wrapped_classes);
+        if (recorder != nullptr)
+        {
+            recorder->BeginFile(file_name);
+        }
+        EmitClassFile(writer, class_decl, parsed_ffi, wrapped_classes, recorder);
+        if (recorder != nullptr)
+        {
+            recorder->EndFile(writer.str());
+        }
         if (writer.Flush())
         {
             ++written_count;
@@ -4153,10 +4320,12 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
 
 void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                               const ParsedFFI& /*parsed_ffi*/,
-                              const std::unordered_set<std::string>& wrapped_classes)
+                              const std::unordered_set<std::string>& wrapped_classes,
+                              SurfaceRecorder* recorder)
 {
     const std::string go_class_name = StripPrefix(class_info.name);
     const bool is_window_derived = class_info.is_window_derived;
+    std::string dispose_name;
 
     // Header
     WriteGeneratedHeader(output);
@@ -4256,13 +4425,17 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
 
         if (is_free_function || is_class_static)
         {
+            if (recorder != nullptr)
+            {
+                recorder->AddRaw(go_class_name, CFuncName(func));
+            }
             EmitFreeFunction(output, func, member_name, wrapped_classes);
             continue;
         }
 
         if (is_true_constructor)
         {
-            EmitConstructor(output, class_info, func, go_class_name);
+            EmitConstructor(output, class_info, func, go_class_name, recorder);
         }
         else if (func.is_destructor)
         {
@@ -4288,11 +4461,13 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
 
             if (has_non_self_params)
             {
-                EmitMethod(output, class_info, func, go_class_name, wrapped_classes);
+                EmitMethod(output, class_info, func, go_class_name, wrapped_classes, member_name,
+                           recorder);
             }
             else
             {
                 const std::string recv(kReceiverVar);
+                dispose_name = "Delete";
                 output << "func (" << recv << " *" << go_class_name << ") Delete() {\n";
                 output << "\tif " << recv << ".Borrowed() {\n";
                 output << "\t\treturn\n";
@@ -4303,8 +4478,26 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         }
         else
         {
-            EmitMethod(output, class_info, func, go_class_name, wrapped_classes);
+            EmitMethod(output, class_info, func, go_class_name, wrapped_classes, member_name,
+                       recorder);
         }
+    }
+
+    if (recorder != nullptr)
+    {
+        SurfaceClass record;
+        record.name = go_class_name;
+        if (class_info.name != go_class_name)
+        {
+            record.cpp = class_info.name;
+        }
+        record.file = GoFileName(class_info.name);
+        if (!class_info.parent.empty() && wrapped_classes.contains(class_info.parent))
+        {
+            record.parent = StripPrefix(class_info.parent);
+        }
+        record.dispose = dispose_name;
+        recorder->AddClass(std::move(record));
     }
 }
 

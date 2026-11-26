@@ -758,8 +758,12 @@ on `wxItemContainerImmutable`, `wxItemContainer`, `wxControlWithItems`, `wxChoic
   IsEnabledByRow, Compare, HasDefaultCompare) and `kwxDataViewListStore` (HasValue,
   IsEnabledByRow, GetAttrByRow). This round repaired one base-fallback defect: an unhooked
   `kwxDataViewRowModel::GetCount()` now reports the `initialSize` the model was constructed with
-  (the concrete list model's own count) instead of 0. The renderer and column need no extra hook
-  factory: `wxDataViewColumn_CreateWithRenderer` takes a scripted renderer and owns it.
+  (the concrete list model's own count) instead of 0. A hookable list store comes from
+  `wxDataViewListStore_Create()` or from `wxDataViewListCtrl_GetStore()`, because
+  `wxDataViewListCtrl_Create()` installs the scripted store as the control's model; the
+  `wxDataViewListStore_SetOn*` / `Set*Result` exports ignore a receiver of any other type instead
+  of downcasting it. The renderer and column need no extra hook factory:
+  `wxDataViewColumn_CreateWithRenderer` takes a scripted renderer and owns it.
 
 ## Class- and name-scoped wildcard exclusions (Phase 6 R2)
 

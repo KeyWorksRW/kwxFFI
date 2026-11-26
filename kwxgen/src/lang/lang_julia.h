@@ -29,14 +29,18 @@ private:
     // wx_app_gen.jl: the kwxApp lifecycle half of the former hand-written core/kwxapp.jl.
     static void GenerateAppFile(const std::filesystem::path& app_dir);
 
-    static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
-    static void GenerateKeys(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
-    static void GenerateConstants(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
+    static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir,
+                               SurfaceRecorder* recorder);
+    static void GenerateKeys(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir,
+                             SurfaceRecorder* recorder);
+    static void GenerateConstants(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir,
+                                  SurfaceRecorder* recorder);
     static void GenerateClasses(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
 
     // The generation sequence without the progress summary, so VerifyUiDescriptor can rebuild
     // the tree from the model the descriptor was built from.
-    static void GenerateInto(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir);
+    static void GenerateInto(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir,
+                             SurfaceRecorder* recorder = nullptr);
     static void GenerateFreeFunctions(const ParsedFFI& parsed_ffi,
                                       const std::filesystem::path& outDir);
     static void GenerateModule(const std::filesystem::path& outDir, const std::string& libName);
@@ -51,13 +55,15 @@ private:
     static void GenerateIdiomaticStructs(const ParsedFFI& parsed_ffi,
                                          const std::filesystem::path& outDir);
     static void GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi,
-                                         const std::filesystem::path& outDir);
+                                         const std::filesystem::path& outDir,
+                                         SurfaceRecorder* recorder);
     static void EmitIdiomaticClassFile(std::ostream& output, const ClassInfo& class_info,
-                                       const ParsedFFI& parsed_ffi);
+                                       const ParsedFFI& parsed_ffi, SurfaceRecorder* recorder);
 
     // Idiomatic wrappers for the top-level free functions (wxAboutBox, wxGetColourFromUserEx...).
     static void GenerateIdiomaticFreeFunctions(const ParsedFFI& parsed_ffi,
-                                               const std::filesystem::path& outDir);
+                                               const std::filesystem::path& outDir,
+                                               SurfaceRecorder* recorder);
     // export lines for every binding the idiomatic layer defines.
     static void GenerateIdiomaticExports(const std::filesystem::path& outDir);
 

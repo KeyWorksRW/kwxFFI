@@ -243,6 +243,11 @@ WXFFI_EXPORT(int, expWEBVIEW_NAV_ACTION_OTHER)();
 WXFFI_EXPORT(int, expWEBVIEW_RELOAD_DEFAULT)();
 WXFFI_EXPORT(int, expWEBVIEW_RELOAD_NO_CACHE)();
 
+// wxTimePickerCtrl default style (wx/timectrl.h).  wxTP_DEFAULT is an enumerator declared
+// inside `#if wxUSE_TIMEPICKCTRL`, so surface-gen cannot emit it; the accessor is hand-written
+// so a binding can name the mandatory style argument instead of passing the literal 0.
+WXFFI_EXPORT(int, expwxTP_DEFAULT)();
+
 // wxPopupWindow style flag (wx/popupwin.h:23).  Popup samples OR it with
 // wxBORDER_NONE so the controls inside the popup receive mouse input.
 WXFFI_EXPORT(int, expPU_CONTAINS_CONTROLS)();

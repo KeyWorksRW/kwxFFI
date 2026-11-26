@@ -33,19 +33,24 @@ private:
     static void GenerateXpmFile(const std::filesystem::path& out_dir);
     static void GenerateTypesFile(const std::filesystem::path& out_dir);
     static void GenerateEventFile(const std::filesystem::path& out_dir);
-    static void GenerateConstants(const ParsedFFI& parsed_ffi,
-                                  const std::filesystem::path& out_dir);
-    static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir);
+    static void GenerateConstants(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,
+                                  SurfaceRecorder* recorder);
+    static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,
+                               SurfaceRecorder* recorder);
     static void GenerateEventTypes(const ParsedFFI& parsed_ffi,
                                    const std::filesystem::path& out_dir);
-    static void GenerateKeys(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir);
+    static void GenerateKeys(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,
+                             SurfaceRecorder* recorder);
     static size_t GenerateClassFiles(const ParsedFFI& parsed_ffi,
-                                     const std::filesystem::path& out_dir);
+                                     const std::filesystem::path& out_dir,
+                                     SurfaceRecorder* recorder);
     static void GenerateFreeFunctions(const ParsedFFI& parsed_ffi,
-                                      const std::filesystem::path& out_dir);
+                                      const std::filesystem::path& out_dir,
+                                      SurfaceRecorder* recorder);
 
     // Emit a single class file: classname_gen.go
     static void EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                               const ParsedFFI& /*parsed_ffi*/,
-                              const std::unordered_set<std::string>& wrapped_classes);
+                              const std::unordered_set<std::string>& wrapped_classes,
+                              SurfaceRecorder* recorder);
 };

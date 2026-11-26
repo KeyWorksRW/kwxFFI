@@ -6662,6 +6662,12 @@ int wxSplitterWindow_GetDefaultSashSize(TSelf(wxSplitterWindow) pObject);
 TClassDefExtend(wxStaticBitmap, wxControl) TClass(wxStaticBitmap)
     wxStaticBitmap_Create(TClass(wxWindow) parent, int id, TClass(wxBitmap) bitmap,
                           TRect(left, top, width, height), int style);
+// The wxBitmapBundle overload of the constructor (wxSamples/src/animate/anitest.cpp:211
+// constructs a wxStaticBitmap from a default, empty bundle).  A bundle is not a wxBitmap,
+// so it needs its own export rather than a cast at the call site.
+TClass(wxStaticBitmap)
+    wxStaticBitmap_CreateWithBundle(TClass(wxWindow) parent, int id, TClass(wxBitmapBundle) bitmap,
+                                    TRect(left, top, width, height), int style);
 void wxStaticBitmap_Delete(TSelf(wxStaticBitmap) pObject);
 void wxStaticBitmap_GetBitmap(TSelf(wxStaticBitmap) pObject, TClassRef(wxBitmap) ref);
 void wxStaticBitmap_GetIcon(TSelf(wxStaticBitmap) pObject, TClassRef(wxIcon) ref);

@@ -6604,89 +6604,93 @@ extern "C"
         return new kwxDataViewListStore(pObject);
     }
 
+    // The receiver is normally a kwxDataViewListStore: wxDataViewListStore_Create()
+    // returns one and wxDataViewListCtrl_Create() installs one as the control's model.
+    // A plain wxDataViewListStore can still reach these exports (a model obtained from
+    // wxDataViewCtrl_GetModel() or wxDataViewEvent_GetModel()), and static_cast'ing
+    // that would write the kwx fields past the end of the object -- the heap overflow
+    // that surfaced as a sizer crash in samples/dataview.  A receiver of any other
+    // type is therefore ignored instead of corrupted.
     EXPORT void wxDataViewListStore_SetOnHasValueWithData(wxDataViewListStore* self,
                                                           void* pFunction, void* data)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetOnHasValueWithData(pFunction, data);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetOnHasValueWithData(pFunction, data);
     }
 
     EXPORT void wxDataViewListStore_SetOnIsEnabledByRowWithData(wxDataViewListStore* self,
                                                                 void* pFunction, void* data)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetOnIsEnabledByRowWithData(pFunction, data);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetOnIsEnabledByRowWithData(pFunction, data);
     }
 
     EXPORT void wxDataViewListStore_SetOnGetAttrByRowWithData(wxDataViewListStore* self,
                                                               void* pFunction, void* data)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetOnGetAttrByRowWithData(pFunction, data);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetOnGetAttrByRowWithData(pFunction, data);
     }
 
     EXPORT void wxDataViewListStore_SetHasValueResult(wxDataViewListStore* self, int result)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetHasValueResult(result != 0);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetHasValueResult(result != 0);
     }
 
     EXPORT void wxDataViewListStore_SetIsEnabledByRowResult(wxDataViewListStore* self, int result)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetIsEnabledByRowResult(result != 0);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetIsEnabledByRowResult(result != 0);
     }
 
     EXPORT void wxDataViewListStore_SetGetAttrByRowResult(wxDataViewListStore* self, int result)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetGetAttrByRowResult(result != 0);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetGetAttrByRowResult(result != 0);
     }
 
     EXPORT void wxDataViewListStore_SetGetAttrByRowAttr(wxDataViewListStore* self,
                                                         wxDataViewItemAttr* attr)
     {
-        if (!self || !attr)
+        if (!attr)
         {
             return;
         }
-        static_cast<kwxDataViewListStore*>(self)->SetGetAttrByRowAttr(*attr);
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
+        {
+            store->SetGetAttrByRowAttr(*attr);
+        }
     }
 
     EXPORT unsigned int wxDataViewListStore_GetPendingRow(wxDataViewListStore* self)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return 0;
+            return store->GetPendingRow();
         }
-        return static_cast<kwxDataViewListStore*>(self)->GetPendingRow();
+        return 0;
     }
 
     EXPORT unsigned int wxDataViewListStore_GetPendingColumn(wxDataViewListStore* self)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return 0;
+            return store->GetPendingColumn();
         }
-        return static_cast<kwxDataViewListStore*>(self)->GetPendingColumn();
+        return 0;
     }
 
     // Both of these are virtual, so the scripted override is reached through the base

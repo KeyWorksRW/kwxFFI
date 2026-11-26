@@ -1043,6 +1043,9 @@ EXPORT void wxDataViewIndexListModel_GetItem(TSelf(wxDataViewIndexListModel) pOb
 // The factory constructs the scripted subclass; with no hook installed every override of
 // the subclass calls the wxDataViewListStore implementation, so the store keeps its own
 // storage and default answers.  Hook argument map, after `data`:
+// wxDataViewListCtrl_Create() also installs this subclass as the control's model, so
+// wxDataViewListCtrl_GetStore() is hookable too.  A receiver of any other type (a plain
+// wxDataViewListStore reached through a model accessor) is ignored, never downcast.
 //
 //   HasValue            (&item, NULL)                     column -> GetPendingColumn
 //   IsEnabledByRow      ((void*)(intptr_t)row, (void*)(intptr_t)col)

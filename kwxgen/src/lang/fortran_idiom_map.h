@@ -189,6 +189,7 @@ enum class FortranParamKind
     string_input,
     string_output,
     string_array_input,
+    object_array_input,
     integer_array_input,
     geometry,
     geometry_output,
@@ -213,6 +214,46 @@ enum class FortranParamKind
     opaque_pointer,
     raw_pointer
 };
+
+// True when a raw type is a pointer to a C scalar (`TUInt16*`, `const double*`, `TChar*`)
+// that the header did not spell with a descriptive macro.  The pointee type is known, but
+// neither the array length nor the direction (in, out, in-out) is recoverable from a bare
+// pointer, so `type(c_ptr)` is the complete mapping for the raw address rather than a loss
+// of type information.  Such parameters are emitted as opaque pointers, not reported as
+// type gaps.
+[[nodiscard]] inline bool IsFortranScalarPointerType(const std::string& raw_type)
+{
+    if (!raw_type.ends_with('*') || raw_type.ends_with("**"))
+    {
+        return false;
+    }
+    std::string element = raw_type.substr(0, raw_type.size() - 1);
+    const std::size_t begin = element.find_first_not_of(" \t");
+    if (begin == std::string::npos)
+    {
+        return false;
+    }
+    const std::size_t end = element.find_last_not_of(" \t");
+    element = element.substr(begin, end - begin + 1);
+    for (const std::string_view qualifier: { "const ", "volatile " })
+    {
+        if (element.starts_with(qualifier))
+        {
+            element.erase(0, qualifier.size());
+            break;
+        }
+    }
+    return element == "char" || element == "signed char" || element == "unsigned char" ||
+           element == "short" || element == "unsigned short" || element == "int" ||
+           element == "unsigned" || element == "unsigned int" || element == "long" ||
+           element == "unsigned long" || element == "long long" ||
+           element == "unsigned long long" || element == "float" || element == "double" ||
+           element == "size_t" || element == "time_t" || element == "intptr_t" ||
+           element == "uintptr_t" || element == "TChar" || element == "TUInt8" ||
+           element == "TUInt16" || element == "TUInt32" || element == "TUInt" ||
+           element == "TInt64" || element == "int64_t" || element == "TBool" ||
+           element == "TBoolInt" || element == "wxUIntPtr";
+}
 
 // Classify a single parsed parameter so the emitter can choose a declaration and a call
 // argument without a second pass over the macro spelling.
@@ -248,6 +289,12 @@ enum class FortranParamKind
     if (param.macro_name == "TArrayInt")
     {
         return FortranParamKind::integer_array_input;
+    }
+    if (param.macro_name == "TArrayObject")
+    {
+        // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+        // caller-owned table of object pointers.
+        return FortranParamKind::object_array_input;
     }
     if (param.macro_name == "TPoint" || param.macro_name == "TSize" ||
         param.macro_name == "TRect" || param.macro_name == "TVector" ||
@@ -335,6 +382,12 @@ enum class FortranParamKind
         return FortranParamKind::object_array_output;
     }
 
+    if (IsFortranScalarPointerType(param.raw_type))
+    {
+        // A bare typed pointer carries no length or direction contract; see the helper.
+        return FortranParamKind::opaque_pointer;
+    }
+
     if (ScalarPointerInfo scalar_pointer; LookupScalarPointer(param, scalar_pointer))
     {
         return scalar_pointer.is_in_out ? FortranParamKind::scalar_input_output :
@@ -346,9 +399,9 @@ enum class FortranParamKind
         raw == "unsigned" || raw == "unsigned int" || raw == "unsigned long" || raw == "size_t" ||
         raw == "time_t" || raw == "wxUIntPtr" || raw == "uintptr_t" || raw == "TInt64" ||
         raw == "int64_t" || raw == "TBool" || raw == "TBoolInt" || raw == "TChar" ||
-        raw == "unsigned char" || raw == "TUInt8" || raw == "TUInt16" || raw == "TUInt32" ||
-        raw == "TUInt" || raw == "unsigned short" || raw == "intptr_t" || raw == "TIntPtr" ||
-        raw == "TArrayLen" || raw == "TByteStringLen")
+        raw == "char" || raw == "unsigned char" || raw == "TUInt8" || raw == "TUInt16" ||
+        raw == "TUInt32" || raw == "TUInt" || raw == "unsigned short" || raw == "intptr_t" ||
+        raw == "TIntPtr" || raw == "TArrayLen" || raw == "TByteStringLen")
     {
         return FortranParamKind::scalar;
     }

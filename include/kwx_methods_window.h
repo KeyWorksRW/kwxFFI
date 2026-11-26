@@ -849,6 +849,20 @@ TBool wxAnimationCtrl_PlayEx(TSelf(wxAnimationCtrl) pObject, TBool looped);
 // The backing store belongs to the control; the caller gets an owned copy.
 TClassOwned(wxBitmap) wxAnimationCtrl_GetBackingStore(TSelf(wxAnimationCtrl) pObject);
 
+/* The generated block for wxGenericAnimationCtrl declares only the instance exports
+ * Init/Create, so nothing in it can produce a wxGenericAnimationCtrl*: both real
+ * constructors have an inline body in wx/generic/animate.h, and the generator's header
+ * index then reports the class as abstract (the inherited pure DoCreateAnimationImpl is
+ * overridden here) and drops the pair as `skipped abstract-class`.  This hand-written
+ * block supplies the missing allocating factory -- the C equivalent of
+ * `new wxGenericAnimationCtrl(parent, id, anim, pos, size, style, name)` at
+ * wxSamples/src/animate/anitest.cpp:298 -- while the generated exports keep their shapes. */
+TClassDefExtend(wxGenericAnimationCtrl, wxAnimationCtrlBase) TClass(wxGenericAnimationCtrl)
+    wxGenericAnimationCtrl_CreateWithAnimation(TClass(wxWindow) parent, int id,
+                                               TClass(wxAnimation) anim, TPoint(x, y),
+                                               TSize(width, height), long style,
+                                               TClass(wxString) name);
+
 /* wxTipWindow ------------------------------------------------------------- */
 
 /* New() is the modern factory (wx/tipwin.h:61) replacing the deprecated

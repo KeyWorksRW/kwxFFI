@@ -344,15 +344,17 @@ void FortranEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& outDir)
 
     // 1. Raw C interface modules, one per area, plus the umbrella (kwxffi_gen.f90) that
     //    re-exports them so hand-written `use kwxffi` code keeps working.
-    GenerateInterfaceModules(ffi_data, plan, sorted_events, sorted_keys, outDir, generated_files);
+    GenerateInterfaceModules(ffi_data, plan, sorted_events, sorted_keys, outDir, generated_files,
+                             surface_recorder());
     GenerateInterfaceUmbrella(plan, outDir, generated_files);
 
     // 2. Idiomatic Fortran wrapper modules
     GenerateTypeTree(ffi_data, plan, outDir, generated_files);
     GenerateStringModule(plan, outDir, generated_files);
     GenerateEventsModule(ffi_data, plan, outDir, generated_files);
-    GenerateClassModules(ffi_data, plan, outDir, generated_files, diagnostics_);
-    GenerateFreeFunctionModule(ffi_data, plan, outDir, generated_files, diagnostics_);
+    GenerateClassModules(ffi_data, plan, outDir, generated_files, diagnostics_, surface_recorder());
+    GenerateFreeFunctionModule(ffi_data, plan, outDir, generated_files, diagnostics_,
+                               surface_recorder());
 
     // Every file is registered before the sweep, so a file this run did not write is either
     // stale (removed) or not generated at all.
@@ -640,7 +642,8 @@ CoverageInfo FortranEmitter::Coverage(const ParsedFFI& ffi_data) const
 // Events
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output)
+void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output,
+                                    SurfaceRecorder* recorder, const std::string& file)
 {
     output << "    ! Events\n\n";
 
@@ -651,6 +654,20 @@ void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::o
         output << "        bind(C, name='" << event.export_name << "')\n";
         output << "      import :: c_int\n";
         output << "    end function\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = fname;
+            item.usage = fname + "()";
+            item.form = "function";
+            item.type = "integer(c_int)";
+            item.anchor = "integer(c_int) function " + fname + "(";
+            recorder->AddEvent(std::move(item));
+        }
+    }
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("events", file);
     }
 
     std::println(stderr, "  Events:           {:L}", events.size());
@@ -660,7 +677,8 @@ void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::o
 // Keys
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output)
+void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output,
+                                  SurfaceRecorder* recorder, const std::string& file)
 {
     output << "    ! Keys\n\n";
 
@@ -671,6 +689,20 @@ void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream
         output << "        bind(C, name='" << key_decl.export_name << "')\n";
         output << "      import :: c_int\n";
         output << "    end function\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = fname;
+            item.usage = fname + "()";
+            item.form = "function";
+            item.type = "integer(c_int)";
+            item.anchor = "integer(c_int) function " + fname + "(";
+            recorder->AddKey(std::move(item));
+        }
+    }
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("keys", file);
     }
 
     std::println(stderr, "  Keys:             {:L}", keys.size());
@@ -680,9 +712,14 @@ void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream
 // Constants
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output)
+void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output,
+                                       SurfaceRecorder* recorder, const std::string& file)
 {
     output << "    ! Constants\n\n";
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("constants", file);
+    }
 
     const std::map<std::string, ConstantFortranName> constant_names = BuildConstantNames(ffi_data);
 
@@ -733,6 +770,22 @@ void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& 
         output << "        bind(C, name='" << constant.export_name << "')\n";
         output << "      import :: " << importSym << "\n";
         output << "    end function\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = fortran_name.name;
+            item.usage = fortran_name.name + "()";
+            item.form = "function";
+            item.type = fType;
+            const std::unordered_map<std::string, long long>::const_iterator value_iter =
+                ffi_data.constant_values.find(constant.constant_name);
+            if (!fType.starts_with("type(") && value_iter != ffi_data.constant_values.end())
+            {
+                item.value = value_iter->second;
+            }
+            item.anchor = fType + " function " + fortran_name.name + "(";
+            recorder->AddConstant(std::move(item));
+        }
     }
 
     std::println(stderr, "  Constants:        {:L}", sorted_constants.size());
@@ -817,12 +870,10 @@ void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostre
 // Write one interface module per area. Fortran modules are the unit of recompilation, so an
 // area module only ever changes when one of its own declarations changes: editing a grid
 // method no longer invalidates the 800-odd modules that never mention grid.
-void FortranEmitter::GenerateInterfaceModules(const ParsedFFI& ffi_data,
-                                              const FortranModulePlan& plan,
-                                              const std::vector<EventDecl>& events,
-                                              const std::vector<KeyDecl>& keys,
-                                              const fs::path& outDir,
-                                              std::set<std::string>& generated_files)
+void FortranEmitter::GenerateInterfaceModules(
+    const ParsedFFI& ffi_data, const FortranModulePlan& plan, const std::vector<EventDecl>& events,
+    const std::vector<KeyDecl>& keys, const fs::path& outDir,
+    std::set<std::string>& generated_files, SurfaceRecorder* recorder)
 {
     std::size_t class_method_count = 0;
     for (const std::string& module_name: plan.interface_modules)
@@ -839,11 +890,17 @@ void FortranEmitter::GenerateInterfaceModules(const ParsedFFI& ffi_data,
         // The global module owns everything that is not a class member. Keeping events,
         // keys, constants and free functions out of `core` means a new constant cannot
         // invalidate the core classes.
+        const bool record_module =
+            recorder != nullptr && module_name == plan.global_interface_module;
+        if (record_module)
+        {
+            recorder->BeginFile(module_name + ".f90");
+        }
         if (module_name == plan.global_interface_module)
         {
-            GenerateEvents(events, output);
-            GenerateKeys(keys, output);
-            GenerateConstants(ffi_data, output);
+            GenerateEvents(events, output, recorder, module_name + ".f90");
+            GenerateKeys(keys, output, recorder, module_name + ".f90");
+            GenerateConstants(ffi_data, output, recorder, module_name + ".f90");
             GenerateFreeFunctions(ffi_data, output);
         }
 
@@ -867,6 +924,10 @@ void FortranEmitter::GenerateInterfaceModules(const ParsedFFI& ffi_data,
 
         output << "  end interface\n\n";
         output << "end module " << module_name << "\n";
+        if (record_module)
+        {
+            recorder->EndFile(output.str());
+        }
         generated_files.insert(module_name + ".f90");
     }
 
@@ -2098,6 +2159,8 @@ struct FortranClassModuleState
     // Classes whose wrapper type this module names (receiver, parameter or result). Turned
     // into one `use kwx_types_<area>, only: …` per type module.
     std::set<std::string> used_types;
+    // Records each emitted procedure into the --wx_surface manifest; null when absent.
+    SurfaceRecorder* recorder = nullptr;
 };
 
 // Make an identifier unique and no longer than the Fortran limit.
@@ -2177,7 +2240,7 @@ struct FortranClassModuleState
         argument_expression = name;
         return true;
     }
-    if (raw_type == "TChar")
+    if (raw_type == "TChar" || raw_type == "char" || raw_type == "signed char")
     {
         declaration = "character(c_char), intent(in) :: " + name;
         argument_expression = name;
@@ -2511,6 +2574,27 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
             continue;
         }
 
+        if (kind == FortranParamKind::object_array_input)
+        {
+            // TArrayObject(n, tp, p) is `int n, TClass(tp)* p`: pass the element count and the
+            // address of the caller's table of object pointers.  The table stays caller-owned,
+            // so the wrapper only needs its address.
+            const std::vector<std::string> names = FortranSplitMacroArg(param.macro_arg);
+            if (names.size() >= 3)
+            {
+                const std::string count_name =
+                    make_dummy_name(names[0].empty() ? "count" : names[0]);
+                const std::string data_name =
+                    make_dummy_name(names[2].empty() ? "objects" : names[2]);
+                dummy_declarations.push_back("integer(c_int), intent(in) :: " + count_name);
+                dummy_declarations.push_back(
+                    "type(c_ptr), dimension(:), intent(in), target, contiguous :: " + data_name);
+                call_arguments.push_back(count_name);
+                call_arguments.push_back("c_loc(" + data_name + ")");
+                continue;
+            }
+        }
+
         if (kind == FortranParamKind::integer_array_input)
         {
             // TArrayInt(n, p) is `int n, int *p`, so the Fortran array can be passed directly
@@ -2762,7 +2846,21 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     {
         returns_value = true;
         result_name = make_dummy_name("result_object");
-        result_declaration = "type(" + state.type_name + ") :: " + result_name;
+        // A Create* factory declared inside class A can return a different class B: for example
+        // wxGenericAnimationCtrl::CreateCompatibleAnimation() returns a wxAnimation. The handle
+        // must be B's, because a wxAnimation pointer stored in a wxGenericAnimationCtrl handle
+        // would be handed to every wx_generic_animation_ctrl_* routine. A return class this run
+        // cannot name keeps A's type, which at least yields a usable handle.
+        std::string result_type = state.type_name;
+        const std::map<std::string, std::string>::const_iterator returned_type_iter =
+            type_names.find(return_class_name);
+        if (returned_type_iter != type_names.end())
+        {
+            // type_names holds the handle's base name; the derived type is spelled <base>_t.
+            result_type = returned_type_iter->second + "_t";
+            state.used_types.insert(return_class_name);
+        }
+        result_declaration = "type(" + result_type + ") :: " + result_name;
     }
     else if (returns_value)
     {
@@ -2993,6 +3091,73 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     state.procedures.push_back(std::move(procedure));
     state.public_names.push_back(identifier);
 
+    if (state.recorder != nullptr)
+    {
+        std::vector<std::string> surface_params;
+        const std::size_t first_argument = has_receiver ? 1U : 0U;
+        for (std::size_t declaration_index = first_argument;
+             declaration_index < dummy_declarations.size(); ++declaration_index)
+        {
+            surface_params.push_back(dummy_declarations[declaration_index]);
+        }
+
+        std::string surface_ret = "void";
+        if (returns_value)
+        {
+            surface_ret = result_declaration;
+            const std::size_t separator = surface_ret.find(" :: ");
+            if (separator != std::string::npos)
+            {
+                surface_ret.resize(separator);
+            }
+        }
+        const std::string anchor =
+            std::string(returns_value ? "    function " : "    subroutine ") + identifier + "(";
+
+        if (is_free_function)
+        {
+            SurfaceFreeFunction record;
+            record.name = identifier;
+            record.params = std::move(surface_params);
+            record.ret = surface_ret;
+            record.anchor = anchor;
+            state.recorder->AddFree(std::move(record));
+        }
+        else
+        {
+            SurfaceMethod record;
+            record.name = identifier;
+            if (func.method_name != identifier)
+            {
+                record.cpp = func.method_name;
+            }
+            if (is_constructor)
+            {
+                record.kind = "function";
+                record.owned = true;
+            }
+            else
+            {
+                record.is_static = !has_receiver;
+                if (is_mixin_method && func.class_name != state.class_name)
+                {
+                    record.from = func.class_name;
+                }
+            }
+            record.params = std::move(surface_params);
+            record.ret = surface_ret;
+            record.anchor = anchor;
+            if (is_constructor)
+            {
+                state.recorder->AddCtor(state.class_name, std::move(record));
+            }
+            else
+            {
+                state.recorder->AddMethod(state.class_name, std::move(record));
+            }
+        }
+    }
+
     // The callee lives in a raw interface area module, and the receiver is the module's own
     // wrapper type; record both so the module can import exactly what it calls.
     state.used_interfaces.insert(FortranCInterfaceIdentifier(c_function));
@@ -3114,7 +3279,8 @@ static void CollectFortranClassProcedures(FortranClassModuleState& state,
 
 void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& class_info,
                                      const ParsedFFI& ffi_data, const FortranModulePlan& plan,
-                                     std::vector<FortranDiagnostic>& diagnostics)
+                                     std::vector<FortranDiagnostic>& diagnostics,
+                                     SurfaceRecorder* recorder)
 {
     const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
     const std::map<std::string, std::string> type_names = BuildFortranTypeIdentifiers(class_names);
@@ -3123,6 +3289,7 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
     state.class_name = class_info.name;
     state.module_name = FortranClassModuleName(class_info.name);
     state.type_name = type_names.at(class_info.name) + "_t";
+    state.recorder = recorder;
 
     std::size_t own_method_count = 0;
     for (const FunctionDecl& method: class_info.methods)
@@ -3197,12 +3364,43 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
         output << procedure.text << "\n";
     }
     output << "end module " << state.module_name << "\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceClass record;
+        record.name = class_info.name;
+        record.file = state.module_name + ".f90";
+        if (!class_info.parent.empty())
+        {
+            record.parent = class_info.parent;
+        }
+        if (class_info.is_mixin)
+        {
+            record.kind = "mixin";
+        }
+        for (const FortranWrapperProcedure& procedure: state.procedures)
+        {
+            if (procedure.is_destructor)
+            {
+                record.dispose = procedure.identifier;
+                break;
+            }
+        }
+        const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixin_iter =
+            ffi_data.mixin_map.find(class_info.name);
+        if (mixin_iter != ffi_data.mixin_map.end())
+        {
+            record.mixins = mixin_iter->second;
+        }
+        recorder->AddClass(std::move(record));
+    }
 }
 
 void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                           const fs::path& outDir,
                                           std::set<std::string>& generated_files,
-                                          std::vector<FortranDiagnostic>& diagnostics)
+                                          std::vector<FortranDiagnostic>& diagnostics,
+                                          SurfaceRecorder* recorder)
 {
     const std::unordered_set<std::string> wrapped_classes = CollectWrappedClasses(ffi_data);
     std::vector<std::string> ordered_classes(wrapped_classes.begin(), wrapped_classes.end());
@@ -3252,7 +3450,15 @@ void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const Fortr
         const fs::path module_path = outDir / (module_name + ".f90");
         {
             ConditionalFileWriter output(module_path);
-            EmitClassModule(output, *class_info, ffi_data, plan, diagnostics);
+            if (recorder != nullptr)
+            {
+                recorder->BeginFile(module_name + ".f90");
+            }
+            EmitClassModule(output, *class_info, ffi_data, plan, diagnostics, recorder);
+            if (recorder != nullptr)
+            {
+                recorder->EndFile(output.str());
+            }
         }
         generated_files.insert(module_name + ".f90");
         ++module_count;
@@ -3310,7 +3516,8 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
                                                 const FortranModulePlan& plan,
                                                 const fs::path& outDir,
                                                 std::set<std::string>& generated_files,
-                                                std::vector<FortranDiagnostic>& diagnostics)
+                                                std::vector<FortranDiagnostic>& diagnostics,
+                                                SurfaceRecorder* recorder)
 {
     std::vector<const FunctionDecl*> free_functions;
     free_functions.reserve(ffi_data.free_functions.size());
@@ -3377,6 +3584,12 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
     FortranClassModuleState state;
     state.class_name = "wx_free_functions";
     state.module_name = "wx_free_functions";
+    state.recorder = recorder;
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile(state.module_name + ".f90");
+        recorder->SetFreeFile(state.module_name + ".f90");
+    }
     // Reserve the raw interface names first so a wrapper whose C export is already snake_case
     // (Null_Bitmap) gets a uniqueness suffix instead of clashing with the imported interface.
     state.used_identifiers = CollectFortranRawInterfaceNames(ffi_data);
@@ -3481,9 +3694,23 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
         output << "        result_text = from_wxstring(result_text_ptr)\n";
         output << "        call wxString_Delete(result_text_ptr)\n";
         output << "    end function " << constant.name << "\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = constant.name;
+            item.usage = constant.name + "()";
+            item.form = "function";
+            item.type = "character(len=:), allocatable";
+            item.anchor = "    function " + constant.name + "()";
+            recorder->AddConstant(std::move(item));
+        }
     }
 
     output << "end module " << state.module_name << "\n";
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
     generated_files.insert(state.module_name + ".f90");
 
     std::println(stderr, "  Free function module: {:L} procedure(s)", state.procedures.size());

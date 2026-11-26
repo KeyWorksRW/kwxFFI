@@ -3,6 +3,11 @@
 
 #include "kwx_wrapper.h"
 
+// kwxDataViewListStore (include/kwx_helper_hooks.h) is the store this file installs
+// as the control's model, so the wxDataViewListStore hook exports always receive the
+// type they downcast to.
+#include "kwx_helper_hooks.h"
+
 // wxDataViewListCtrl inherits from wxDataViewCtrl (wxControl).
 // Additional methods available via:
 //   wxWindow_*  — base window methods (see wx_window.cpp)
@@ -14,7 +19,23 @@ extern "C"
     EXPORT wxDataViewListCtrl* wxDataViewListCtrl_Create(wxWindow* parent, int id, int x, int y,
                                                          int width, int height, int style)
     {
-        return new wxDataViewListCtrl(parent, id, wxPoint(x, y), wxSize(width, height), style);
+        wxDataViewListCtrl* ctrl =
+            new wxDataViewListCtrl(parent, id, wxPoint(x, y), wxSize(width, height), style);
+
+        // wxDataViewListCtrl::Create() installs a plain wxDataViewListStore as the model,
+        // and GetStore() is (wxDataViewListStore*) GetModel(), so GetStore() would hand
+        // out a store that no wxDataViewListStore_SetOn* / Set*Result export can safely
+        // downcast.  Replace the model with the scripted subclass before anything is
+        // attached: with no hook installed every override falls through to
+        // wxDataViewListStore, so the control behaves identically.
+        if (ctrl->GetStore())
+        {
+            wxDataViewListStore* store = new kwxDataViewListStore(ctrl);
+            ctrl->AssociateModel(store);
+            store->DecRef();
+        }
+
+        return ctrl;
     }
 
     // Store access

@@ -103,6 +103,42 @@ static std::string LuaClassFileName(const std::string& class_name)
     return return_type.empty() || return_type == "void";
 }
 
+// Return type as the surface manifest reports it.  Lua declares no annotations, so this mirrors
+// the value the idiomatic wrapper hands back.
+[[nodiscard]] static std::string
+    LuaSurfaceReturnType(const FunctionDecl& func,
+                         const std::unordered_set<std::string>& wrapped_classes)
+{
+    if (IsVoidReturn(func.return_type))
+    {
+        return "nil";
+    }
+    if (func.return_type == "TBool" || func.return_type == "TBoolInt")
+    {
+        return "boolean";
+    }
+    if (func.return_type == "TString" || func.return_type == "TStringOut" ||
+        func.return_type == "TStringVoid")
+    {
+        return "string";
+    }
+    if (func.return_macro == "TClass" || func.return_macro == "TSelf" ||
+        func.return_macro == "TClassRef")
+    {
+        const std::string type_name = func.return_arg.empty() ? func.class_name : func.return_arg;
+        if (type_name == "wxString")
+        {
+            return "string";
+        }
+        if (wrapped_classes.contains(type_name))
+        {
+            return type_name;
+        }
+        return "cdata";
+    }
+    return "number";
+}
+
 // True if the return is an allocated wxString* handle that needs wxString->Lua conversion.
 // A bare TString return is a strdup'ed C string instead; see IsBareCStringReturn.
 [[nodiscard]] static bool IsStringReturn(const FunctionDecl& func)
@@ -390,9 +426,11 @@ static std::vector<LuaIdiomParam> ConvertToLuaIdiomParams(const Param& param, bo
     return result;
 }
 
-// Find the parent class name that is actually wrapped (has methods).
-// Walk the hierarchy until we find a parent that exists in the classes list,
-// or return empty string if none found.
+// Find the nearest ancestor that has a generated idiomatic module of its own.
+// Walk the hierarchy until we find one, or return empty string if none found.  A parent that is
+// recorded as skipped (kSkipClass — consumer-provided, e.g. wxString) has no emitted module, so
+// the walk steps past it: emitting `require("wxstring_gen")` for it produced a module that never
+// exists, and every consumer of the aggregate failed to load with "module ... not found".
 static std::string FindWrappedParent(const std::string& class_name, const ParsedFFI& ffi_data,
                                      const std::unordered_set<std::string>& wrapped_classes)
 {
@@ -407,7 +445,7 @@ static std::string FindWrappedParent(const std::string& class_name, const Parsed
             break;  // cycle guard
         }
         visited.insert(parent);
-        if (wrapped_classes.contains(parent))
+        if (wrapped_classes.contains(parent) && !kSkipClass.contains(parent))
         {
             return parent;
         }
@@ -424,7 +462,7 @@ void LuaJITEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& out_dir)
 {
     ResetDiagnostics();
     const DiagnosticSinkScope sink_scope(*this);
-    GenerateInto(ffi_data, out_dir);
+    GenerateInto(ffi_data, out_dir, surface_recorder());
 
     // Do not claim the tree was generated after an error: the run is about to fail.
     if (ErrorCount() == 0)
@@ -850,7 +888,8 @@ return App
 // The generation sequence without the closing summary line.  Generate() and
 // VerifyUiDescriptor() both run exactly these steps, so a verified tree is the tree a real
 // generation produces.
-void LuaJITEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out_dir)
+void LuaJITEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out_dir,
+                                 SurfaceRecorder* recorder)
 {
     if (!EnsureDirectory(out_dir))
     {
@@ -858,17 +897,17 @@ void LuaJITEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out_
     }
 
     // Raw FFI layer
-    GenerateEvents(ffi_data, out_dir);
-    GenerateKeys(ffi_data, out_dir);
-    GenerateConstants(ffi_data, out_dir);
+    GenerateEvents(ffi_data, out_dir, recorder);
+    GenerateKeys(ffi_data, out_dir, recorder);
+    GenerateConstants(ffi_data, out_dir, recorder);
     GenerateClasses(ffi_data, out_dir);
     GenerateFreeFunctions(ffi_data, out_dir);
     GenerateInit(out_dir, ffi_data.lib_name);
 
     // Idiomatic layer
     GenerateHelpers(out_dir);
-    GenerateIdiomaticClasses(ffi_data, out_dir);
-    GenerateIdiomaticFreeFunctions(ffi_data, out_dir);
+    GenerateIdiomaticClasses(ffi_data, out_dir, recorder);
+    GenerateIdiomaticFreeFunctions(ffi_data, out_dir, recorder);
 }
 
 VerifyResult LuaJITEmitter::Verify(const ParsedFFI& /* ffi_data */, const fs::path& /* out_dir */)
@@ -1111,7 +1150,8 @@ static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject
     stream << "return M\n";
 }
 
-void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& out_dir)
+void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& out_dir,
+                                   SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "kwxffi_events_gen.lua";
     ConditionalFileWriter writer(path);
@@ -1124,6 +1164,11 @@ void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& ou
     WriteGeneratedHeader(writer, "--", false);
     writer << "local ffi = require(\"ffi\")\n\n";
     writer << "ffi.cdef[[\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwxffi_events_gen.lua");
+        recorder->SetGroupFile("events", "kwxffi_events_gen.lua");
+    }
 
     std::vector<EventDecl> sorted = ffi_data.events;
     std::ranges::sort(sorted,
@@ -1164,6 +1209,21 @@ void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& ou
 
     EmitLazySymbolTable(writer, "Event identifiers exported through EVT_* accessors", entries);
 
+    if (recorder != nullptr)
+    {
+        for (const auto& entry: entries)
+        {
+            SurfaceItem item;
+            item.name = entry.first;
+            item.usage = entry.first;
+            item.form = "accessor";
+            item.type = "number";
+            item.anchor = "    " + entry.first + " = \"";
+            recorder->AddEvent(std::move(item));
+        }
+        recorder->EndFile(writer.str());
+    }
+
     std::println(stderr, "  kwxffi_events_gen.lua:       {:L} events", ffi_data.events.size());
 }
 
@@ -1171,7 +1231,8 @@ void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& ou
 // kwxffi_keys_gen.lua
 // -------------------------------------------------------------------------
 
-void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_dir)
+void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_dir,
+                                 SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "kwxffi_keys_gen.lua";
     ConditionalFileWriter writer(path);
@@ -1184,6 +1245,11 @@ void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_
     WriteGeneratedHeader(writer, "--", false);
     writer << "local ffi = require(\"ffi\")\n\n";
     writer << "ffi.cdef[[\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwxffi_keys_gen.lua");
+        recorder->SetGroupFile("keys", "kwxffi_keys_gen.lua");
+    }
 
     std::vector<KeyDecl> sorted = ffi_data.keys;
     std::ranges::sort(sorted,
@@ -1209,6 +1275,21 @@ void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_
 
     EmitLazySymbolTable(writer, "Key codes exported as K_* accessors", entries);
 
+    if (recorder != nullptr)
+    {
+        for (const auto& entry: entries)
+        {
+            SurfaceItem item;
+            item.name = entry.first;
+            item.usage = entry.first;
+            item.form = "accessor";
+            item.type = "number";
+            item.anchor = "    " + entry.first + " = \"";
+            recorder->AddKey(std::move(item));
+        }
+        recorder->EndFile(writer.str());
+    }
+
     std::println(stderr, "  kwxffi_keys_gen.lua:         {:L} keys", ffi_data.keys.size());
 }
 
@@ -1216,7 +1297,8 @@ void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_
 // kwxffi_constants_gen.lua
 // -------------------------------------------------------------------------
 
-void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path& out_dir)
+void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path& out_dir,
+                                      SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "kwxffi_constants_gen.lua";
     ConditionalFileWriter writer(path);
@@ -1229,6 +1311,11 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
     WriteGeneratedHeader(writer, "--", false);
     writer << "local ffi = require(\"ffi\")\n\n";
     writer << "ffi.cdef[[\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwxffi_constants_gen.lua");
+        recorder->SetGroupFile("constants", "kwxffi_constants_gen.lua");
+    }
 
     std::vector<ConstantDecl> sorted = ffi_data.constants;
     std::ranges::sort(sorted,
@@ -1280,6 +1367,28 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
 
     EmitLazySymbolTable(writer, "Scalar and wxString constants exported as accessors", entries,
                         wstring_names);
+
+    if (recorder != nullptr)
+    {
+        for (const auto& entry: entries)
+        {
+            SurfaceItem item;
+            item.name = entry.first;
+            item.usage = entry.first;
+            item.form = "accessor";
+            item.type = wstring_names.contains(entry.first) ? "string" : "number";
+            item.anchor = "    " + entry.first + " = \"";
+            const std::unordered_map<std::string, long long>::const_iterator value_iter =
+                ffi_data.constant_values.find(entry.first);
+            if (!wstring_names.contains(entry.first) &&
+                value_iter != ffi_data.constant_values.end())
+            {
+                item.value = value_iter->second;
+            }
+            recorder->AddConstant(std::move(item));
+        }
+        recorder->EndFile(writer.str());
+    }
 
     std::println(stderr, "  kwxffi_constants_gen.lua:    {:L} constants",
                  ffi_data.constants.size());
@@ -1683,7 +1792,8 @@ static void EmitLuaPostCalls(std::ostream& output,
 // -------------------------------------------------------------------------
 
 void LuaJITEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
-                                                   const fs::path& out_dir)
+                                                   const fs::path& out_dir,
+                                                   SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "kwxffi_freefuncs_idiomatic_gen.lua";
     ConditionalFileWriter writer(path);
@@ -1700,6 +1810,11 @@ void LuaJITEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
     writer << "\n";
     writer << "local M = {}\n";
     writer << "\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwxffi_freefuncs_idiomatic_gen.lua");
+        recorder->SetFreeFile("kwxffi_freefuncs_idiomatic_gen.lua");
+    }
 
     // A wrapped-class return is handed back as the owning class module's wrapper, not a cdata.
     const std::unordered_set<std::string> wrapped_classes = CollectWrappedClasses(ffi_data);
@@ -1744,10 +1859,29 @@ void LuaJITEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
             writer << "    return " << LuaWrappedReturnExpr(func, c_call, wrapped_classes) << "\n";
         }
         writer << "end\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceFreeFunction record;
+            record.name = CFuncName(func);
+            for (const auto& group: param_groups)
+            {
+                for (const LuaIdiomParam& lua_param: group)
+                {
+                    record.params.push_back(lua_param.name);
+                }
+            }
+            record.ret = LuaSurfaceReturnType(func, wrapped_classes);
+            record.anchor = "function M." + CFuncName(func) + "(";
+            recorder->AddFree(std::move(record));
+        }
         ++count;
     }
 
     writer << "return M\n";
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(writer.str());
+    }
 
     std::println(stderr, "  kwxffi_freefuncs_idiomatic_gen.lua: {} free functions", count);
 }
@@ -1757,7 +1891,7 @@ void LuaJITEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
 // -------------------------------------------------------------------------
 
 void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo& class_info,
-                                           const ParsedFFI& ffi_data)
+                                           const ParsedFFI& ffi_data, SurfaceRecorder* recorder)
 {
     WriteGeneratedHeader(output, "--", false);
     output << "local ffi = require(\"ffi\")\n";
@@ -1770,6 +1904,7 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
 
     // Check for a wrapped parent to inherit methods from.
     const std::string parent_name = FindWrappedParent(class_info.name, ffi_data, wrapped_classes);
+    bool has_delete = false;
 
     if (!parent_name.empty())
     {
@@ -1806,7 +1941,8 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
     {
         for (const auto& mixin_name: mixin_it->second)
         {
-            if (wrapped_classes.contains(mixin_name))
+            // A skipped mixin emits no module either, so requiring it would break the load.
+            if (wrapped_classes.contains(mixin_name) && !kSkipClass.contains(mixin_name))
             {
                 const std::string mixin_file = LuaClassFileName(mixin_name);
                 const std::string mixin_module = mixin_file.substr(0, mixin_file.size() - 4);
@@ -1853,6 +1989,23 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         output << "function M." << func.method_name << "(";
         EmitLuaParamNames(output, param_groups);
         output << ")\n";
+        if (recorder != nullptr)
+        {
+            SurfaceMethod ctor_record;
+            ctor_record.name = func.method_name;
+            ctor_record.kind = "function";
+            for (const auto& group: param_groups)
+            {
+                for (const LuaIdiomParam& lua_param: group)
+                {
+                    ctor_record.params.push_back(lua_param.name);
+                }
+            }
+            ctor_record.ret = class_info.name;
+            ctor_record.owned = true;
+            ctor_record.anchor = "function M." + func.method_name + "(";
+            recorder->AddCtor(class_info.name, std::move(ctor_record));
+        }
 
         EmitLuaPreCalls(output, param_groups);
 
@@ -1906,6 +2059,23 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         output << (is_static ? "function M." : "function M:") << func.method_name << "(";
         EmitLuaParamNames(output, param_groups);
         output << ")\n";
+        if (recorder != nullptr)
+        {
+            SurfaceMethod record;
+            record.name = func.method_name;
+            for (const auto& group: param_groups)
+            {
+                for (const LuaIdiomParam& lua_param: group)
+                {
+                    record.params.push_back(lua_param.name);
+                }
+            }
+            record.ret = LuaSurfaceReturnType(func, wrapped_classes);
+            record.is_static = is_static;
+            record.anchor =
+                std::string(is_static ? "function M." : "function M:") + func.method_name + "(";
+            recorder->AddMethod(class_info.name, std::move(record));
+        }
 
         EmitLuaPreCalls(output, param_groups);
 
@@ -1994,6 +2164,7 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         else
         {
             // True destructor: guard against double-delete.
+            has_delete = true;
             output << "--- Delete the underlying C++ object.\n";
             output << "function M:Delete()\n";
             output << "    if self._ptr ~= nil and not self._borrowed then\n";
@@ -2005,10 +2176,39 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         }
     }
 
+    if (recorder != nullptr)
+    {
+        SurfaceClass class_record;
+        class_record.name = class_info.name;
+        class_record.file = LuaClassFileName(class_info.name);
+        class_record.parent = parent_name;
+        if (class_info.is_mixin)
+        {
+            class_record.kind = "mixin";
+        }
+        if (has_delete)
+        {
+            class_record.dispose = "Delete";
+            SurfaceMethod delete_record;
+            delete_record.name = "Delete";
+            delete_record.ret = "nil";
+            delete_record.anchor = "function M:Delete()";
+            recorder->AddMethod(class_info.name, std::move(delete_record));
+        }
+        const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixin_iter =
+            ffi_data.mixin_map.find(class_info.name);
+        if (mixin_iter != ffi_data.mixin_map.end())
+        {
+            class_record.mixins = mixin_iter->second;
+        }
+        recorder->AddClass(std::move(class_record));
+    }
+
     output << "return M\n";
 }
 
-void LuaJITEmitter::GenerateIdiomaticClasses(const ParsedFFI& ffi_data, const fs::path& out_dir)
+void LuaJITEmitter::GenerateIdiomaticClasses(const ParsedFFI& ffi_data, const fs::path& out_dir,
+                                             SurfaceRecorder* recorder)
 {
     // Master include file.
     const fs::path master_path = out_dir / "kwxffi_idiomatic_gen.lua";
@@ -2059,7 +2259,15 @@ void LuaJITEmitter::GenerateIdiomaticClasses(const ParsedFFI& ffi_data, const fs
         }
         ++class_count;
 
-        EmitIdiomaticClassFile(writer, class_decl, ffi_data);
+        if (recorder != nullptr)
+        {
+            recorder->BeginFile(file_name);
+        }
+        EmitIdiomaticClassFile(writer, class_decl, ffi_data, recorder);
+        if (recorder != nullptr)
+        {
+            recorder->EndFile(writer.str());
+        }
 
         for (const auto& func: class_decl.methods)
         {

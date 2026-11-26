@@ -59,6 +59,7 @@
 #include "profile.h"
 #include "sample_gate.h"
 #include "surface_gen.h"
+#include "surface_json.h"
 #include "ui_descriptor.h"
 #include "verify.h"
 
@@ -139,6 +140,7 @@ static constexpr std::string_view ARG_ANNOTATIONS = "--annotations";
 static constexpr std::string_view ARG_DECL_OUT = "--decl-out";
 static constexpr std::string_view ARG_IMPL_OUT = "--impl-out";
 static constexpr std::string_view ARG_CHECK_FLAG = "--check";
+static constexpr std::string_view ARG_WX_SURFACE = "--wx_surface";
 static constexpr std::string_view ARG_COMPILE_FLAG = "--compile";
 static constexpr std::string_view ARG_TOOLCHAIN = "--toolchain";
 static constexpr std::string_view ARG_COMPILER_LINES = "--compiler-lines";
@@ -153,8 +155,11 @@ static void PrintUsage(const char* prog_name)
     std::println(
         stderr,
         "  {} generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--exports] "
-        "[--check]",
+        "[--check] [--wx_surface <dir>]",
         prog_name);
+    std::println(stderr,
+                 "  {} generate --headers <dir> --defs <file> --lang all --wx_surface <dir>",
+                 prog_name);
     std::println(
         stderr,
         "  {} generate-app --headers <dir> --defs <file> --lang <lang> [--out <dir>] [--check]",
@@ -237,6 +242,9 @@ static void PrintUsage(const char* prog_name)
     std::println(stderr,
                  "  --constants-values <file>  NAME<TAB>VALUE dump used to emit true `const` "
                  "declarations");
+    std::println(stderr,
+                 "  --wx_surface <dir>  generate: write <dir>/<lang>_surface.json describing the "
+                 "surface this run emitted; with --lang all, one manifest per language");
 }
 
 struct Args
@@ -275,6 +283,7 @@ struct Args
     std::string decl_out;                  // --decl-out (surface-gen)
     std::string impl_out;                  // --impl-out (surface-gen)
     bool check_tree = false;               // --check (surface-gen)
+    std::string wx_surface;                // --wx_surface (generate: manifest directory)
     bool sample_gate_compile = false;      // --compile (sample-gate)
     int compiler_lines = 25;               // --compiler-lines (sample-gate)
     std::string toolchain;                 // --toolchain (sample-gate)
@@ -494,6 +503,10 @@ static bool LoadConfigFile(Args& args)
         else if (argument == ARG_CHECK_FLAG)
         {
             args.check_tree = true;
+        }
+        else if (argument == ARG_WX_SURFACE && i + 1 < argc)
+        {
+            args.wx_surface = argv[++i];
         }
         else if (argument == ARG_COMPILE_FLAG)
         {
@@ -1253,7 +1266,16 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
 // normal app run stages its output so the exact set of files it owns is known before pruning.
 [[nodiscard]] static fs::path StagingDirFor(const fs::path& target)
 {
-    const fs::path normalized_target = target.lexically_normal();
+    // `lexically_normal()` preserves a trailing separator, which leaves `filename()` empty for a
+    // configured `out_path` such as "./wx/"; deriving the name from that empty filename would put
+    // the staging directory INSIDE the target ("wx/..kwxgen_staging") instead of beside it.  Peel
+    // trailing separators off first so parent and filename always describe the same real element.
+    fs::path normalized_target = target.lexically_normal();
+    while (normalized_target.filename().empty() &&
+           normalized_target != normalized_target.parent_path())
+    {
+        normalized_target = normalized_target.parent_path();
+    }
     return normalized_target.parent_path() /
            ("." + normalized_target.filename().string() + ".kwxgen_staging");
 }
@@ -1313,6 +1335,89 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
     }
 
     return identical;
+}
+
+// True when `candidate` is `parent` itself or nested below it.  Both paths are normalized
+// without requiring them to exist, because --wx_surface may name a directory that is created
+// by this run.
+[[nodiscard]] static bool PathIsInside(const fs::path& candidate, const fs::path& parent)
+{
+    std::error_code path_error;
+    const fs::path normalized_candidate = fs::weakly_canonical(fs::absolute(candidate), path_error);
+    if (path_error)
+    {
+        return false;
+    }
+    const fs::path normalized_parent = fs::weakly_canonical(fs::absolute(parent), path_error);
+    if (path_error)
+    {
+        return false;
+    }
+
+    fs::path::const_iterator candidate_iter = normalized_candidate.begin();
+    for (fs::path::const_iterator parent_iter = normalized_parent.begin();
+         parent_iter != normalized_parent.end(); ++parent_iter)
+    {
+        if (candidate_iter == normalized_candidate.end() || *candidate_iter != *parent_iter)
+        {
+            return false;
+        }
+        ++candidate_iter;
+    }
+    return true;
+}
+
+// `--check` covers the manifest too: a missing or different file is reported on the same
+// MISSING/DIFF lines the tree comparison uses, and nothing is written.
+[[nodiscard]] static bool CompareSurfaceManifest(const fs::path& surface_dir,
+                                                 const std::string& lang,
+                                                 const std::string& content)
+{
+    const std::string file_name = lang + "_surface.json";
+    const fs::path path = surface_dir / file_name;
+    if (!fs::is_regular_file(path))
+    {
+        std::println("MISSING wx_surface/{}", file_name);
+        return false;
+    }
+
+    std::string existing;
+    if (!ReadFileBytes(path, existing) || existing != content)
+    {
+        std::println("DIFF wx_surface/{}", file_name);
+        return false;
+    }
+    return true;
+}
+
+// Classes the backend deliberately leaves to the runtime (hand-maintained types) are evidence a
+// consumer can use instead of guessing; the schema's allowed reason is `consumer-provided`.
+static void RecordSurfaceSkips(SurfaceRecorder& recorder, const CoverageInfo& coverage)
+{
+    for (const std::string& class_name: coverage.consumer_provided_classes)
+    {
+        recorder.AddSkip(SurfaceSkip { class_name, {}, "consumer-provided" });
+    }
+}
+
+// Write one manifest and print the one-line summary shared by `generate` and `--lang all`.
+[[nodiscard]] static bool WriteSurfaceManifest(SurfaceRecorder& recorder,
+                                               const fs::path& surface_dir, const std::string& lang,
+                                               std::size_t errors, std::size_t warnings)
+{
+    const std::string surface_json = recorder.BuildJson(errors, warnings);
+    const fs::path surface_path = surface_dir / (lang + "_surface.json");
+    if (!SurfaceRecorder::WriteFile(surface_path, surface_json))
+    {
+        std::println(stderr, "Error: cannot write {}", surface_path.string());
+        return false;
+    }
+    const SurfaceCounts counts = recorder.GetCounts();
+    std::println("wx surface: {} \u2014 {} classes, {} methods, {} constants, {} events, {} keys, "
+                 "{} free, {} skipped",
+                 surface_path.string(), counts.classes, counts.methods, counts.constants,
+                 counts.events, counts.keys, counts.free, counts.skipped);
+    return true;
 }
 
 // Write every file of `staging` into `target` through ConditionalFileWriter, so an unchanged
@@ -1411,9 +1516,98 @@ int main(int argc, char* argv[])
             std::println(stderr, "Error: 'generate' requires --lang");
             return 1;
         }
+
+        // `--lang all` is convenience only: it emits one manifest per backend from a real
+        // generation into a throwaway staging directory and never writes a binding tree.
+        if (args.lang == "all")
+        {
+            if (args.wx_surface.empty())
+            {
+                std::println(stderr, "Error: '--lang all' requires --wx_surface");
+                return 1;
+            }
+            if (!args.out_path.empty())
+            {
+                std::println(stderr,
+                             "Error: '--lang all' writes no binding tree; do not pass --out");
+                return 1;
+            }
+            if (args.check_tree)
+            {
+                std::println(stderr, "Error: '--lang all' cannot be combined with --check");
+                return 1;
+            }
+
+            std::println(stderr, "Parsing...");
+            ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+            parsed_ffi.lib_name = args.lib_name;
+            if (!ApplyConstantsValues(args, parsed_ffi))
+            {
+                return 1;
+            }
+            const std::string profile = ResolveProfile(args);
+            if (profile.empty())
+            {
+                return 1;
+            }
+            const ParsedFFI profiled_ffi = ApplyProfile(parsed_ffi, profile);
+            const std::vector<std::unique_ptr<LanguageEmitter>> all_emitters = CreateEmitters();
+            bool any_error = false;
+            for (const std::unique_ptr<LanguageEmitter>& all_emitter: all_emitters)
+            {
+                const std::string lang_name(all_emitter->Name());
+                const fs::path staging_dir =
+                    fs::temp_directory_path() / ("kwxgen_surface_" + lang_name);
+                std::ignore = fs::remove_all(staging_dir);
+                if (!CreateDirectoryTree(staging_dir))
+                {
+                    return 1;
+                }
+
+                SurfaceRecorder recorder;
+                recorder.SetLanguage(lang_name);
+                recorder.SetProfile(profile);
+                recorder.SetLibrary(args.lib_name);
+                recorder.SetGeneratorVersion(std::string(kKwxgenVersion));
+                recorder.SetDigestInputs(args.headers_dir, args.defs_file);
+                recorder.SetInheritDispose(lang_name != "fortran");
+                all_emitter->SetSurfaceRecorder(&recorder);
+
+                std::println(stderr, "Generating {} bindings (profile: {})...", lang_name, profile);
+                all_emitter->Generate(profiled_ffi, staging_dir);
+                const std::size_t error_count = all_emitter->ErrorCount();
+                std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                             all_emitter->WarningCount());
+
+                RecordSurfaceSkips(recorder, all_emitter->Coverage(parsed_ffi));
+                recorder.SetOutRoot(staging_dir);
+                const bool written = WriteSurfaceManifest(recorder, args.wx_surface, lang_name,
+                                                          error_count, all_emitter->WarningCount());
+                std::ignore = fs::remove_all(staging_dir);
+                if (!written)
+                {
+                    return 1;
+                }
+                if (error_count != 0)
+                {
+                    any_error = true;
+                }
+            }
+            return any_error ? 1 : 0;
+        }
+
         if (args.out_path.empty())
         {
             std::println(stderr, "Error: 'generate' requires --out");
+            return 1;
+        }
+
+        // A manifest describing its own output tree is a trap, and stale-file removal would
+        // fight the manifest directory.  The two must live in separate trees.
+        if (!args.wx_surface.empty() && PathIsInside(args.wx_surface, args.out_path))
+        {
+            std::println(stderr, "Error: --wx_surface must not be inside --out ({} is inside {})",
+                         args.wx_surface, args.out_path);
             return 1;
         }
 
@@ -1456,6 +1650,22 @@ int main(int argc, char* argv[])
                          "  Warning: --rename-report is only supported for --lang typescript");
         }
 
+        // The recorder is installed before Generate() so each backend records exactly what it
+        // writes.  With no --wx_surface the pointer stays null and the emitted bytes are
+        // unchanged.
+        const bool want_surface = !args.wx_surface.empty();
+        SurfaceRecorder surface_recorder;
+        if (want_surface)
+        {
+            surface_recorder.SetLanguage(args.lang);
+            surface_recorder.SetProfile(profile);
+            surface_recorder.SetLibrary(args.lib_name);
+            surface_recorder.SetGeneratorVersion(std::string(kKwxgenVersion));
+            surface_recorder.SetDigestInputs(args.headers_dir, args.defs_file);
+            surface_recorder.SetInheritDispose(args.lang != "fortran");
+            emitter->SetSurfaceRecorder(&surface_recorder);
+        }
+
         // --check regenerates beside the target and compares bytes: the target is never written,
         // so a stale or missing generated file fails CI instead of being silently repaired.
         if (args.check_tree)
@@ -1477,7 +1687,21 @@ int main(int argc, char* argv[])
             std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
                          emitter->WarningCount());
 
-            const bool identical = CompareGeneratedTree(staging_dir, args.out_path, false);
+            // The manifest is built from the staging emission, while that tree still exists.
+            if (want_surface)
+            {
+                RecordSurfaceSkips(surface_recorder, emitter->Coverage(parsed_ffi));
+                surface_recorder.SetOutRoot(staging_dir);
+            }
+            const std::string surface_json =
+                want_surface ? surface_recorder.BuildJson(error_count, emitter->WarningCount()) :
+                               std::string();
+
+            bool identical = CompareGeneratedTree(staging_dir, args.out_path, false);
+            if (want_surface && !CompareSurfaceManifest(args.wx_surface, args.lang, surface_json))
+            {
+                identical = false;
+            }
             std::ignore = fs::remove_all(staging_dir);
             if (error_count != 0)
             {
@@ -1508,6 +1732,18 @@ int main(int argc, char* argv[])
         const std::size_t error_count = emitter->ErrorCount();
         std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
                      emitter->WarningCount());
+
+        if (want_surface)
+        {
+            RecordSurfaceSkips(surface_recorder, emitter->Coverage(parsed_ffi));
+            surface_recorder.SetOutRoot(args.out_path);
+            if (!WriteSurfaceManifest(surface_recorder, args.wx_surface, args.lang, error_count,
+                                      emitter->WarningCount()))
+            {
+                return 1;
+            }
+        }
+
         return error_count == 0 ? 0 : 1;
     }
 

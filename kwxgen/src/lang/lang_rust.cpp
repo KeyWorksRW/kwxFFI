@@ -957,16 +957,16 @@ void RustEmitter::Generate(const ParsedFFI& ffi, const fs::path& outDir)
     GenerateObject(ffi, srcDir);
     GenerateSupport(srcDir);
     GenerateTraits(ffi, srcDir);
-    GenerateEvents(ffi, srcDir);
-    GenerateKeys(ffi, srcDir);
-    GenerateConstants(ffi, srcDir);
-    GenerateFreeFunctions(ffi, srcDir);
+    GenerateEvents(ffi, srcDir, surface_recorder());
+    GenerateKeys(ffi, srcDir, surface_recorder());
+    GenerateConstants(ffi, srcDir, surface_recorder());
+    GenerateFreeFunctions(ffi, srcDir, surface_recorder());
     // Emitted with the crate, not left to generate-app: lib.rs declares `pub mod app_host;`
     // unconditionally, so the file must exist for cargo to parse the generated module tree.
     GenerateAppHostFile(srcDir);
 
     std::vector<std::string> classModules;
-    GenerateClassFiles(ffi, srcDir, classModules);
+    GenerateClassFiles(ffi, srcDir, classModules, surface_recorder());
     GenerateLib(ffi, srcDir, classModules);
 
     std::println(stderr, "Rust: generated crate in {}", outDir.string());
@@ -1009,19 +1009,36 @@ void RustEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& ffi, const fs::p
 // with the generated crate's src/ for the same reason, keeping declaration and file in lockstep.
 void RustEmitter::GenerateAppHostFile(const fs::path& appDir)
 {
-    // Diffed against ../kwxRust/samples/minimal/src/app_host.rs, the text below differs twice,
-    // plus the init_all_image_handlers addition from the combo/dialogs/treectrl copies:
+    // Diffed against ../kwxRust/samples/minimal/src/app_host.rs, the text below differs three
+    // times, plus the init_all_image_handlers addition from the combo/dialogs/treectrl copies:
     //   * no #[link(name = "kwxFFI")] on the extern block — the crate's hand-written build.rs
     //     already supplies the link directive, and a second one links the library twice;
     //   * crate::traits::WxObject, not kwxffi_sys::traits::WxObject — this file compiles inside
-    //     the crate, not inside a sample.
+    //     the crate, not inside a sample;
+    //   * #[inline] on every wrapper — see the link-surface invariant below. Do not remove it.
     // The sample's doc comments are kept verbatim.
+    //
+    // LINK-SURFACE INVARIANT. Every kwxApp_* symbol is defined by src/kwxApp.cpp, which only a GUI
+    // sample's build.rs compiles; a console sample (archive, console) links libkwxFFI.a alone.
+    // rustc merges this module's functions into a codegen unit that also defines wrapper types the
+    // console sample does use (PrintDialog, Choice, ...), so the linker pulls that object and must
+    // resolve every undefined symbol inside it. Without #[inline] the object carries `U
+    // kwxApp_Initialize/MainLoop/Shutdown/InitAllImageHandlers` and a console binary fails with
+    // `undefined symbol: kwxApp_Initialize`. #[inline] makes rustc keep the body out of this
+    // crate's objects and codegen it in the consuming crate instead, so a console crate that never
+    // names app_host inherits no kwxApp_* reference while a GUI crate that calls these wrappers
+    // still resolves them. (Verified cross-crate: console links, GUI links and runs.)
     static constexpr std::string_view kAppHost =
         R"RS(//! The sample's single hand-written `extern "C"` block.
 //!
 //! These are the GUI entry points implemented by the repository's only
 //! hand-written C++ file, `src/kwxApp.cpp`. `kwxgen` does not generate
 //! declarations for them, so a sample declares exactly the ones it calls.
+//!
+//! Every wrapper is `#[inline]` on purpose: that keeps these symbols (and the
+//! `kwxApp_*` references they contain) out of the generated crate's object
+//! files, so a console binary that links the same codegen unit as the wrapper
+//! modules does not have to resolve the GUI entry points. Do not remove it.
 
 use std::os::raw::{c_char, c_void};
 
@@ -1037,6 +1054,7 @@ extern "C" {
 
 /// `MyApp::OnInit()`: starts wxWidgets and calls the hidden app's `OnInit`.
 /// Returns non-zero on success.
+#[inline]
 pub fn initialize() -> i32 {
     // No command line is forwarded; the shim substitutes a dummy argv.
     unsafe { kwxApp_Initialize(0, std::ptr::null_mut()) }
@@ -1044,21 +1062,25 @@ pub fn initialize() -> i32 {
 
 /// `wxTheApp->OnRun()`; returns the process exit code, or `-1` if the app
 /// was never initialized.
+#[inline]
 pub fn main_loop() -> i32 {
     unsafe { kwxApp_MainLoop() }
 }
 
 /// Calls `OnExit()` and then `wxEntryCleanup()`.
+#[inline]
 pub fn shutdown() {
     unsafe { kwxApp_Shutdown() }
 }
 
 /// `wxTheApp->SetTopWindow(window)`.
+#[inline]
 pub fn set_top_window(window: &impl WxObject) {
     unsafe { kwxApp_SetTopWindow(window.as_ptr()) }
 }
 
 /// `wxInitAllImageHandlers()`.
+#[inline]
 pub fn init_all_image_handlers() {
     unsafe { kwxApp_InitAllImageHandlers() }
 }
@@ -1599,7 +1621,8 @@ static void WriteEventDriftTest(std::ostream& out, const std::vector<ConstEmitEn
     out << "}\n";
 }
 
-void RustEmitter::GenerateEvents(const ParsedFFI& ffi, const fs::path& srcDir)
+void RustEmitter::GenerateEvents(const ParsedFFI& ffi, const fs::path& srcDir,
+                                 SurfaceRecorder* recorder)
 {
     const fs::path path = srcDir / "events.rs";
     ConditionalFileWriter out(path);
@@ -1611,6 +1634,11 @@ void RustEmitter::GenerateEvents(const ParsedFFI& ffi, const fs::path& srcDir)
 
     WriteGeneratedHeader(out);
     out << "use crate::sys;\n\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("src/events.rs");
+        recorder->SetGroupFile("events", "src/events.rs");
+    }
 
     std::vector<EventDecl> sorted = ffi.events;
     std::ranges::sort(sorted, {}, &EventDecl::event_name);
@@ -1635,9 +1663,23 @@ void RustEmitter::GenerateEvents(const ParsedFFI& ffi, const fs::path& srcDir)
         std::ignore = EmitConstOrFallback(out, event.event_name, event.export_name, false, 0);
         ++fallback_count;
         const_entries.push_back({ event.event_name, event.export_name });
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = event.event_name;
+            item.usage = event.event_name + "()";
+            item.form = "function";
+            item.type = "i32";
+            item.anchor = "pub fn " + event.event_name + "(";
+            recorder->AddEvent(std::move(item));
+        }
     }
 
     WriteEventDriftTest(out, const_entries);
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(out.str());
+    }
 
     std::println(stderr, "  events.rs:           {} events (0 consts, {} accessors)",
                  ffi.events.size(), fallback_count);
@@ -1647,7 +1689,8 @@ void RustEmitter::GenerateEvents(const ParsedFFI& ffi, const fs::path& srcDir)
 // src/keys.rs
 // -------------------------------------------------------------------------
 
-void RustEmitter::GenerateKeys(const ParsedFFI& ffi, const fs::path& srcDir)
+void RustEmitter::GenerateKeys(const ParsedFFI& ffi, const fs::path& srcDir,
+                               SurfaceRecorder* recorder)
 {
     const fs::path path = srcDir / "keys.rs";
     ConditionalFileWriter out(path);
@@ -1659,6 +1702,11 @@ void RustEmitter::GenerateKeys(const ParsedFFI& ffi, const fs::path& srcDir)
 
     WriteGeneratedHeader(out);
     out << "use crate::sys;\n\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("src/keys.rs");
+        recorder->SetGroupFile("keys", "src/keys.rs");
+    }
 
     std::vector<KeyDecl> sorted = ffi.keys;
     std::ranges::sort(sorted, {}, &KeyDecl::key_name);
@@ -1687,9 +1735,28 @@ void RustEmitter::GenerateKeys(const ParsedFFI& ffi, const fs::path& srcDir)
         {
             ++fallback_count;
         }
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = k.key_name;
+            item.usage = has_value ? k.key_name : k.key_name + "()";
+            item.form = has_value ? "const" : "function";
+            item.type = "i32";
+            item.anchor =
+                has_value ? "pub const " + k.key_name + ":" : "pub fn " + k.key_name + "(";
+            if (has_value)
+            {
+                item.value = value_iter->second;
+            }
+            recorder->AddKey(std::move(item));
+        }
     }
 
     WriteDriftTests(out, const_entries);
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(out.str());
+    }
 
     std::println(stderr, "  keys.rs:             {} keys ({} consts, {} fallbacks)",
                  ffi.keys.size(), const_count, fallback_count);
@@ -1699,7 +1766,8 @@ void RustEmitter::GenerateKeys(const ParsedFFI& ffi, const fs::path& srcDir)
 // src/constants.rs
 // -------------------------------------------------------------------------
 
-void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir)
+void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir,
+                                    SurfaceRecorder* recorder)
 {
     const fs::path path = srcDir / "constants.rs";
     ConditionalFileWriter out(path);
@@ -1727,6 +1795,11 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
         out << "use crate::support::take_string;\n";
     }
     out << "\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("src/constants.rs");
+        recorder->SetGroupFile("constants", "src/constants.rs");
+    }
 
     std::vector<ConstantDecl> sorted = ffi.constants;
     std::ranges::sort(sorted, {}, &ConstantDecl::export_name);
@@ -1751,6 +1824,16 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
             out << "    take_string(unsafe { sys::" << cnst.export_name << "() })\n";
             out << "}\n\n";
             ++fallback_count;
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = cnst.constant_name;
+                item.usage = cnst.constant_name + "()";
+                item.form = "function";
+                item.type = "String";
+                item.anchor = "pub fn " + cnst.constant_name + "(";
+                recorder->AddConstant(std::move(item));
+            }
             continue;
         }
 
@@ -1766,6 +1849,17 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
                 << ": i32 = " << std::to_string(value_iter->second) << ";\n\n";
             ++const_count;
             const_entries.push_back({ cnst.constant_name, cnst.export_name });
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = cnst.constant_name;
+                item.usage = cnst.constant_name;
+                item.form = "const";
+                item.type = "i32";
+                item.value = value_iter->second;
+                item.anchor = "pub const " + cnst.constant_name + ":";
+                recorder->AddConstant(std::move(item));
+            }
             continue;
         }
 
@@ -1777,9 +1871,23 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
         out << "    unsafe { sys::" << cnst.export_name << "()" << cast << " }\n";
         out << "}\n\n";
         ++fallback_count;
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = cnst.constant_name;
+            item.usage = cnst.constant_name + "()";
+            item.form = "function";
+            item.type = retType;
+            item.anchor = "pub fn " + cnst.constant_name + "(";
+            recorder->AddConstant(std::move(item));
+        }
     }
 
     WriteDriftTests(out, const_entries);
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(out.str());
+    }
 
     std::println(stderr, "  constants.rs:        {} constants ({} consts, {} fallbacks)",
                  ffi.constants.size(), const_count, fallback_count);
@@ -1789,7 +1897,8 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
 // src/freefuncs.rs
 // -------------------------------------------------------------------------
 
-void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& srcDir)
+void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& srcDir,
+                                        SurfaceRecorder* recorder)
 {
     if (ffi.free_functions.empty())
     {
@@ -1807,6 +1916,11 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
     WriteGeneratedHeader(out);
     out << "#![allow(non_snake_case)]\n\n";
     out << "use std::os::raw::*;\n\n";
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("src/freefuncs.rs");
+        recorder->SetFreeFile("src/freefuncs.rs");
+    }
 
     std::ostringstream body;
     std::set<std::string> supportImports;
@@ -1908,6 +2022,22 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
         }
 
         body << "}\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceFreeFunction record;
+            record.name = funcName;
+            for (const RustSafeParam& safe_param: params)
+            {
+                record.params.push_back(safe_param.name + ": " + safe_param.safe_type);
+            }
+            record.ret = ret.type.empty() ? "void" : ret.type;
+            if (ret.kind == SafeReturn::Kind::class_ptr)
+            {
+                record.failure = "option";
+            }
+            record.anchor = "pub fn " + funcName + "(";
+            recorder->AddFree(std::move(record));
+        }
         ++count;
     }
 
@@ -1922,6 +2052,10 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
         out << line << "\n";
     }
     out << "\n" << body.str();
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(out.str());
+    }
 
     std::println(stderr, "  freefuncs.rs:        {} free functions", count);
 }
@@ -2138,11 +2272,152 @@ static void AddMixinMethods(const ParsedFFI& ffi, std::map<std::string, ClassInf
     return classes;
 }
 
+// The parsed class with this name, or nullptr.
+[[nodiscard]] static const ClassInfo* RustFindClass(const ParsedFFI& ffi, const std::string& name)
+{
+    for (const ClassInfo& class_info: ffi.classes)
+    {
+        if (class_info.name == name)
+        {
+            return &class_info;
+        }
+    }
+    return nullptr;
+}
+
+// The wxFooBase sibling whose methods the curated surface hides from wxFoo: both classes are
+// declared with the same parent although wxFoo really derives from wxFooBase (wxStaticBitmap and
+// wxStaticBitmapBase both name wxControl).  Null when the pair is chained properly, when the Base
+// is a mixin (a consumer already receives its methods), or when there is no such sibling.
+[[nodiscard]] static const ClassInfo* RustFlattenedBase(const ClassInfo& class_info,
+                                                        const ParsedFFI& ffi)
+{
+    const std::string base_name = class_info.name + "Base";
+    const ClassInfo* const base_info = RustFindClass(ffi, base_name);
+    if (base_info == nullptr || base_info->is_mixin)
+    {
+        return nullptr;
+    }
+    const std::unordered_map<std::string, std::string>::const_iterator class_parent =
+        ffi.parent_map.find(class_info.name);
+    const std::unordered_map<std::string, std::string>::const_iterator base_parent =
+        ffi.parent_map.find(base_name);
+    if (class_parent == ffi.parent_map.end() || base_parent == ffi.parent_map.end() ||
+        class_parent->second != base_parent->second)
+    {
+        return nullptr;
+    }
+    return base_info;
+}
+
+// The parameter types of a method with its receiver removed: two declarations that share a name
+// and this key are the same call, which Rust can only expose once.
+[[nodiscard]] static std::string RustMethodSignature(const FunctionDecl& func)
+{
+    std::string signature;
+    bool receiver_seen = false;
+    for (const Param& param: func.params)
+    {
+        if (!receiver_seen && param.macro_name == "TSelf")
+        {
+            receiver_seen = true;
+            continue;
+        }
+        if (!signature.empty())
+        {
+            signature += ", ";
+        }
+        signature += param.raw_type.empty() ? param.macro_name : param.raw_type;
+    }
+    return signature;
+}
+
+// The '_'-separated words of a snake_case identifier.
+[[nodiscard]] static std::vector<std::string> RustSnakeWords(const std::string& name)
+{
+    std::vector<std::string> words;
+    std::string current;
+    for (const char character: name)
+    {
+        if (character == '_')
+        {
+            if (!current.empty())
+            {
+                words.push_back(current);
+                current.clear();
+            }
+            continue;
+        }
+        current += character;
+    }
+    if (!current.empty())
+    {
+        words.push_back(current);
+    }
+    return words;
+}
+
+// True when `word` is one of the '_'-separated words of `name`.
+[[nodiscard]] static bool RustNameHasWord(const std::string& name, const std::string& word)
+{
+    const std::vector<std::string> words = RustSnakeWords(name);
+    return std::ranges::find(words, word) != words.end();
+}
+
+// The Rust member name for a method re-emitted from a flattened wxFooBase sibling.  Rust has no
+// overloading, so a name the class already dispatches takes the distinguishing parameter type as
+// a suffix, with any word the member name already carries dropped: wxStaticBitmapBase's
+// SetBitmap(wxBitmapBundle*) becomes set_bitmap_bundle beside wxStaticBitmap's
+// set_bitmap(wxBitmap*).  A numeric suffix keeps it unique when no type distinguishes them.
+[[nodiscard]] static std::string
+    RustFlattenedBaseMethodName(const FunctionDecl& func,
+                                const std::set<std::string>& reserved_names)
+{
+    const std::string base_name = RustWrapperMethodName(func);
+    if (!reserved_names.contains(base_name))
+    {
+        return base_name;
+    }
+
+    std::string tag;
+    for (const Param& param: func.params)
+    {
+        if (param.macro_name != "TClass" && param.macro_name != "TClassRef")
+        {
+            continue;
+        }
+        for (const std::string& word: RustSnakeWords(RustModuleName(param.macro_arg)))
+        {
+            if (RustNameHasWord(base_name, word) || RustNameHasWord(tag, word))
+            {
+                continue;
+            }
+            if (!tag.empty())
+            {
+                tag += "_";
+            }
+            tag += word;
+        }
+    }
+    if (tag.empty())
+    {
+        tag = "overload";
+    }
+
+    std::string candidate = base_name + "_" + tag;
+    for (size_t ordinal = 2; reserved_names.contains(candidate); ++ordinal)
+    {
+        candidate = base_name + "_" + tag + "_" + std::to_string(ordinal);
+    }
+    return candidate;
+}
+
 // Emit the wrapper methods for a class inside an impl block.  A destructor becomes the
 // explicit delete() member: handles are non-owning Copy values, so no Drop is emitted (it
 // would double-free) and delete() is the deliberate opt-in, as in Go and TypeScript.
 static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const std::string& rustName,
-                               const ParsedFFI& ffi, const std::string& parentType)
+                               const ParsedFFI& ffi, const std::string& parentType,
+                               SurfaceRecorder* recorder)
 {
     std::ostringstream body;
     size_t methodCount = 0;
@@ -2156,8 +2431,62 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
     const RustReturnContext returnContext { ffi,        rustName,     currentModule,
                                             parentType, classImports, supportImports };
 
-    for (const auto& method: cls.methods)
+    // Emission order: the class's own methods first, then the methods its flattened wxFooBase
+    // sibling declares.  A base method is renamed up front (Rust has no overloading) so the
+    // emission loop below runs unchanged for both.
+    std::vector<std::pair<const FunctionDecl*, std::string>> method_jobs;
+    method_jobs.reserve(cls.methods.size());
+    for (const FunctionDecl& own_method: cls.methods)
     {
+        method_jobs.emplace_back(&own_method, std::string());
+    }
+
+    // ---------- methods hidden by a flattened wxFoo/wxFooBase pair ----------
+    // The curated C surface declares some wxWidgets base classes as siblings of their derived
+    // class (wxStaticBitmap and wxStaticBitmapBase both derive from wxControl) instead of
+    // chaining wxFoo : wxFooBase.  A Rust handle derefs to its declared parent only, so the
+    // derived class silently loses every wxFooBase method: set_bitmap taking a wxBitmapBundle was
+    // missing for exactly that reason, even though wxStaticBitmapBase_SetBitmap takes a bundle.
+    // Re-emit the sibling's own instance methods against this class, calling the Base C symbols
+    // and skipping any signature the class already dispatches.
+    if (const ClassInfo* const flattened_base = RustFlattenedBase(cls, ffi);
+        flattened_base != nullptr)
+    {
+        std::set<std::string> dispatched_signatures;
+        std::set<std::string> reserved_names;
+        for (const FunctionDecl& own_method: cls.methods)
+        {
+            if (IsValidFunction(own_method))
+            {
+                dispatched_signatures.insert(RustMethodSignature(own_method));
+                reserved_names.insert(RustEmittedMethodKey(own_method));
+            }
+        }
+
+        for (const FunctionDecl& base_method: flattened_base->methods)
+        {
+            // Only a true instance method transfers: a receiver-less helper belongs to the base,
+            // and a constructor or destructor stays on the base's own handle.
+            if (!IsValidFunction(base_method) || !base_method.has_self ||
+                base_method.is_constructor || base_method.is_destructor)
+            {
+                continue;
+            }
+            // Same call, different declaration: the class's own wrapper already covers it.
+            if (!dispatched_signatures.insert(RustMethodSignature(base_method)).second)
+            {
+                continue;
+            }
+            const std::string member_name =
+                RustFlattenedBaseMethodName(base_method, reserved_names);
+            reserved_names.insert(member_name);
+            method_jobs.emplace_back(&base_method, member_name);
+        }
+    }
+
+    for (const auto& [method_ptr, member_name]: method_jobs)
+    {
+        const FunctionDecl& method = *method_ptr;
         if (!IsValidFunction(method))
         {
             continue;
@@ -2260,6 +2589,20 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
                 body << "        assert!(!ptr.is_null(), \"" << cFuncName << " returned null\");\n";
                 body << "        Self::from_raw(ptr)\n";
                 body << "    }\n\n";
+                if (recorder != nullptr)
+                {
+                    SurfaceMethod record;
+                    record.name = factoryName;
+                    record.kind = "function";
+                    for (const RustSafeParam& safe_param: params)
+                    {
+                        record.params.push_back(safe_param.name + ": " + safe_param.safe_type);
+                    }
+                    record.ret = "Self";
+                    record.owned = true;
+                    record.anchor = "pub fn " + factoryName + "(";
+                    recorder->AddCtor(rustName, std::move(record));
+                }
             }
             else
             {
@@ -2310,6 +2653,20 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
                          << " returned null\");\n";
                     body << "        Self::from_raw(ptr)\n";
                     body << "    }\n\n";
+                    if (recorder != nullptr)
+                    {
+                        SurfaceMethod record;
+                        record.name = fallbackName;
+                        record.kind = "function";
+                        for (const RustSafeParam& safe_param: params)
+                        {
+                            record.params.push_back(safe_param.name + ": " + safe_param.safe_type);
+                        }
+                        record.ret = "Self";
+                        record.owned = true;
+                        record.anchor = "pub fn " + fallbackName + "(";
+                        recorder->AddCtor(rustName, std::move(record));
+                    }
                     ++methodCount;
                     continue;
                 }
@@ -2390,6 +2747,36 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
                 body << "        assert!(!ptr.is_null(), \"" << cFuncName << " returned null\");\n";
                 body << "        Self::from_raw(ptr)\n";
                 body << "    }\n\n";
+                if (recorder != nullptr)
+                {
+                    SurfaceMethod short_ctor;
+                    short_ctor.name = "new";
+                    short_ctor.kind = "ctor";
+                    for (const RustSafeParam& safe_param: params)
+                    {
+                        if (!safe_param.new_excluded)
+                        {
+                            short_ctor.params.push_back(safe_param.name + ": " +
+                                                        safe_param.safe_type);
+                        }
+                    }
+                    short_ctor.ret = "Self";
+                    short_ctor.owned = true;
+                    short_ctor.anchor = "pub fn new(";
+                    recorder->AddCtor(rustName, std::move(short_ctor));
+
+                    SurfaceMethod full_ctor;
+                    full_ctor.name = "new_full";
+                    full_ctor.kind = "ctor";
+                    for (const RustSafeParam& safe_param: params)
+                    {
+                        full_ctor.params.push_back(safe_param.name + ": " + safe_param.safe_type);
+                    }
+                    full_ctor.ret = "Self";
+                    full_ctor.owned = true;
+                    full_ctor.anchor = "pub fn new_full(";
+                    recorder->AddCtor(rustName, std::move(full_ctor));
+                }
             }
         }
         else
@@ -2398,7 +2785,8 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
             // backends (go, lua, typescript, julia) consult: a function whose C wrapper takes
             // no receiver at all is an associated function, so it gets no &self.
             const bool is_static = IsStaticClassFunction(method, cls, /*member_of_class=*/true);
-            const std::string methodName = RustWrapperMethodName(method);
+            const std::string methodName =
+                member_name.empty() ? RustWrapperMethodName(method) : member_name;
 
             if (!emittedMethods.insert(methodName).second)
             {
@@ -2489,6 +2877,28 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
             }
 
             body << "    }\n\n";
+
+            if (recorder != nullptr)
+            {
+                SurfaceMethod record;
+                record.name = methodName;
+                if (method.method_name != methodName)
+                {
+                    record.cpp = method.method_name;
+                }
+                for (const RustSafeParam& safe_param: params)
+                {
+                    record.params.push_back(safe_param.name + ": " + safe_param.safe_type);
+                }
+                record.ret = ret.type.empty() ? "void" : ret.type;
+                record.is_static = is_static;
+                if (ret.kind == SafeReturn::Kind::class_ptr)
+                {
+                    record.failure = "option";
+                }
+                record.anchor = "pub fn " + methodName + "(";
+                recorder->AddMethod(rustName, std::move(record));
+            }
         }
         ++methodCount;
     }
@@ -2520,7 +2930,8 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
 }
 
 void RustEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path& srcDir,
-                                     std::vector<std::string>& classModules)
+                                     std::vector<std::string>& classModules,
+                                     SurfaceRecorder* recorder)
 {
     const std::vector<ClassInfo> classes = BuildEmitClasses(ffi);
     size_t fileCount = 0;
@@ -2536,7 +2947,15 @@ void RustEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path& srcDi
             continue;
         }
 
-        EmitClassFile(out, cls, ffi);
+        if (recorder != nullptr)
+        {
+            recorder->BeginFile("src/" + moduleName + ".rs");
+        }
+        EmitClassFile(out, cls, ffi, recorder);
+        if (recorder != nullptr)
+        {
+            recorder->EndFile(out.str());
+        }
         // Record the module in the same pass that writes the file so lib.rs can never
         // declare a module the generator did not write, or miss one it did.
         classModules.push_back(moduleName);
@@ -2546,7 +2965,8 @@ void RustEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path& srcDi
     std::println(stderr, "  class files:         {} files", fileCount);
 }
 
-void RustEmitter::EmitClassFile(std::ostream& out, const ClassInfo& cls, const ParsedFFI& ffi)
+void RustEmitter::EmitClassFile(std::ostream& out, const ClassInfo& cls, const ParsedFFI& ffi,
+                                SurfaceRecorder* recorder)
 {
     WriteGeneratedHeader(out);
     out << "#![allow(non_snake_case)]\n\n";
@@ -2631,9 +3051,29 @@ void RustEmitter::EmitClassFile(std::ostream& out, const ClassInfo& cls, const P
         }
     }
 
-    if (!cls.methods.empty())
+    // A class with no own methods can still inherit from a flattened wxFooBase sibling;
+    // EmitMethodWrappers writes nothing when it finds no member to emit.
+    EmitMethodWrappers(out, cls, rustName, ffi, parentType, recorder);
+
+    if (recorder != nullptr)
     {
-        EmitMethodWrappers(out, cls, rustName, ffi, parentType);
+        SurfaceClass record;
+        record.name = rustName;
+        if (cls.name != rustName)
+        {
+            record.cpp = cls.name;
+        }
+        record.file = "src/" + RustModuleName(cls.name) + ".rs";
+        record.parent = wrapsObject ? std::string() : StripPrefix(cls.parent);
+        for (const FunctionDecl& method: cls.methods)
+        {
+            if (IsValidFunction(method) && IsDestructor(method))
+            {
+                record.dispose = "delete";
+                break;
+            }
+        }
+        recorder->AddClass(std::move(record));
     }
 }
 
@@ -2866,7 +3306,7 @@ void RustEmitter::GenerateObject(const ParsedFFI& ffi, const fs::path& srcDir)
         }
         root.methods.insert(root.methods.end(), classInfo.methods.begin(), classInfo.methods.end());
     }
-    EmitMethodWrappers(out, root, "Object", ffi, {});
+    EmitMethodWrappers(out, root, "Object", ffi, {}, nullptr);
 
     std::println(stderr, "  object.rs:           root handle");
 }
@@ -3229,6 +3669,77 @@ static constexpr std::string_view RUST_POINTER_ACCESSOR { "as_ptr" };
     return class_name;
 }
 
+// How EmitMethodWrappers ends up spelling a class's own allocating constructor.
+struct RustCtorEmission
+{
+    std::string member_name;
+    // True for the short `new` form, which drops every defaulted parameter; the
+    // new_with_state fallback keeps them all and so carries no sentinels.
+    bool short_form = false;
+};
+
+// The member name and arity shape EmitMethodWrappers gives one of the class's own methods.
+// `new` belongs to whichever method claims it first, and the emission order is the class's
+// declaration order, so a header that declares a static `New` factory ahead of Create() emits
+// that factory as `new` and pushes Create() onto the new_with_state fallback.  Nullopt when
+// `target` is not one of this class's own methods (an inherited constructor is emitted on the
+// ancestor's module, which this model cannot see).
+[[nodiscard]] static std::optional<RustCtorEmission>
+    RustCtorEmissionFor(const ClassInfo& class_info, const FunctionDecl* const target)
+{
+    std::set<std::string> emitted;
+    for (const FunctionDecl& method: class_info.methods)
+    {
+        if (!IsValidFunction(method))
+        {
+            continue;
+        }
+        if (IsDestructor(method))
+        {
+            emitted.insert("delete");
+            continue;
+        }
+        if (method.is_constructor && !method.has_self)
+        {
+            const bool pointer_return = method.return_type.contains('*') ||
+                                        method.return_macro == "TClass" ||
+                                        method.return_macro == "TSelf";
+            if (!pointer_return)
+            {
+                continue;  // The two-phase TBool Create() gets no wrapper at all.
+            }
+            if (method.method_name != "Create")
+            {
+                emitted.insert(RustWrapperMethodName(method));
+                continue;
+            }
+            if (emitted.insert("new").second)
+            {
+                if (&method == target)
+                {
+                    return RustCtorEmission { .member_name = "new", .short_form = true };
+                }
+                emitted.insert("new_full");
+                continue;
+            }
+            const std::string fallback = RustFallbackConstructorName(emitted);
+            if (&method == target)
+            {
+                return RustCtorEmission { .member_name = fallback, .short_form = false };
+            }
+            emitted.insert(fallback);
+            continue;
+        }
+        const std::string member_name = RustWrapperMethodName(method);
+        if (&method == target)
+        {
+            return RustCtorEmission { .member_name = member_name, .short_form = false };
+        }
+        emitted.insert(member_name);
+    }
+    return std::nullopt;
+}
+
 // Describe a class constructor as the emitted convenience constructor.
 [[nodiscard]] static UiCallable BuildUiConstructor(const ParsedFFI& ffi,
                                                    const std::string& class_name)
@@ -3261,9 +3772,15 @@ static constexpr std::string_view RUST_POINTER_ACCESSOR { "as_ptr" };
     const std::set<std::string> trait_classes = BuildTraitClassSet(ffi);
     // Only a Create() constructor has the short `new` form; a named factory keeps every param.
     const bool is_create = ctor->method_name == "Create";
+    // Mirror the name EmitMethodWrappers actually gives it, which is not `new` when an earlier
+    // member already claimed that key (wxMenu's and wxTipWindow's static New factory both do).
+    const std::optional<RustCtorEmission> emission = RustCtorEmissionFor(*class_info, ctor);
+    const bool short_form = emission.has_value() ? emission->short_form : is_create;
+    const std::string member_name =
+        emission.has_value() ? emission->member_name : RustEmittedMethodKey(*ctor);
 
-    callable.symbol = handle + "::" + RustEmittedMethodKey(*ctor);
-    callable.params = EmittedMethodParams(*ctor, handle, trait_classes, ffi, is_create);
+    callable.symbol = handle + "::" + member_name;
+    callable.params = EmittedMethodParams(*ctor, handle, trait_classes, ffi, short_form);
     // A Create() factory returns the class handle; a named factory returns what it declares.
     std::string declared_return = UiHandleType(class_name);
     if ((ctor->return_macro == "TClass" || ctor->return_macro == "TSelf") &&
@@ -3290,11 +3807,16 @@ static constexpr std::string_view RUST_POINTER_ACCESSOR { "as_ptr" };
         callable.idiom = "constructor";
     }
 
-    std::map<std::string, std::string> sentinels =
-        EmittedConstructorSentinels(*ctor, handle, trait_classes, ffi);
-    if (!sentinels.empty())
+    // Only the short form substitutes literals for omitted parameters; the fallback takes all of
+    // them, so claiming a sentinel there would describe an argument the caller must still pass.
+    if (short_form)
     {
-        callable.sentinels = std::move(sentinels);
+        std::map<std::string, std::string> sentinels =
+            EmittedConstructorSentinels(*ctor, handle, trait_classes, ffi);
+        if (!sentinels.empty())
+        {
+            callable.sentinels = std::move(sentinels);
+        }
     }
     return callable;
 }

@@ -36,18 +36,24 @@ private:
     static void GenerateObject(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
     static void GenerateSupport(const std::filesystem::path& srcDir);
     static void GenerateTraits(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
-    static void GenerateEvents(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
-    static void GenerateKeys(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
-    static void GenerateConstants(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
-    static void GenerateFreeFunctions(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
+    static void GenerateEvents(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
+                               SurfaceRecorder* recorder);
+    static void GenerateKeys(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
+                             SurfaceRecorder* recorder);
+    static void GenerateConstants(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
+                                  SurfaceRecorder* recorder);
+    static void GenerateFreeFunctions(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
+                                      SurfaceRecorder* recorder);
     // Writes one file per class and records the module name of each written file.
     static void GenerateClassFiles(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
-                                   std::vector<std::string>& classModules);
+                                   std::vector<std::string>& classModules,
+                                   SurfaceRecorder* recorder);
     static void GenerateLib(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
                             const std::vector<std::string>& classModules);
     // Writes the app-surface app_host.rs (wxApp entry calls) into appDir.
     static void GenerateAppHostFile(const std::filesystem::path& appDir);
 
     // Emit a single class safe wrapper file.
-    static void EmitClassFile(std::ostream& out, const ClassInfo& cls, const ParsedFFI& ffi);
+    static void EmitClassFile(std::ostream& out, const ClassInfo& cls, const ParsedFFI& ffi,
+                              SurfaceRecorder* recorder);
 };

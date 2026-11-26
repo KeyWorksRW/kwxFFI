@@ -6,6 +6,7 @@ set(KWXGEN_SRC_FILES
     src/mixin_report.cpp       # `mixin-report`: mixin-table drift, report-only
     src/probe_gen.cpp          # `probe-gen`: behaviour-probe corpus from the model
     src/surface_gen.cpp        # `surface-gen`: declaration + EXPORT scaffold generator
+    src/surface_json.cpp       # `generate --wx_surface`: binding-surface manifest recorder
     src/sample_gate.cpp        # `sample-gate`: per-language sample compile gate
     src/wx_header_index.cpp    # Shared cached index over a wxWidgets headers tree
     src/class_parser.cpp       # Parses class methods from header files
@@ -38,6 +39,7 @@ set(KWXGEN_SRC_FILES
     src/mixin_report.h         # Declarations for the mixin-report command
     src/probe_gen.h            # Declarations for the probe-gen command
     src/surface_gen.h          # Declarations for the surface-gen command
+    src/surface_json.h         # Binding-surface manifest recorder (JSON schema 1)
     src/sample_gate.h          # Declarations for the sample-gate command
     src/wx_header_index.h      # Declarations for the wx-headers index
     src/deno_check.h           # Declarations for the deno check integration

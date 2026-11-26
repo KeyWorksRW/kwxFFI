@@ -27,12 +27,16 @@ public:
 private:
     // The generation sequence without the progress summary, so VerifyUiDescriptor can rebuild the
     // tree from the model the descriptor was built from.
-    static void GenerateInto(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir);
+    static void GenerateInto(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir,
+                             SurfaceRecorder* recorder = nullptr);
 
     // Raw FFI layer: ffi.cdef declarations for all C functions
-    static void GenerateEvents(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir);
-    static void GenerateKeys(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir);
-    static void GenerateConstants(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir);
+    static void GenerateEvents(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir,
+                               SurfaceRecorder* recorder);
+    static void GenerateKeys(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir,
+                             SurfaceRecorder* recorder);
+    static void GenerateConstants(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir,
+                                  SurfaceRecorder* recorder);
     static void GenerateClasses(const ParsedFFI& ffi_data, const std::filesystem::path& out_dir);
     static void GenerateFreeFunctions(const ParsedFFI& ffi_data,
                                       const std::filesystem::path& out_dir);
@@ -44,11 +48,13 @@ private:
     // Idiomatic layer: per-class Lua modules with metatables and method wrappers
     static void GenerateHelpers(const std::filesystem::path& out_dir);
     static void GenerateIdiomaticClasses(const ParsedFFI& ffi_data,
-                                         const std::filesystem::path& out_dir);
+                                         const std::filesystem::path& out_dir,
+                                         SurfaceRecorder* recorder);
     static void GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
-                                               const std::filesystem::path& out_dir);
+                                               const std::filesystem::path& out_dir,
+                                               SurfaceRecorder* recorder);
     static void EmitIdiomaticClassFile(std::ostream& output, const ClassInfo& class_info,
-                                       const ParsedFFI& ffi_data);
+                                       const ParsedFFI& ffi_data, SurfaceRecorder* recorder);
 
     // The profiled model BuildUiDescriptor was last called with.  VerifyUiDescriptor has no model
     // parameter and emit-ui calls the two methods back to back on the same emitter, so the

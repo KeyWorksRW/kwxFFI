@@ -403,7 +403,8 @@ Parses all kwxFFI headers and emits a JSON model of the entire FFI surface. If `
 ### `generate` — Generate language bindings
 
 ```
-kwxgen generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--check]
+kwxgen generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--check] [--wx_surface <dir>]
+kwxgen generate --headers <dir> --defs <file> --lang all --wx_surface <dir>
 ```
 
 Parses the headers and generates binding source files for the specified language. This command
@@ -419,6 +420,9 @@ never writes the app/runtime tree — that is `generate-app`'s job.
 | `--profile <name>` | Surface profile: `full` or `gui` (default: `full` — see [Profiles](#profiles)) |
 | `--rename-report <file>` | Write a JSON report of TypeScript member renames (TypeScript only) |
 | `--check` | Regenerate into a sibling staging directory, byte-compare it with `--out`, print one `MISSING\|EXTRA\|DIFF <path>` line per difference, and exit non-zero on any difference. Never writes the target. `EXTRA` is reported only for a generated file of the API tree that this run no longer produces; a file carrying the app-surface banner is left to `generate-app`. |
+| `--wx_surface <dir>` | Write `<dir>/<lang>_surface.json` (JSON schema 1), a machine-readable manifest of the constructors, methods, constants, events, keys and free functions this run emitted. The directory is created if missing and is independent of `--out`; it must not resolve inside `--out`. The manifest is recorded by the same code that writes the binding, so it cannot drift. With `--check`, a missing or different manifest reports `MISSING`/`DIFF` and nothing is written. |
+
+`--lang all` is accepted only together with `--wx_surface`: it runs each backend into a throwaway staging directory, writes that language's manifest and deletes the tree, so no binding tree is produced and `--out` must be absent. The per-language form is the contract; `all` is convenience for regenerating every manifest in one pass.
 
 ### `generate-app` — Generate the app/runtime surface
 
