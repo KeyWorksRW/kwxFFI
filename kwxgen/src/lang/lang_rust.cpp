@@ -3896,7 +3896,7 @@ UiDescriptor RustEmitter::BuildUiDescriptor(const ParsedFFI& ffi) const
         ui_class.roles.emplace(role, std::move(callable));
     };
 
-    const auto add_pointer_role = [](UiClass& ui_class, const std::string& class_name)
+    constexpr auto add_pointer_role = [](UiClass& ui_class, const std::string& class_name)
     {
         UiCallable callable;
         callable.symbol = UiHandleType(class_name) + "::" + std::string(RUST_POINTER_ACCESSOR);
@@ -4628,7 +4628,7 @@ std::vector<std::string>
     std::vector<UiEmittedDeclaration> declarations;
     for (const fs::path& file_path: rust_files)
     {
-        std::ifstream input(file_path);
+        const std::ifstream input(file_path);
         if (!input.is_open())
         {
             continue;

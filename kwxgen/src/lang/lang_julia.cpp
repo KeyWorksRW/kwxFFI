@@ -332,6 +332,20 @@ static std::string StripWxPrefix(const std::string& name)
         });
 }
 
+// True for a method that destroys its own receiver.  wxWindow::Close runs the window's
+// wxEVT_CLOSE_WINDOW handler, and the default handler of a top-level window calls Destroy(),
+// which queues the deletion: by the time Close returns, the C++ object is gone or going.  An
+// owned wrapper (a constructor result, or a TClassOwned return) still carries the finalizer
+// _wx_attach_finalizer installed, so a frame closed through the binding was deleted a second
+// time when that finalizer ran, killing the process with EXCEPTION_ILLEGAL_INSTRUCTION after
+// the frame had closed.  Clearing ptr on success is how the wrapper drops ownership it no
+// longer has: the finalizer's `o.ptr == C_NULL` guard then makes it a no-op.
+// Destroy() queues the same deletion but is left unchanged -- the reported defect is Close.
+[[nodiscard]] static bool JuliaConsumesReceiver(const FunctionDecl& func)
+{
+    return func.class_name == "wxWindow" && func.method_name == "Close";
+}
+
 // Abstract roots declared unconditionally in types_gen.jl.  A generated struct's supertype is
 // either one of these or the dispatch base of a wrapped ancestor class.  wxEvent is a root because
 // every event class must be dispatchable as one: the wxEvent methods take ::wxEvent, so each event
@@ -1409,6 +1423,7 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
     const bool is_true_destructor = naming.is_true_destructor;
     const bool is_void = naming.is_void;
     const bool has_receiver = naming.has_receiver;
+    const bool consumes_receiver = has_receiver && JuliaConsumesReceiver(func);
 
     std::string method_name = naming.name;
     if (method_name.empty())
@@ -1635,6 +1650,16 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
             }
         }
         output << "    end\n    return _result\n";
+    }
+    else if (consumes_receiver)
+    {
+        // The call may already have destroyed the receiver, so the result is captured first and
+        // the pointer cleared before the wrapper hands the value back.
+        output << "    _result = " << JuliaReturnExpr(func, call, wrapped_classes) << "\n";
+        output << "    if _result\n";
+        output << "        obj.ptr = C_NULL\n";
+        output << "    end\n";
+        output << "    return _result\n";
     }
     else
     {
@@ -2165,93 +2190,90 @@ void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
 // Verify
 // -------------------------------------------------------------------------
 
-namespace
+// True when a `julia` executable answers on PATH.  The parse check is optional: a consumer
+// that builds bindings without a Julia toolchain still gets the static checks below.
+[[nodiscard]] static bool JuliaInterpreterAvailable()
 {
-    // True when a `julia` executable answers on PATH.  The parse check is optional: a consumer
-    // that builds bindings without a Julia toolchain still gets the static checks below.
-    [[nodiscard]] bool JuliaInterpreterAvailable()
-    {
-#ifdef _WIN32
-        return std::system("julia --version > NUL 2>&1") == 0;
+#if defined(_WIN32)
+    return std::system("julia --version > NUL 2>&1") == 0;
 #else
-        return std::system("julia --version > /dev/null 2>&1") == 0;
+    return std::system("julia --version > /dev/null 2>&1") == 0;
 #endif
-    }
+}
 
-    // Double-quote a path for std::system / a Julia string literal.  Paths may contain
-    // spaces; neither shell nor Julia treats the quotes as content.
-    [[nodiscard]] std::string QuoteForShell(const std::string& text)
+// Double-quote a path for std::system / a Julia string literal.  Paths may contain
+// spaces; neither shell nor Julia treats the quotes as content.
+[[nodiscard]] static std::string QuoteForShell(const std::string& text)
+{
+    return "\"" + text + "\"";
+}
+
+[[nodiscard]] static std::string TrimEdges(const std::string& text)
+{
+    const std::size_t first = text.find_first_not_of(" \t\r");
+    if (first == std::string::npos)
     {
-        return "\"" + text + "\"";
+        return {};
     }
+    const std::size_t last = text.find_last_not_of(" \t\r");
+    return text.substr(first, last - first + 1);
+}
 
-    [[nodiscard]] std::string TrimEdges(const std::string& text)
+// Julia dispatch signature of a "function ..." line: the name plus parameter types only,
+// so two declarations that differ only in parameter names compare equal.
+[[nodiscard]] static std::string DeclarationSignature(const std::string& line)
+{
+    const std::size_t open = line.find('(');
+    if (open == std::string::npos)
     {
-        const std::size_t first = text.find_first_not_of(" \t\r");
-        if (first == std::string::npos)
-        {
-            return {};
-        }
-        const std::size_t last = text.find_last_not_of(" \t\r");
-        return text.substr(first, last - first + 1);
+        return TrimEdges(line);
     }
-
-    // Julia dispatch signature of a "function ..." line: the name plus parameter types only,
-    // so two declarations that differ only in parameter names compare equal.
-    [[nodiscard]] std::string DeclarationSignature(const std::string& line)
+    std::string signature = TrimEdges(line.substr(0, open)) + "(";
+    std::string params = line.substr(open + 1);
+    const std::size_t close = params.rfind(')');
+    if (close != std::string::npos)
     {
-        const std::size_t open = line.find('(');
-        if (open == std::string::npos)
-        {
-            return TrimEdges(line);
-        }
-        std::string signature = TrimEdges(line.substr(0, open)) + "(";
-        std::string params = line.substr(open + 1);
-        const std::size_t close = params.rfind(')');
-        if (close != std::string::npos)
-        {
-            params = params.substr(0, close);
-        }
-
-        bool first = true;
-        std::size_t start = 0;
-        int depth = 0;
-        for (std::size_t index = 0; index <= params.size(); ++index)
-        {
-            if (index < params.size())
-            {
-                const char character = params[index];
-                if (character == '{' || character == '(' || character == '[')
-                {
-                    ++depth;
-                }
-                else if (character == '}' || character == ')' || character == ']')
-                {
-                    --depth;
-                }
-                if (character != ',' || depth != 0)
-                {
-                    continue;
-                }
-            }
-
-            std::string decl = TrimEdges(params.substr(start, index - start));
-            start = index + 1;
-            const std::size_t separator = decl.find("::");
-            if (separator != std::string::npos)
-            {
-                decl = TrimEdges(decl.substr(separator + 2));
-            }
-            if (!first)
-            {
-                signature += ", ";
-            }
-            signature += decl;
-            first = false;
-        }
-        return signature + ")";
+        params = params.substr(0, close);
     }
-}  // namespace
+
+    bool first = true;
+    std::size_t start = 0;
+    int depth = 0;
+    for (std::size_t index = 0; index <= params.size(); ++index)
+    {
+        if (index < params.size())
+        {
+            const char character = params[index];
+            if (character == '{' || character == '(' || character == '[')
+            {
+                ++depth;
+            }
+            else if (character == '}' || character == ')' || character == ']')
+            {
+                --depth;
+            }
+            if (character != ',' || depth != 0)
+            {
+                continue;
+            }
+        }
+
+        std::string decl = TrimEdges(params.substr(start, index - start));
+        start = index + 1;
+        const std::size_t separator = decl.find("::");
+        if (separator != std::string::npos)
+        {
+            decl = TrimEdges(decl.substr(separator + 2));
+        }
+        if (!first)
+        {
+            signature += ", ";
+        }
+        signature += decl;
+        first = false;
+    }
+    return signature + ")";
+}
 
 VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& directory)
 {
@@ -2367,7 +2389,7 @@ VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& d
     else
     {
         std::error_code error_code;
-        fs::remove(script_path, error_code);
+        std::ignore = fs::remove(script_path, error_code);
     }
 
     return result;

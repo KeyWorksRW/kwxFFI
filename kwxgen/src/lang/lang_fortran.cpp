@@ -4604,7 +4604,7 @@ struct FortranUiResolution
             return FortranUiResolution { .procedure = &procedure_iter->second, .owner = owner };
         }
     }
-    return {};
+    return FortranUiResolution {};
 }
 
 // Dummy arguments of an emitted wrapper procedure, read back from its own text.  Every dummy
@@ -4840,7 +4840,7 @@ struct FortranUiResolution
         }
         return callable;
     }
-    return {};
+    return UiCallable {};
 }
 
 [[nodiscard]] static UiCallable FortranUiConstructorCallable(const ParsedFFI& ffi_data,
@@ -4850,13 +4850,13 @@ struct FortranUiResolution
     const FunctionDecl* const func = UiFindConstructor(ffi_data, class_name);
     if (func == nullptr)
     {
-        return {};
+        return UiCallable {};
     }
     const FortranUiResolution resolution =
         FindFortranUiProcedure(index, ffi_data, class_name, *func);
     if (resolution.procedure == nullptr)
     {
-        return {};
+        return UiCallable {};
     }
 
     UiCallable callable {};
@@ -4908,7 +4908,7 @@ struct FortranUiResolution
         descriptor.classes.find(class_name);
     if (class_iter == descriptor.classes.end())
     {
-        return {};
+        return UiCallable {};
     }
     const std::map<std::string, UiCallable>::const_iterator role_iter =
         class_iter->second.roles.find(role);
@@ -5378,7 +5378,7 @@ std::vector<std::string> FortranEmitter::VerifyUiDescriptor(const UiDescriptor& 
             {
                 continue;
             }
-            std::ifstream input(entry.path(), std::ios::binary);
+            const std::ifstream input(entry.path(), std::ios::binary);
             if (!input.is_open())
             {
                 continue;

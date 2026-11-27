@@ -33,6 +33,7 @@ private:
     static void GenerateXpmFile(const std::filesystem::path& out_dir);
     static void GenerateTypesFile(const std::filesystem::path& out_dir);
     static void GenerateEventFile(const std::filesystem::path& out_dir);
+    static void GenerateModalHookFile(const std::filesystem::path& out_dir);
     static void GenerateConstants(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,
                                   SurfaceRecorder* recorder);
     static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,

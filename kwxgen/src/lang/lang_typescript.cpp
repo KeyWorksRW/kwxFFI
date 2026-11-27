@@ -3007,7 +3007,7 @@ struct TsUiNameContext
         const FunctionDecl* const func = UiFindMethod(*context.ffi, class_name, "Delete");
         if (func == nullptr || !IsTrueDestructor(*func))
         {
-            return {};
+            return UiCallable {};
         }
         UiCallable callable;
         callable.symbol = "Delete";
@@ -3051,7 +3051,7 @@ struct TsUiNameContext
     {
         reason_out = "no_naming";
     }
-    return {};
+    return UiCallable {};
 }
 
 static void MarkTsUiUnavailable(UiCallable& callable, std::string_view reason)
@@ -3311,7 +3311,7 @@ UiDescriptor TypeScriptEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) c
             descriptor.classes.find(class_name);
         if (iter == descriptor.classes.end())
         {
-            return {};
+            return UiCallable {};
         }
         const std::map<std::string, UiCallable>::const_iterator role_iter =
             iter->second.roles.find(role);
@@ -3532,49 +3532,49 @@ static void CollectTsDeclarations(const std::string& source, TsDeclarationAritie
 static void CollectTsUiCallables(const UiDescriptor& descriptor,
                                  std::vector<std::pair<std::string, const UiCallable*>>& out)
 {
-    const auto add = [&out](const std::string& label, const UiCallable& callable)
+    const auto add_callable = [&out](const std::string& label, const UiCallable& callable)
     {
         out.emplace_back(label, &callable);
     };
 
     for (const auto& [class_name, class_info]: descriptor.classes)
     {
-        add(class_name + ".ctor", class_info.ctor);
+        add_callable(class_name + ".ctor", class_info.ctor);
         for (const auto& [role, callable]: class_info.roles)
         {
-            add(class_name + "." + role, callable);
+            add_callable(class_name + "." + role, callable);
         }
     }
 
     const UiSizerOps& sizer_ops = descriptor.sizers.wx_box_sizer;
-    add("sizers.wxBoxSizer.ctor", sizer_ops.ctor);
-    add("sizers.wxBoxSizer.add_window", sizer_ops.add_window);
-    add("sizers.wxBoxSizer.add_sizer", sizer_ops.add_sizer);
-    add("sizers.wxBoxSizer.add_spacer", sizer_ops.add_spacer);
+    add_callable("sizers.wxBoxSizer.ctor", sizer_ops.ctor);
+    add_callable("sizers.wxBoxSizer.add_window", sizer_ops.add_window);
+    add_callable("sizers.wxBoxSizer.add_sizer", sizer_ops.add_sizer);
+    add_callable("sizers.wxBoxSizer.add_spacer", sizer_ops.add_spacer);
 
     const UiFlags& flags = descriptor.sizers.flags;
-    add("sizers.flags.ctor", flags.ctor);
-    add("sizers.flags.proportion", flags.proportion);
-    add("sizers.flags.expand", flags.expand);
-    add("sizers.flags.border", flags.border);
-    add("sizers.flags.left", flags.left);
-    add("sizers.flags.right", flags.right);
-    add("sizers.flags.top", flags.top);
-    add("sizers.flags.bottom", flags.bottom);
-    add("sizers.flags.align_h", flags.align_h);
-    add("sizers.flags.align_v", flags.align_v);
+    add_callable("sizers.flags.ctor", flags.ctor);
+    add_callable("sizers.flags.proportion", flags.proportion);
+    add_callable("sizers.flags.expand", flags.expand);
+    add_callable("sizers.flags.border", flags.border);
+    add_callable("sizers.flags.left", flags.left);
+    add_callable("sizers.flags.right", flags.right);
+    add_callable("sizers.flags.top", flags.top);
+    add_callable("sizers.flags.bottom", flags.bottom);
+    add_callable("sizers.flags.align_h", flags.align_h);
+    add_callable("sizers.flags.align_v", flags.align_v);
 
-    add("events.bind", descriptor.events.bind);
-    add("events.bind_id", descriptor.events.bind_id);
-    add("bitmap.from_base64", descriptor.bitmap.from_base64);
-    add("bitmap.get_bitmap", descriptor.bitmap.get_bitmap);
-    add("bitmap.delete", descriptor.bitmap.delete_fn);
-    add("font.create", descriptor.font.create);
-    add("font.delete", descriptor.font.delete_fn);
-    add("std_buttons.create", descriptor.std_buttons.create);
-    add("std_buttons.add_button", descriptor.std_buttons.add_button);
-    add("std_buttons.realize", descriptor.std_buttons.realize);
-    add("app.set_top_window", descriptor.app.set_top_window);
+    add_callable("events.bind", descriptor.events.bind);
+    add_callable("events.bind_id", descriptor.events.bind_id);
+    add_callable("bitmap.from_base64", descriptor.bitmap.from_base64);
+    add_callable("bitmap.get_bitmap", descriptor.bitmap.get_bitmap);
+    add_callable("bitmap.delete", descriptor.bitmap.delete_fn);
+    add_callable("font.create", descriptor.font.create);
+    add_callable("font.delete", descriptor.font.delete_fn);
+    add_callable("std_buttons.create", descriptor.std_buttons.create);
+    add_callable("std_buttons.add_button", descriptor.std_buttons.add_button);
+    add_callable("std_buttons.realize", descriptor.std_buttons.realize);
+    add_callable("app.set_top_window", descriptor.app.set_top_window);
 }
 
 std::vector<std::string> TypeScriptEmitter::VerifyUiDescriptor(const UiDescriptor& descriptor,
@@ -3605,7 +3605,7 @@ std::vector<std::string> TypeScriptEmitter::VerifyUiDescriptor(const UiDescripto
             {
                 continue;
             }
-            std::ifstream input(entry.path(), std::ios::binary);
+            const std::ifstream input(entry.path(), std::ios::binary);
             if (!input.is_open())
             {
                 continue;

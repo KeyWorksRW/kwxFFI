@@ -1049,6 +1049,33 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
            wrapped_classes.contains(func_decl.return_arg);
 }
 
+// True when a TClass(wxString) return can be NULL, so the Go wrapper must report "not found"
+// instead of handing the pointer to WxStringToGoAndFree.  wxGetEnvValue() returns NULL when the
+// variable is unset (src/wx_utils.cpp), and an environment variable may legally hold the empty
+// string, so a plain string cannot carry the "not found" state -- the wrapper returns
+// (value, ok) instead.  Every other TClass(wxString) return documents the empty string as its
+// absent value, so the NULL guard in cgo_WxStringToGoAndFree is enough for those.
+// Extend this list only for an export whose NULL result differs from an empty value.
+[[nodiscard]] static bool IsNullableWxStringReturn(const FunctionDecl& func_decl)
+{
+    static constexpr std::string_view NULLABLE_WXSTRING_EXPORTS[] = { "wxGetEnvValue" };
+    if (func_decl.return_macro != "TClass" || func_decl.return_arg != "wxString")
+    {
+        return false;
+    }
+    // Free functions parsed from the constants header leave c_func_name empty, so the symbol
+    // has to come from CFuncName rather than read straight out of c_func_name.
+    const std::string c_name = CFuncName(func_decl);
+    for (const std::string_view name: NULLABLE_WXSTRING_EXPORTS)
+    {
+        if (c_name == name)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Get Go return type string for a function declaration.
 static std::string GoReturnType(const FunctionDecl& func_decl, const std::string& go_class_name,
                                 const std::unordered_set<std::string>& wrapped_classes)
@@ -1062,6 +1089,12 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
     if (func_decl.return_type == "void" || func_decl.return_type.empty())
     {
         return "";
+    }
+
+    // TClass(wxString) that can be NULL → (value, ok), so "not found" survives the trip.
+    if (IsNullableWxStringReturn(func_decl))
+    {
+        return "(string, bool)";
     }
 
     // TClass(wxString) → string
@@ -1773,6 +1806,16 @@ static void EmitMethod(std::ostream& output, const ClassInfo& /*class_info*/,
         // void return
         output << "\t" << glue_call << "\n";
     }
+    else if (IsNullableWxStringReturn(func_decl))
+    {
+        // The C wrapper hands back NULL for its "not found" state, so report that instead of
+        // dereferencing the pointer in WxStringToGoAndFree.
+        output << "\tretPtr := " << glue_call << "\n";
+        output << "\tif retPtr == nil {\n";
+        output << "\t\treturn \"\", false\n";
+        output << "\t}\n";
+        output << "\treturn WxStringToGoAndFree(retPtr), true\n";
+    }
     else if (go_ret_type == "string")
     {
         // The glue returns unsafe.Pointer: a wxString* for a TClass(wxString) return, a
@@ -1911,6 +1954,16 @@ static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl
     if (go_ret_type.empty())
     {
         output << "\t" << glue_call << "\n";
+    }
+    else if (IsNullableWxStringReturn(func_decl))
+    {
+        // The C wrapper hands back NULL for its "not found" state, so report that instead of
+        // dereferencing the pointer in WxStringToGoAndFree.
+        output << "\tretPtr := " << glue_call << "\n";
+        output << "\tif retPtr == nil {\n";
+        output << "\t\treturn \"\", false\n";
+        output << "\t}\n";
+        output << "\treturn WxStringToGoAndFree(retPtr), true\n";
     }
     else if (go_ret_type == "string")
     {
@@ -2599,7 +2652,7 @@ constexpr std::string_view kGoEventHandlerType = "EventHandler";
             return GoUiCallable(*func, class_name);
         }
     }
-    return {};
+    return UiCallable {};
 }
 
 static void MarkUiUnavailable(UiCallable& callable, std::string_view reason)
@@ -2626,7 +2679,7 @@ static void MarkUiUnavailable(UiCallable& callable, std::string_view reason)
     const std::map<std::string, UiClass>::const_iterator iter = descriptor.classes.find(class_name);
     if (iter == descriptor.classes.end())
     {
-        return {};
+        return UiCallable {};
     }
     const std::map<std::string, UiCallable>::const_iterator role_iter =
         iter->second.roles.find(role);
@@ -2759,7 +2812,7 @@ UiDescriptor GoEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
                 {
                     continue;
                 }
-                UiCallable callable = GoUiRoleCallable(parsed_ffi, class_name, role);
+                const UiCallable callable = GoUiRoleCallable(parsed_ffi, class_name, role);
                 if (callable.symbol.empty())
                 {
                     descriptor.unsupported.push_back(UiUnsupported {
@@ -3134,7 +3187,7 @@ std::vector<std::string> GoEmitter::VerifyUiDescriptor(const UiDescriptor& descr
             {
                 continue;
             }
-            std::ifstream input(entry.path(), std::ios::binary);
+            const std::ifstream input(entry.path(), std::ios::binary);
             if (!input.is_open())
             {
                 continue;
@@ -3200,6 +3253,7 @@ void GoEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& out_dir)
     GenerateEventTypes(parsed_ffi, out_dir);
     GenerateKeys(parsed_ffi, out_dir, surface_recorder());
     GenerateFreeFunctions(parsed_ffi, out_dir, surface_recorder());
+    GenerateModalHookFile(out_dir);
     const size_t class_file_count = GenerateClassFiles(parsed_ffi, out_dir, surface_recorder());
 
     std::println(stderr, "Go: checked {:L} files in {}", kFixedFileCount + class_file_count,
@@ -3650,6 +3704,164 @@ func (o *EvtHandler) UnbindIdRange(evtType int, first int, last int) {
     writer << kEventSurface;
 }
 
+// -------------------------------------------------------------------------
+// modalhook.go — Go closures for the wxModalDialogHook Enter/Exit overrides
+// -------------------------------------------------------------------------
+// The kwxModalDialogHook subclass forwards Enter and Exit to the function pointers
+// installed by kwxModalDialogHook_SetOnEnter/SetOnExit (src/kwx_hooks.cpp:1248-1278),
+// and cgo cannot turn a Go closure into a C function pointer.  This file adds the
+// bridge wx/event.go already uses for events:
+//   * NewModalDialogHook stashes a cgo.Handle in the hook's opaque object pointer —
+//     the pObject Enter/Exit receive — so each dispatcher recovers the Go closures,
+//   * the function pointers come from the C preamble, so Go never forms one.
+// It is a separate file because a //export dispatcher needs a cgo preamble, and the
+// class file (kwxmodaldialoghook_gen.go) is pure Go.
+constexpr std::string_view kModalHookSurface = R"GO(package wx
+
+/*
+#include <stdint.h>
+
+// Forward-declare the Go-exported dispatchers with matching export attributes so
+// CGo's generated redeclaration in _cgo_export.h is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) int kwxGoDispatchModalDialogHookEnter(void *state, void *dialog);
+extern __declspec(dllexport) void kwxGoDispatchModalDialogHookExit(void *state, void *dialog);
+#else
+extern int kwxGoDispatchModalDialogHookEnter(void *state, void *dialog) __attribute__((visibility("default")));
+extern void kwxGoDispatchModalDialogHookExit(void *state, void *dialog) __attribute__((visibility("default")));
+#endif
+
+// C-level trampolines returning the address of a dispatcher as a void * the hook
+// setters accept; Go itself never forms a C function pointer.
+static void *kwxGoModalDialogHookEnterPointer(void) {
+    return (void *) kwxGoDispatchModalDialogHookEnter;
+}
+
+static void *kwxGoModalDialogHookExitPointer(void) {
+    return (void *) kwxGoDispatchModalDialogHookExit;
+}
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"sync"
+	"unsafe"
+)
+
+// ModalDialogEnterHandler runs when a modal dialog is about to be shown: the Go
+// equivalent of overriding wxModalDialogHook::Enter. Return ID_NONE to let
+// wxWidgets show the dialog; any other id skips it and is returned from
+// ShowModal(). The *Dialog is borrowed and must not be deleted.
+type ModalDialogEnterHandler func(dialog *Dialog) int
+
+// ModalDialogExitHandler runs after a modal dialog has been dismissed: the Go
+// equivalent of overriding wxModalDialogHook::Exit. The *Dialog is borrowed.
+type ModalDialogExitHandler func(dialog *Dialog)
+
+// modalDialogHookState is what the C dispatchers recover from the hook's opaque
+// object pointer: the caller's two Go handlers.
+type modalDialogHookState struct {
+	enter ModalDialogEnterHandler
+	exit  ModalDialogExitHandler
+}
+
+// modalDialogHookStates maps a hook's native pointer to the cgo handle holding its
+// modalDialogHookState. ReleaseModalDialogHook deletes the entry.
+var modalDialogHookStates sync.Map
+
+// NewModalDialogHook creates a modal dialog hook whose Enter and Exit run the Go
+// handlers; either handler may be nil. The hook is not registered yet: call
+// Register to install it, Unregister to remove it, then ReleaseModalDialogHook to
+// free it.
+func NewModalDialogHook(enter ModalDialogEnterHandler, exit ModalDialogExitHandler) *KwxModalDialogHook {
+	handle := cgo.NewHandle(&modalDialogHookState{enter: enter, exit: exit})
+	ptr := cgo_kwxModalDialogHook_Create(unsafe.Pointer(uintptr(handle)))
+	if ptr == nil {
+		handle.Delete()
+		return nil
+	}
+	hook := &KwxModalDialogHook{}
+	hook.SetPtr(ptr)
+	modalDialogHookStates.Store(ptr, handle)
+	// The C setters take a function pointer, so the dispatchers are installed once
+	// here; SetEnterHandler/SetExitHandler only replace the Go state.
+	cgo_kwxModalDialogHook_SetOnEnter(ptr, C.kwxGoModalDialogHookEnterPointer())
+	cgo_kwxModalDialogHook_SetOnExit(ptr, C.kwxGoModalDialogHookExitPointer())
+	return hook
+}
+
+// SetEnterHandler replaces the Enter handler: the Go equivalent of
+// kwxModalDialogHook_SetOnEnter, which stores a raw C function pointer. Install it
+// before Register, because the hook can call it on the thread showing the dialog.
+// It is a no-op on a hook that did not come from NewModalDialogHook.
+func (o *KwxModalDialogHook) SetEnterHandler(fn ModalDialogEnterHandler) {
+	if value, ok := modalDialogHookStates.Load(o.Ptr()); ok {
+		value.(cgo.Handle).Value().(*modalDialogHookState).enter = fn
+	}
+}
+
+// SetExitHandler replaces the Exit handler: the Go equivalent of
+// kwxModalDialogHook_SetOnExit. Same rules as SetEnterHandler.
+func (o *KwxModalDialogHook) SetExitHandler(fn ModalDialogExitHandler) {
+	if value, ok := modalDialogHookStates.Load(o.Ptr()); ok {
+		value.(cgo.Handle).Value().(*modalDialogHookState).exit = fn
+	}
+}
+
+// ReleaseModalDialogHook clears the hook's callbacks, drops its Go state and
+// deletes the native hook. Call it after Unregister. It is a no-op for a borrowed
+// wrapper, whose Delete does nothing either.
+func ReleaseModalDialogHook(hook *KwxModalDialogHook) {
+	if hook == nil {
+		return
+	}
+	if value, ok := modalDialogHookStates.LoadAndDelete(hook.Ptr()); ok {
+		value.(cgo.Handle).Delete()
+	}
+	cgo_kwxModalDialogHook_SetOnEnter(hook.Ptr(), nil)
+	cgo_kwxModalDialogHook_SetOnExit(hook.Ptr(), nil)
+	hook.Delete()
+}
+
+//export kwxGoDispatchModalDialogHookEnter
+func kwxGoDispatchModalDialogHookEnter(state unsafe.Pointer, dialog unsafe.Pointer) C.int {
+	if state == nil {
+		return C.int(ID_NONE)
+	}
+	registration, ok := cgo.Handle(uintptr(state)).Value().(*modalDialogHookState)
+	if !ok || registration.enter == nil {
+		return C.int(ID_NONE)
+	}
+	return C.int(registration.enter(DialogFromPtr(dialog)))
+}
+
+//export kwxGoDispatchModalDialogHookExit
+func kwxGoDispatchModalDialogHookExit(state unsafe.Pointer, dialog unsafe.Pointer) {
+	if state == nil {
+		return
+	}
+	registration, ok := cgo.Handle(uintptr(state)).Value().(*modalDialogHookState)
+	if !ok || registration.exit == nil {
+		return
+	}
+	registration.exit(DialogFromPtr(dialog))
+}
+)GO";
+
+void GoEmitter::GenerateModalHookFile(const fs::path& out_dir)
+{
+    const fs::path path = out_dir / "modalhook.go";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
+        return;
+    }
+
+    WriteGeneratedHeader(writer);
+    writer << kModalHookSurface;
+}
+
 VerifyResult GoEmitter::Verify(const ParsedFFI& /* parsed_ffi */, const fs::path& /* directory */)
 {
     VerifyResult result;
@@ -3747,6 +3959,7 @@ void GoEmitter::GenerateHelpers(const fs::path& out_dir)
               "Go\n";
     writer << "// string, then frees the wxString. The pointer must not be used after this "
               "call.\n";
+    writer << "// A NULL pointer is a wrapper's absent result and yields the empty string.\n";
     writer << "func WxStringToGoAndFree(ptr unsafe.Pointer) string {\n";
     writer << "\treturn cgo_WxStringToGoAndFree(ptr)\n";
     writer << "}\n";
@@ -4064,7 +4277,8 @@ void GoEmitter::GenerateEvents(const ParsedFFI& parsed_ffi, const fs::path& out_
     std::string current = class_name;
     while (visited.insert(current).second)
     {
-        const auto iter = parent_map.find(current);
+        const std::unordered_map<std::string, std::string>::const_iterator iter =
+            parent_map.find(current);
         if (iter == parent_map.end())
         {
             return false;
@@ -4318,6 +4532,691 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
     return file_count;
 }
 
+// -------------------------------------------------------------------------
+// wxDebugReportUpload server-reply hook
+// -------------------------------------------------------------------------
+// The wxDebugReportUpload OnServerReply override is reachable only through
+// kwxDebugReportUpload_SetOnOnServerReply(self, void* pFunction), which stores a C
+// function pointer.  cgo cannot convert a Go closure to one, and an //export shim in the
+// sample would defeat the binding, so the raw setter is replaced by a registration that
+// takes a plain Go closure:
+//   * the C function pointer is a package-level //export dispatcher (declared in this
+//     class file's cgo preamble, which is why the file has a preamble at all),
+//   * the caller's closure and its native instance live in a cgo.Handle that is stashed in
+//     the hook's opaque object pointer at construction time, so the dispatcher can find
+//     them from the (state, reply) it receives.
+// That is the same cgo.Handle + //export dispatch wx/event.go uses for event handlers.
+constexpr std::string_view kServerReplyHookClass = "kwxDebugReportUpload";
+
+[[nodiscard]] static bool IsServerReplyHookSetter(const FunctionDecl& func)
+{
+    return func.class_name == kServerReplyHookClass && func.method_name == "SetOnOnServerReply";
+}
+
+// cgo preamble + imports for the class file that carries the dispatcher.
+constexpr std::string_view kServerReplyHookPreamble = R"GO(/*
+// Forward-declare the Go-exported dispatcher with the matching export attributes so CGo's
+// generated redeclaration in _cgo_export.h is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void kwxGoDispatchDebugReportUploadServerReply(void *state, void *reply);
+#else
+extern void __attribute__((visibility("default"))) kwxGoDispatchDebugReportUploadServerReply(void *state, void *reply);
+#endif
+
+// Address of the dispatcher as a C function pointer for the hook setter; Go itself never
+// forms a C function pointer.
+static void *kwxGoServerReplyDispatchPointer(void)
+{
+    return (void *) kwxGoDispatchDebugReportUploadServerReply;
+}
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"sync"
+	"unsafe"
+)
+
+)GO";
+
+// Emit the closure registration that replaces the raw function-pointer setter, plus the
+// constructor that creates the hook subclass so its opaque object pointer can carry the
+// cgo.Handle the dispatcher recovers.
+static void EmitServerReplyHookRegistration(std::ostream& output, const std::string& go_class_name,
+                                            SurfaceRecorder* recorder)
+{
+    const std::string ctor_name = GoConstructorName(go_class_name, "Create");
+
+    output << "// ServerReplyHandler receives the lines the server returned for an uploaded\n";
+    output << "// report and reports whether the upload succeeded. Returning false fails the\n";
+    output << "// upload, exactly as returning false from a wxDebugReportUpload::OnServerReply\n";
+    output << "// override does.\n";
+    output << "type ServerReplyHandler func(reply []string) bool\n\n";
+
+    output << "// serverReplyState is what the C hook dispatcher recovers from the upload's\n";
+    output << "// opaque hook object pointer: the caller's closure and its native instance.\n";
+    output << "type serverReplyState struct {\n";
+    output << "\thandler  ServerReplyHandler\n";
+    output << "\tinstance unsafe.Pointer\n";
+    output << "}\n\n";
+
+    output << "// serverReplyHandles maps an upload's native pointer to the cgo handle whose\n";
+    output << "// value is its serverReplyState. Delete drops both.\n";
+    output << "var serverReplyHandles sync.Map\n\n";
+
+    output << "// " << ctor_name << " creates the upload through the " << kServerReplyHookClass
+           << "\n";
+    output << "// subclass, the only object that carries the OnServerReply hook. The hook's\n";
+    output << "// opaque object pointer holds a cgo.Handle, so this constructor takes no pObject\n";
+    output << "// argument.\n";
+    output << "func " << ctor_name << "(url string, input string, action string) *" << go_class_name
+           << " {\n";
+    output << "\tstate := &serverReplyState{}\n";
+    output << "\thandle := cgo.NewHandle(state)\n";
+    output << "\twxUrl := NewWxString(url)\n";
+    output << "\tdefer wxUrl.Free()\n";
+    output << "\twxInput := NewWxString(input)\n";
+    output << "\tdefer wxInput.Free()\n";
+    output << "\twxAction := NewWxString(action)\n";
+    output << "\tdefer wxAction.Free()\n";
+    output << "\tptr := cgo_" << kServerReplyHookClass
+           << "_Create(unsafe.Pointer(uintptr(handle)), wxUrl.Ptr(), wxInput.Ptr(), "
+              "wxAction.Ptr())\n";
+    output << "\tif ptr == nil {\n";
+    output << "\t\thandle.Delete()\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tstate.instance = ptr\n";
+    output << "\tserverReplyHandles.Store(ptr, handle)\n";
+    output << "\tobj := &" << go_class_name << "{}\n";
+    output << "\tobj.SetPtr(ptr)\n";
+    output << "\treturn obj\n";
+    output << "}\n\n";
+
+    output << "// SetOnServerReply installs fn as this upload's OnServerReply callback. fn runs\n";
+    output << "// on the thread that finished the upload and receives the server's reply lines.\n";
+    output << "// It is a no-op on a wrapper that did not come from " << ctor_name << ".\n";
+    output << "func (" << kReceiverVar << " *" << go_class_name
+           << ") SetOnServerReply(fn ServerReplyHandler) {\n";
+    output << "\tvalue, ok := serverReplyHandles.Load(" << kReceiverVar << ".Ptr())\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tvalue.(cgo.Handle).Value().(*serverReplyState).handler = fn\n";
+    output << "\tcgo_" << kServerReplyHookClass << "_SetOnOnServerReply(" << kReceiverVar
+           << ".Ptr(), C.kwxGoServerReplyDispatchPointer())\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchDebugReportUploadServerReply\n";
+    output << "func kwxGoDispatchDebugReportUploadServerReply(state unsafe.Pointer, reply "
+              "unsafe.Pointer) {\n";
+    output << "\tif state == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*serverReplyState)\n";
+    output << "\tif !ok || registration.handler == nil || reply == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tcount := cgo_wxArrayString_GetCount(reply)\n";
+    output << "\tlines := make([]string, 0, count)\n";
+    output << "\tfor index := 0; index < count; index++ {\n";
+    output << "\t\tlines = append(lines, WxStringToGoAndFree(cgo_wxArrayString_Item(reply, "
+              "index)))\n";
+    output << "\t}\n";
+    output << "\tif !registration.handler(lines) {\n";
+    output << "\t\tcgo_" << kServerReplyHookClass
+           << "_SetOnServerReplyResult(registration.instance, false)\n";
+    output << "\t}\n";
+    output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod ctor_record;
+        ctor_record.name = ctor_name;
+        ctor_record.kind = "function";
+        ctor_record.params = { "url string", "input string", "action string" };
+        ctor_record.ret = "*" + go_class_name;
+        ctor_record.anchor = "func " + ctor_name + "(";
+        ctor_record.owned = true;
+        recorder->AddCtor(go_class_name, std::move(ctor_record));
+
+        SurfaceMethod hook_record;
+        hook_record.name = "SetOnServerReply";
+        hook_record.cpp = "SetOnOnServerReply";
+        hook_record.params = { "fn ServerReplyHandler" };
+        hook_record.ret = "void";
+        hook_record.anchor =
+            "func (" + std::string(kReceiverVar) + " *" + go_class_name + ") SetOnServerReply(";
+        hook_record.failure = "none";
+        hook_record.notes.emplace_back(
+            "Go closure registration; the C hook dispatcher passes the reply lines");
+        recorder->AddMethod(go_class_name, std::move(hook_record));
+    }
+}
+
+// -------------------------------------------------------------------------
+// wxFileDialogCustomizeHook hook callbacks
+// -------------------------------------------------------------------------
+// wxFileDialogCustomizeHook_Create() takes three raw C function pointers, which cgo cannot
+// form from a Go closure.  The class is emitted the same way as the wxDebugReportUpload
+// hook above: one //export dispatcher per virtual override, declared in this class file's
+// cgo preamble, plus a cgo.Handle stashed in the hook's opaque object pointer so each
+// dispatcher recovers the caller's Go callbacks.
+constexpr std::string_view kFileDialogCustomizeHookClass = "wxFileDialogCustomizeHook";
+
+// cgo preamble + imports for the class file that carries the three dispatchers.
+constexpr std::string_view kFileDialogCustomizeHookPreamble = R"GO(/*
+// Forward-declare the Go-exported dispatchers with the matching export attributes so CGo's
+// generated redeclaration in _cgo_export.h is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void kwxGoDispatchFileDialogCustomizeAdd(void *state, void *customizer);
+extern __declspec(dllexport) void kwxGoDispatchFileDialogCustomizeUpdate(void *state);
+extern __declspec(dllexport) void kwxGoDispatchFileDialogCustomizeTransfer(void *state);
+#else
+extern void __attribute__((visibility("default"))) kwxGoDispatchFileDialogCustomizeAdd(void *state, void *customizer);
+extern void __attribute__((visibility("default"))) kwxGoDispatchFileDialogCustomizeUpdate(void *state);
+extern void __attribute__((visibility("default"))) kwxGoDispatchFileDialogCustomizeTransfer(void *state);
+#endif
+
+// Addresses of the dispatchers as the C function pointers wxFileDialogCustomizeHook_Create()
+// expects; Go itself never forms a C function pointer.
+static void *kwxGoFileDialogCustomizeAddPointer(void)
+{
+    return (void *) kwxGoDispatchFileDialogCustomizeAdd;
+}
+
+static void *kwxGoFileDialogCustomizeUpdatePointer(void)
+{
+    return (void *) kwxGoDispatchFileDialogCustomizeUpdate;
+}
+
+static void *kwxGoFileDialogCustomizeTransferPointer(void)
+{
+    return (void *) kwxGoDispatchFileDialogCustomizeTransfer;
+}
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"sync"
+	"unsafe"
+)
+
+)GO";
+
+// Emit the Go-callable hook: the callback types, the handle table, the constructor that
+// installs them through wxFileDialogCustomizeHook_Create(), and the three //export
+// dispatchers that forward each override to the Go callbacks it recovered.
+static void EmitFileDialogCustomizeHookRegistration(std::ostream& output,
+                                                    const std::string& go_class_name,
+                                                    SurfaceRecorder* recorder)
+{
+    const std::string ctor_name = GoConstructorName(go_class_name, "Create");
+
+    output << "// FileDialogCustomizeAddHandler adds the hook's controls to the dialog. The\n";
+    output << "// customizer, and every control it returns, is only valid for the duration of\n";
+    output << "// the call, so keep the control pointers and never the customizer.\n";
+    output << "type FileDialogCustomizeAddHandler func(customizer *FileDialogCustomize)\n\n";
+
+    output << "// FileDialogCustomizeUpdateHandler is called when the dialog re-lays out the\n";
+    output << "// custom controls and, on accept, when their data has to be read back.\n";
+    output << "type FileDialogCustomizeUpdateHandler func()\n\n";
+
+    output << "// fileDialogCustomizeHookState is what a dispatcher recovers from the hook's\n";
+    output << "// opaque object pointer: the caller's Go callbacks.\n";
+    output << "type fileDialogCustomizeHookState struct {\n";
+    output << "\taddControls    FileDialogCustomizeAddHandler\n";
+    output << "\tupdateControls FileDialogCustomizeUpdateHandler\n";
+    output << "\ttransferData   FileDialogCustomizeUpdateHandler\n";
+    output << "}\n\n";
+
+    output << "// fileDialogCustomizeHookHandles maps a hook's native pointer to the cgo handle\n";
+    output << "// whose value is its fileDialogCustomizeHookState. Delete drops both.\n";
+    output << "var fileDialogCustomizeHookHandles sync.Map\n\n";
+
+    output << "// " << ctor_name
+           << " creates a hook that calls the given Go functions: addControls\n";
+    output << "// when the dialog asks the hook to add its controls, updateControls when it\n";
+    output << "// re-lays them out, and transferData when the dialog is accepted. A nil function\n";
+    output
+        << "// is skipped. Pass the hook to SetCustomizeHook; Delete() releases the native hook\n";
+    output << "// and this registration.\n";
+    output << "func " << ctor_name
+           << "(addControls FileDialogCustomizeAddHandler, updateControls "
+              "FileDialogCustomizeUpdateHandler, transferData "
+              "FileDialogCustomizeUpdateHandler) *"
+           << go_class_name << " {\n";
+    output << "\tstate := &fileDialogCustomizeHookState{addControls: addControls, "
+              "updateControls: updateControls, transferData: transferData}\n";
+    output << "\thandle := cgo.NewHandle(state)\n";
+    output << "\tptr := cgo_" << kFileDialogCustomizeHookClass
+           << "_Create(unsafe.Pointer(uintptr(handle)), "
+              "C.kwxGoFileDialogCustomizeAddPointer(), "
+              "C.kwxGoFileDialogCustomizeUpdatePointer(), "
+              "C.kwxGoFileDialogCustomizeTransferPointer())\n";
+    output << "\tif ptr == nil {\n";
+    output << "\t\thandle.Delete()\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tfileDialogCustomizeHookHandles.Store(ptr, handle)\n";
+    output << "\tobj := &" << go_class_name << "{}\n";
+    output << "\tobj.SetPtr(ptr)\n";
+    output << "\treturn obj\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchFileDialogCustomizeAdd\n";
+    output << "func kwxGoDispatchFileDialogCustomizeAdd(state unsafe.Pointer, customizer "
+              "unsafe.Pointer) {\n";
+    output << "\tif state == nil || customizer == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*"
+              "fileDialogCustomizeHookState)\n";
+    output << "\tif !ok || registration.addControls == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration.addControls(FileDialogCustomizeFromPtr(customizer))\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchFileDialogCustomizeUpdate\n";
+    output << "func kwxGoDispatchFileDialogCustomizeUpdate(state unsafe.Pointer) {\n";
+    output << "\tif state == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*"
+              "fileDialogCustomizeHookState)\n";
+    output << "\tif !ok || registration.updateControls == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration.updateControls()\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchFileDialogCustomizeTransfer\n";
+    output << "func kwxGoDispatchFileDialogCustomizeTransfer(state unsafe.Pointer) {\n";
+    output << "\tif state == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*"
+              "fileDialogCustomizeHookState)\n";
+    output << "\tif !ok || registration.transferData == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tregistration.transferData()\n";
+    output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod ctor_record;
+        ctor_record.name = ctor_name;
+        ctor_record.kind = "function";
+        ctor_record.params = { "addControls FileDialogCustomizeAddHandler",
+                               "updateControls FileDialogCustomizeUpdateHandler",
+                               "transferData FileDialogCustomizeUpdateHandler" };
+        ctor_record.ret = "*" + go_class_name;
+        ctor_record.anchor = "func " + ctor_name + "(";
+        ctor_record.owned = true;
+        recorder->AddCtor(go_class_name, std::move(ctor_record));
+    }
+}
+
+// -------------------------------------------------------------------------
+// wxFileDialog extra-control creator
+// -------------------------------------------------------------------------
+// wxFileDialog_SetExtraControlCreator(self, void* pFunction) stores a raw
+// kwxFileDialogExtraControlCallback (src/wx_filedialog.cpp) that builds and returns the extra
+// control, which cgo cannot form from a Go closure.  The raw setter is replaced by a closure
+// setter built on the same //export dispatcher mechanism as the hooks above.  That callback has
+// no state argument: the C wrapper passes the dialog it is building for as the callback's first
+// argument, and a throwaway parent window on MSW's measuring call.  The dispatcher therefore
+// looks the creator up by the dialog pointer it was registered for and falls back to the most
+// recent registration when that pointer names no dialog.
+constexpr std::string_view kFileDialogExtraControlClass = "wxFileDialog";
+
+// True for the raw setter whose parameter is a C function pointer.
+[[nodiscard]] static bool IsFileDialogExtraControlSetter(const FunctionDecl& func)
+{
+    return func.class_name == kFileDialogExtraControlClass &&
+           func.method_name == "SetExtraControlCreator";
+}
+
+// cgo preamble + imports for the class file that carries the dispatcher.
+constexpr std::string_view kFileDialogExtraControlPreamble = R"GO(/*
+// Forward-declare the Go-exported dispatcher with the matching export attributes so CGo's
+// generated redeclaration in _cgo_export.h is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void kwxGoDispatchFileDialogExtraControl(void *parent, void *arg1, void *arg2);
+#else
+extern void __attribute__((visibility("default"))) kwxGoDispatchFileDialogExtraControl(void *parent, void *arg1, void *arg2);
+#endif
+
+// Address of the dispatcher as the C function pointer wxFileDialog_SetExtraControlCreator()
+// stores; Go itself never forms a C function pointer.
+static void *kwxGoFileDialogExtraControlPointer(void)
+{
+    return (void *) kwxGoDispatchFileDialogExtraControl;
+}
+*/
+import "C"
+import (
+	"sync"
+	"unsafe"
+)
+
+)GO";
+
+// Emit the creator type, the per-dialog registration table, the closure setter and the
+// //export dispatcher its C function pointer resolves to.
+static void EmitFileDialogExtraControlCreator(std::ostream& output,
+                                              const std::string& go_class_name,
+                                              SurfaceRecorder* recorder)
+{
+    const std::string setter_name = "SetExtraControlCreator";
+
+    output << "// FileDialogExtraControlCreator builds the dialog's extra control panel. It\n";
+    output << "// receives the window the panel must be created in and must add the panel to\n";
+    output << "// it; the first child it adds becomes the dialog's extra control.\n";
+    output << "type FileDialogExtraControlCreator func(parent *Window) *Window\n\n";
+
+    output << "// fileDialogExtraControlCreators maps a dialog's native pointer to the creator\n";
+    output << "// registered for it. The nil key holds the most recent registration, because the\n";
+    output << "// MSW measuring call passes a throwaway parent that names no dialog.\n";
+    output << "var fileDialogExtraControlCreators sync.Map\n\n";
+
+    output << "// " << setter_name
+           << " installs creator as the dialog's old-style extra control.\n";
+    output << "// A nil creator clears the registration. The result reports whether the dialog\n";
+    output << "// supports extra controls.\n";
+    output << "func (" << kReceiverVar << " *" << go_class_name << ") " << setter_name
+           << "(creator FileDialogExtraControlCreator) bool {\n";
+    output << "\tif creator == nil {\n";
+    output << "\t\tfileDialogExtraControlCreators.Delete(" << kReceiverVar << ".Ptr())\n";
+    output << "\t\treturn false\n";
+    output << "\t}\n";
+    output << "\tfileDialogExtraControlCreators.Store(" << kReceiverVar << ".Ptr(), creator)\n";
+    output << "\tfileDialogExtraControlCreators.Store(unsafe.Pointer(nil), creator)\n";
+    output << "\tinstalled := cgo_" << kFileDialogExtraControlClass << "_" << setter_name << "("
+           << kReceiverVar << ".Ptr(), C.kwxGoFileDialogExtraControlPointer())\n";
+    output << "\tif !installed {\n";
+    output << "\t\tfileDialogExtraControlCreators.Delete(" << kReceiverVar << ".Ptr())\n";
+    output << "\t}\n";
+    output << "\treturn installed\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchFileDialogExtraControl\n";
+    output << "func kwxGoDispatchFileDialogExtraControl(parent unsafe.Pointer, arg1 "
+              "unsafe.Pointer, arg2 unsafe.Pointer) {\n";
+    output << "\tif parent == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tvalue, ok := fileDialogExtraControlCreators.Load(parent)\n";
+    output << "\tif ok {\n";
+    output << "\t\tfileDialogExtraControlCreators.Delete(parent)\n";
+    output << "\t}\n";
+    output << "\tif !ok {\n";
+    output << "\t\tvalue, ok = fileDialogExtraControlCreators.Load(unsafe.Pointer(nil))\n";
+    output << "\t\tif !ok {\n";
+    output << "\t\t\treturn\n";
+    output << "\t\t}\n";
+    output << "\t}\n";
+    output << "\tcreator, ok := value.(FileDialogExtraControlCreator)\n";
+    output << "\tif !ok || creator == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tcreator(WindowFromPtr(parent))\n";
+    output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod setter_record;
+        setter_record.name = setter_name;
+        setter_record.params = { "creator FileDialogExtraControlCreator" };
+        setter_record.ret = "bool";
+        setter_record.anchor =
+            "func (" + std::string(kReceiverVar) + " *" + go_class_name + ") " + setter_name + "(";
+        setter_record.failure = "none";
+        setter_record.notes.emplace_back(
+            "Go closure registration; the C wrapper builds the panel from the closure");
+        recorder->AddMethod(go_class_name, std::move(setter_record));
+    }
+}
+
+// -------------------------------------------------------------------------
+// kwxAddRemoveAdaptor action and predicate callbacks
+// -------------------------------------------------------------------------
+// kwxAddRemoveAdaptor overrides OnAdd, OnRemove, CanAdd and CanRemove, and the only
+// way to set those overrides is kwxAddRemoveAdaptor_SetOnAdd & siblings, which cast
+// their pointer argument to kwxAddRemoveVoidFn / kwxAddRemoveBoolFn
+// (kxFFI/include/kwx_helper_hooks.h).  cgo cannot turn a Go closure into a C function
+// pointer, so the four raw setters are replaced by closure setters built on the same
+// cgo.Handle + //export dispatcher mechanism as the two hooks above.  The C helper
+// passes its own opaque m_object pointer back as the first argument of every callback,
+// so the constructor seeds that pointer with a cgo.Handle.  CanAdd/CanRemove run on
+// every button-state refresh and return the bool the Go predicate decides.
+constexpr std::string_view kAddRemoveHookClass = "kwxAddRemoveAdaptor";
+
+// True for the four raw setters whose parameter is a C function pointer.
+[[nodiscard]] static bool IsAddRemoveHookSetter(const FunctionDecl& func)
+{
+    if (func.class_name != kAddRemoveHookClass)
+    {
+        return false;
+    }
+    return func.method_name == "SetOnAdd" || func.method_name == "SetOnRemove" ||
+           func.method_name == "SetOnCanAdd" || func.method_name == "SetOnCanRemove";
+}
+
+// cgo preamble + imports for the class file that carries the four dispatchers.
+constexpr std::string_view kAddRemoveHookPreamble = R"GO(/*
+// Forward-declare the Go-exported dispatchers with the matching export attributes so CGo's
+// generated redeclaration in _cgo_export.h is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void kwxGoDispatchAddRemoveOnAdd(void *state, void *arg1, void *arg2);
+extern __declspec(dllexport) void kwxGoDispatchAddRemoveOnRemove(void *state, void *arg1, void *arg2);
+extern __declspec(dllexport) int kwxGoDispatchAddRemoveCanAdd(void *state, void *arg1, void *arg2);
+extern __declspec(dllexport) int kwxGoDispatchAddRemoveCanRemove(void *state, void *arg1, void *arg2);
+#else
+extern void __attribute__((visibility("default"))) kwxGoDispatchAddRemoveOnAdd(void *state, void *arg1, void *arg2);
+extern void __attribute__((visibility("default"))) kwxGoDispatchAddRemoveOnRemove(void *state, void *arg1, void *arg2);
+extern int __attribute__((visibility("default"))) kwxGoDispatchAddRemoveCanAdd(void *state, void *arg1, void *arg2);
+extern int __attribute__((visibility("default"))) kwxGoDispatchAddRemoveCanRemove(void *state, void *arg1, void *arg2);
+#endif
+
+// Address of each dispatcher as the C function pointer its setter stores; Go itself never
+// forms a C function pointer.
+static void *kwxGoAddRemoveOnAddPointer(void)
+{
+    return (void *) kwxGoDispatchAddRemoveOnAdd;
+}
+
+static void *kwxGoAddRemoveOnRemovePointer(void)
+{
+    return (void *) kwxGoDispatchAddRemoveOnRemove;
+}
+
+static void *kwxGoAddRemoveCanAddPointer(void)
+{
+    return (void *) kwxGoDispatchAddRemoveCanAdd;
+}
+
+static void *kwxGoAddRemoveCanRemovePointer(void)
+{
+    return (void *) kwxGoDispatchAddRemoveCanRemove;
+}
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"sync"
+	"unsafe"
+)
+
+)GO";
+
+// Emit one closure setter plus the //export dispatcher its C function pointer resolves
+// to.  `returns_bool` selects the kwxAddRemoveBoolFn shape (CanAdd/CanRemove) instead of
+// the kwxAddRemoveVoidFn shape (OnAdd/OnRemove).
+static void EmitAddRemoveHookCallback(std::ostream& output, const std::string& go_class_name,
+                                      std::string_view method, std::string_view dispatcher,
+                                      std::string_view pointer_fn, std::string_view field,
+                                      std::string_view handler_type, std::string_view summary,
+                                      bool returns_bool)
+{
+    output << "// " << method << " installs fn as this adaptor's " << summary
+           << ". It is a no-op\n";
+    output << "// on an adaptor created with a non-nil opaque object pointer.\n";
+    output << "func (" << kReceiverVar << " *" << go_class_name << ") " << method << "(fn "
+           << handler_type << ") {\n";
+    output << "\tstate := " << kReceiverVar << ".hookState()\n";
+    output << "\tif state == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tstate." << field << " = fn\n";
+    output << "\tcgo_" << kAddRemoveHookClass << "_" << method << "(" << kReceiverVar
+           << ".Ptr(), C." << pointer_fn << "())\n";
+    output << "}\n\n";
+
+    output << "//export " << dispatcher << "\n";
+    output << "func " << dispatcher
+           << "(state unsafe.Pointer, arg1 unsafe.Pointer, arg2 unsafe.Pointer)";
+    output << (returns_bool ? " C.int {\n" : " {\n");
+    output << "\tif state == nil {\n";
+    output << (returns_bool ? "\t\treturn 0\n" : "\t\treturn\n");
+    output << "\t}\n";
+    output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*addRemoveHookState)\n";
+    output << "\tif !ok || registration." << field << " == nil {\n";
+    output << (returns_bool ? "\t\treturn 0\n" : "\t\treturn\n");
+    output << "\t}\n";
+    if (returns_bool)
+    {
+        output << "\tif registration." << field << "() {\n";
+        output << "\t\treturn 1\n";
+        output << "\t}\n";
+        output << "\treturn 0\n";
+    }
+    else
+    {
+        output << "\tregistration." << field << "()\n";
+    }
+    output << "}\n\n";
+}
+
+// Emit the callback types, the handle table, the constructor that seeds the subclass's
+// opaque object pointer with a cgo.Handle, the four closure setters and the four //export
+// dispatchers that forward each override to the Go callback it recovered.
+static void EmitAddRemoveHookRegistration(std::ostream& output, const std::string& go_class_name,
+                                          SurfaceRecorder* recorder)
+{
+    const std::string ctor_name = GoConstructorName(go_class_name, "Create");
+
+    output << "// AddRemoveAction is the adaptor's OnAdd or OnRemove action. It runs on the\n";
+    output << "// UI thread when the user presses the corresponding button.\n";
+    output << "type AddRemoveAction func()\n\n";
+
+    output << "// AddRemoveCan decides whether the adaptor's add or remove action is currently\n";
+    output << "// allowed. It runs on the UI thread every time the control refreshes the button\n";
+    output << "// state, so it must be cheap and must not modify the control.\n";
+    output << "type AddRemoveCan func() bool\n\n";
+
+    output << "// addRemoveHookState is what the C hook dispatchers recover from the adaptor's\n";
+    output << "// opaque object pointer: the caller's callbacks.\n";
+    output << "type addRemoveHookState struct {\n";
+    output << "\tonAdd     AddRemoveAction\n";
+    output << "\tonRemove  AddRemoveAction\n";
+    output << "\tcanAdd    AddRemoveCan\n";
+    output << "\tcanRemove AddRemoveCan\n";
+    output << "}\n\n";
+
+    output
+        << "// addRemoveHandles maps an adaptor's native pointer to the cgo handle whose value\n";
+    output << "// is its addRemoveHookState. Delete drops both.\n";
+    output << "var addRemoveHandles sync.Map\n\n";
+
+    output << "// " << ctor_name << " creates the adaptor through the " << kAddRemoveHookClass
+           << "\n";
+    output << "// subclass. A nil pObject seeds the subclass's opaque object pointer with a\n";
+    output << "// cgo.Handle so the OnAdd/OnRemove/CanAdd/CanRemove callbacks can reach Go; pass\n";
+    output << "// nil unless the C++ side expects an opaque pointer of its own.\n";
+    output << "func " << ctor_name << "(pObject unsafe.Pointer) *" << go_class_name << " {\n";
+    output << "\tvar handle cgo.Handle\n";
+    output << "\tif pObject == nil {\n";
+    output << "\t\thandle = cgo.NewHandle(&addRemoveHookState{})\n";
+    output << "\t\tpObject = unsafe.Pointer(uintptr(handle))\n";
+    output << "\t}\n";
+    output << "\tptr := cgo_" << kAddRemoveHookClass << "_Create(pObject)\n";
+    output << "\tif ptr == nil {\n";
+    output << "\t\tif handle != 0 {\n";
+    output << "\t\t\thandle.Delete()\n";
+    output << "\t\t}\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tif handle != 0 {\n";
+    output << "\t\taddRemoveHandles.Store(ptr, handle)\n";
+    output << "\t}\n";
+    output << "\tobj := &" << go_class_name << "{}\n";
+    output << "\tobj.SetPtr(ptr)\n";
+    output << "\treturn obj\n";
+    output << "}\n\n";
+
+    output << "// hookState returns the callbacks registered for this adaptor, or nil when its\n";
+    output << "// opaque object pointer was supplied by the caller instead of seeded here.\n";
+    output << "func (" << kReceiverVar << " *" << go_class_name
+           << ") hookState() *addRemoveHookState {\n";
+    output << "\tvalue, ok := addRemoveHandles.Load(" << kReceiverVar << ".Ptr())\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tstate, ok := value.(cgo.Handle).Value().(*addRemoveHookState)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\treturn state\n";
+    output << "}\n\n";
+
+    EmitAddRemoveHookCallback(output, go_class_name, "SetOnAdd", "kwxGoDispatchAddRemoveOnAdd",
+                              "kwxGoAddRemoveOnAddPointer", "onAdd", "AddRemoveAction",
+                              "OnAdd action", false);
+    EmitAddRemoveHookCallback(output, go_class_name, "SetOnRemove",
+                              "kwxGoDispatchAddRemoveOnRemove", "kwxGoAddRemoveOnRemovePointer",
+                              "onRemove", "AddRemoveAction", "OnRemove action", false);
+    EmitAddRemoveHookCallback(output, go_class_name, "SetOnCanAdd", "kwxGoDispatchAddRemoveCanAdd",
+                              "kwxGoAddRemoveCanAddPointer", "canAdd", "AddRemoveCan",
+                              "CanAdd predicate", true);
+    EmitAddRemoveHookCallback(output, go_class_name, "SetOnCanRemove",
+                              "kwxGoDispatchAddRemoveCanRemove", "kwxGoAddRemoveCanRemovePointer",
+                              "canRemove", "AddRemoveCan", "CanRemove predicate", true);
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod ctor_record;
+        ctor_record.name = ctor_name;
+        ctor_record.kind = "function";
+        ctor_record.params = { "pObject unsafe.Pointer" };
+        ctor_record.ret = "*" + go_class_name;
+        ctor_record.anchor = "func " + ctor_name + "(";
+        ctor_record.owned = true;
+        recorder->AddCtor(go_class_name, std::move(ctor_record));
+
+        const auto add_hook_record =
+            [recorder, &go_class_name](const std::string& hook_name, const std::string& hook_params)
+        {
+            SurfaceMethod hook_record;
+            hook_record.name = hook_name;
+            hook_record.params = { hook_params };
+            hook_record.ret = "void";
+            hook_record.anchor = "func (" + std::string(kReceiverVar) + " *" + go_class_name +
+                                 ") " + hook_name + "(";
+            hook_record.failure = "none";
+            hook_record.notes.emplace_back(
+                "Go closure registration; the C hook dispatcher calls the closure");
+            recorder->AddMethod(go_class_name, std::move(hook_record));
+        };
+        add_hook_record("SetOnAdd", "fn AddRemoveAction");
+        add_hook_record("SetOnRemove", "fn AddRemoveAction");
+        add_hook_record("SetOnCanAdd", "fn AddRemoveCan");
+        add_hook_record("SetOnCanRemove", "fn AddRemoveCan");
+    }
+}
+
 void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                               const ParsedFFI& /*parsed_ffi*/,
                               const std::unordered_set<std::string>& wrapped_classes,
@@ -4331,8 +5230,64 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
     WriteGeneratedHeader(output);
     output << "package wx\n\n";
 
-    // Pure Go — no CGo preamble (all C calls go through cgo_glue_gen.go)
-    output << "import \"unsafe\"\n\n";
+    // The wxDebugReportUpload class file carries the OnServerReply //export dispatcher,
+    // and //export is only recognised in a cgo file, so that one class gets a preamble.
+    bool has_server_reply_hook = false;
+    for (const auto& func: class_info.methods)
+    {
+        if (IsServerReplyHookSetter(func))
+        {
+            has_server_reply_hook = true;
+        }
+    }
+
+    // The wxFileDialogCustomizeHook class file carries the three customize-hook //export
+    // dispatchers, so it needs a cgo preamble as well.
+    const bool has_file_dialog_customize_hook = class_info.name == kFileDialogCustomizeHookClass;
+
+    // kwxAddRemoveAdaptor carries the four action/predicate //export dispatchers, so it
+    // needs a cgo preamble as well.
+    bool has_add_remove_hook = false;
+    for (const auto& func: class_info.methods)
+    {
+        if (IsAddRemoveHookSetter(func))
+        {
+            has_add_remove_hook = true;
+        }
+    }
+
+    // wxFileDialog's raw SetExtraControlCreator(void* pFunction) setter is replaced by a closure
+    // setter, and that class file carries the creator's //export dispatcher.
+    bool has_extra_control_creator = false;
+    for (const auto& func: class_info.methods)
+    {
+        if (IsFileDialogExtraControlSetter(func))
+        {
+            has_extra_control_creator = true;
+        }
+    }
+
+    if (has_server_reply_hook)
+    {
+        output << kServerReplyHookPreamble;
+    }
+    else if (has_file_dialog_customize_hook)
+    {
+        output << kFileDialogCustomizeHookPreamble;
+    }
+    else if (has_add_remove_hook)
+    {
+        output << kAddRemoveHookPreamble;
+    }
+    else if (has_extra_control_creator)
+    {
+        output << kFileDialogExtraControlPreamble;
+    }
+    else
+    {
+        // Pure Go — no CGo preamble (all C calls go through cgo_glue_gen.go)
+        output << "import \"unsafe\"\n\n";
+    }
 
     // Type definition — embed actual parent type from class hierarchy.
     // Both window-derived and non-window classes use the same logic: prefer the
@@ -4375,12 +5330,43 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
             continue;
         }
 
+        // The raw `SetOnOnServerReply(void* pFunction)` setter is not callable from Go;
+        // EmitServerReplyHookRegistration writes the closure-based replacement instead.
+        if (IsServerReplyHookSetter(func))
+        {
+            continue;
+        }
+
+        // The four raw `SetOnAdd(void* pFunction)` style setters are replaced the same way;
+        // EmitAddRemoveHookRegistration writes the closure setters instead.
+        if (IsAddRemoveHookSetter(func))
+        {
+            continue;
+        }
+
+        // The raw `SetExtraControlCreator(void* pFunction)` setter takes a C function pointer;
+        // EmitFileDialogExtraControlCreator writes the closure-based replacement instead.
+        if (IsFileDialogExtraControlSetter(func))
+        {
+            continue;
+        }
+
         // Free functions (class_name empty, no TSelf) — emit as package-level Go functions.
         // These are bare C functions (e.g. kwxMessageBox) that appear inside a class block
         // in the header but have no class prefix; route them out as free functions.
         const bool is_free_function = func.class_name.empty() && !func.has_self;
         const bool is_true_constructor =
             func.is_constructor && !func.has_self && func.return_type != "TBool";
+
+        // The hook classes' constructors have to stash the hook state in the object's opaque
+        // pointer, so EmitServerReplyHookRegistration,
+        // EmitFileDialogCustomizeHookRegistration and EmitAddRemoveHookRegistration write
+        // them instead.
+        if (is_true_constructor &&
+            (has_server_reply_hook || has_file_dialog_customize_hook || has_add_remove_hook))
+        {
+            continue;
+        }
 
         // wxWidgets statics (e.g. ArtProvider_GetBitmap) live in the class block but
         // take no receiver.  Emitting them as methods would force callers to fabricate
@@ -4472,6 +5458,38 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                 output << "\tif " << recv << ".Borrowed() {\n";
                 output << "\t\treturn\n";
                 output << "\t}\n";
+                if (has_server_reply_hook)
+                {
+                    // The hook state lives in a cgo.Handle keyed by the native pointer, so
+                    // Delete is the only place that can release it.
+                    output << "\tif value, ok := serverReplyHandles.Load(" << recv
+                           << ".Ptr()); ok {\n";
+                    output << "\t\tserverReplyHandles.Delete(" << recv << ".Ptr())\n";
+                    output << "\t\tvalue.(cgo.Handle).Delete()\n";
+                    output << "\t}\n";
+                }
+                if (has_file_dialog_customize_hook)
+                {
+                    // Same for the customize-hook callbacks: the cgo.Handle that carries them
+                    // is keyed by the native pointer, so only Delete can release it.
+                    output << "\tif value, ok := fileDialogCustomizeHookHandles.Load(" << recv
+                           << ".Ptr()); ok {\n";
+                    output << "\t\tfileDialogCustomizeHookHandles.Delete(" << recv << ".Ptr())\n";
+                    output << "\t\tvalue.(cgo.Handle).Delete()\n";
+                    output << "\t}\n";
+                }
+                if (has_add_remove_hook)
+                {
+                    // The add/remove callbacks live in a cgo.Handle keyed by the native
+                    // pointer, so Delete is the only place that can release it. An adaptor
+                    // handed to wxAddRemoveCtrl is deleted by the control and never reaches
+                    // here, so its handle stays alive with the C++ object.
+                    output << "\tif value, ok := addRemoveHandles.Load(" << recv
+                           << ".Ptr()); ok {\n";
+                    output << "\t\taddRemoveHandles.Delete(" << recv << ".Ptr())\n";
+                    output << "\t\tvalue.(cgo.Handle).Delete()\n";
+                    output << "\t}\n";
+                }
                 output << "\tcgo_" << CFuncName(func) << "(" << recv << ".Ptr())\n";
                 output << "}\n\n";
             }
@@ -4481,6 +5499,23 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
             EmitMethod(output, class_info, func, go_class_name, wrapped_classes, member_name,
                        recorder);
         }
+    }
+
+    if (has_server_reply_hook)
+    {
+        EmitServerReplyHookRegistration(output, go_class_name, recorder);
+    }
+    if (has_file_dialog_customize_hook)
+    {
+        EmitFileDialogCustomizeHookRegistration(output, go_class_name, recorder);
+    }
+    if (has_add_remove_hook)
+    {
+        EmitAddRemoveHookRegistration(output, go_class_name, recorder);
+    }
+    if (has_extra_control_creator)
+    {
+        EmitFileDialogExtraControlCreator(output, go_class_name, recorder);
     }
 
     if (recorder != nullptr)
@@ -4567,8 +5602,12 @@ void GoEmitter::GenerateGlueFile(const ParsedFFI& parsed_ffi, const fs::path& ou
     writer << "// cgo_FreeWxString deletes a wxString allocated by the C++ side.\n";
     writer << "func cgo_FreeWxString(ptr unsafe.Pointer) { C.wxString_Delete(ptr) }\n\n";
     writer << "// cgo_WxStringToGoAndFree extracts a Go string from a wxString pointer\n";
-    writer << "// via a transient UTF-8 buffer, then frees both objects.\n";
+    writer << "// via a transient UTF-8 buffer, then frees both objects. A NULL pointer is\n";
+    writer << "// a C wrapper's absent result and becomes the empty string.\n";
     writer << "func cgo_WxStringToGoAndFree(ptr unsafe.Pointer) string {\n";
+    writer << "\tif ptr == nil {\n";
+    writer << "\t\treturn \"\"\n";
+    writer << "\t}\n";
     writer << "\tbuf := C.kwxUtf8Buffer_Create(ptr)\n";
     writer << "\ts := C.GoString(C.kwxUtf8Buffer_Data(buf))\n";
     writer << "\tC.kwxUtf8Buffer_Delete(buf)\n";

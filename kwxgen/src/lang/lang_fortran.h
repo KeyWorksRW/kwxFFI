@@ -83,18 +83,18 @@ private:
     // kwxffi_gen.f90 — umbrella module that re-exports every area module, so `use kwxffi`
     // keeps working for hand-written consumer code.
     static void GenerateInterfaceUmbrella(const FortranModulePlan& plan,
-                                          const std::filesystem::path& out_dir,
+                                          const std::filesystem::path& outDir,
                                           std::set<std::string>& generated_files);
 
     // Idiomatic Fortran wrapper modules
     static void GenerateTypeTree(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
-                                 const std::filesystem::path& out_dir,
+                                 const std::filesystem::path& outDir,
                                  std::set<std::string>& generated_files);
     static void GenerateStringModule(const FortranModulePlan& plan,
-                                     const std::filesystem::path& out_dir,
+                                     const std::filesystem::path& outDir,
                                      std::set<std::string>& generated_files);
     static void GenerateEventsModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
-                                     const std::filesystem::path& out_dir,
+                                     const std::filesystem::path& outDir,
                                      std::set<std::string>& generated_files);
 
     // One generated module per class that has at least one valid method.
