@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [11-27-2026]
 
 #include "lang_luajit.h"
 
@@ -21,7 +22,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -103,6 +103,12 @@ static std::string LuaClassFileName(const std::string& class_name)
     return return_type.empty() || return_type == "void";
 }
 
+// Defined below; LuaSurfaceReturnType() defers to it, so the surface type names a wrapper only
+// when the emitter actually builds one.
+[[nodiscard]] static bool
+    IsWrappedClassReturn(const FunctionDecl& func,
+                         const std::unordered_set<std::string>& wrapped_classes);
+
 // Return type as the surface manifest reports it.  Lua declares no annotations, so this mirrors
 // the value the idiomatic wrapper hands back.
 [[nodiscard]] static std::string
@@ -130,7 +136,7 @@ static std::string LuaClassFileName(const std::string& class_name)
         {
             return "string";
         }
-        if (wrapped_classes.contains(type_name))
+        if (IsWrappedClassReturn(func, wrapped_classes))
         {
             return type_name;
         }
@@ -144,6 +150,13 @@ static std::string LuaClassFileName(const std::string& class_name)
 [[nodiscard]] static bool IsStringReturn(const FunctionDecl& func)
 {
     return func.return_macro == "TClass" && func.return_arg == "wxString";
+}
+
+// True when the return is a borrowed wxString* the callee still owns: read it, never free it.
+[[nodiscard]] static bool IsBorrowedStringReturn(const FunctionDecl& func)
+{
+    return !IsStringReturn(func) && func.return_type.contains("wxString") &&
+           func.return_type.contains("const");
 }
 
 // True if the return is a boolean type.
@@ -170,6 +183,10 @@ static std::string LuaReturnExpr(const FunctionDecl& func, const std::string& ca
     if (IsStringReturn(func))
     {
         return "_H.wxs_to_str(" + call + ")";
+    }
+    if (IsBorrowedStringReturn(func))
+    {
+        return "_H.borrow_wxs(" + call + ")";
     }
     // Everything else (int, double, pointer, void): pass through.
     return call;
@@ -487,6 +504,7 @@ void LuaJITEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
     }
 
     GenerateAppFile(app_dir);
+    const bool lua_app_written = ErrorCount() == 0;
 
     // Byte-identical to the hand-written kwxLuaJIT lua/wx/events.lua apart from the
     // app-surface banner above it, so the two can be diffed directly.
@@ -530,9 +548,6 @@ local next_id = 1
 -- Allows reuse of a single FFI callback for all handlers of the same
 -- (object, event_type) pair, and allows Disconnect to find the right entry.
 local handler_map = {}
-
--- Weak table mapping object pointers to their connection lists for cleanup
-local object_connections = {}
 
 -- Error handler for pcall — returns traceback
 local function error_handler(err)
@@ -578,12 +593,31 @@ function _M.connect(obj_ptr, event_type, handler, id)
 
     -- Create the FFI callback.  This function is called FROM C on every event.
     local cb = ffi.cast(ClosureFun_ct, function(fun, data, evt)
-        -- evt == NULL means the closure is being destroyed by wxWidgets.
-        -- Mark the registry entry dead so shutdown() won't call Disconnect
-        -- on the already-freed wxEvtHandler.
+        -- evt == NULL means the closure is being destroyed by wxWidgets, so this is the last
+        -- chance to drop the registry entry before shutdown() runs.
         if evt == nil then
+            -- wxWidgets is destroying the closure, so drop the registry entry and its
+            -- handler_map record now instead of leaving them anchored until shutdown().  The
+            -- handler is already gone, so no Disconnect call is needed; the FFI callback is
+            -- released once this entry stops referencing it.
             local entry = registry[cb_id]
-            if entry then entry.dead = true end
+            if entry then
+                local key = tostring(tonumber(ffi.cast("uintptr_t", entry.obj_ptr))) .. ":" ..
+                            entry.event_type .. ":" .. entry.id
+                local ids = handler_map[key]
+                if ids then
+                    for i, v in ipairs(ids) do
+                        if v == cb_id then
+                            table.remove(ids, i)
+                            break
+                        end
+                    end
+                    if #ids == 0 then
+                        handler_map[key] = nil
+                    end
+                end
+                registry[cb_id] = nil
+            end
             return
         end
 
@@ -640,10 +674,11 @@ function _M.disconnect(cb_id)
         return false
     end
 
-    -- Disconnect from wxWidgets only if wxWidgets hasn't already destroyed
-    -- the handler (entry.dead is set by the evt==nil closure callback).
+    -- Disconnect from wxWidgets unless the entry was marked dead (wxWidgets destroyed the
+    -- handler first).
     if not entry.dead then
-        C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type, 0)
+        C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type,
+                                  entry.closure)
     end
 
     -- Free the FFI callback (releases the LuaJIT callback slot)
@@ -745,7 +780,10 @@ return _M
     WriteGeneratedAppHeader(writer, "--");
     writer << kEventsBridge;
 
-    std::println(stderr, "LuaJIT app: wrote app.lua and events.lua in {}", app_dir.string());
+    if (lua_app_written)
+    {
+        std::println(stderr, "LuaJIT app: wrote app.lua and events.lua in {}", app_dir.string());
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -1090,9 +1128,30 @@ CoverageInfo LuaJITEmitter::Coverage(const ParsedFFI& ffi_data) const
 // breaking the whole module.  `subject` names what the table provides.  `wstring_names`
 // names the entries whose accessor returns an owned wxString*, so those are converted to a
 // Lua string and released instead of being cached as a raw pointer.
+// True when the constant's accessor hands back a wxString the module owns, so the value is
+// converted to a Lua string and the wxString released.
+[[nodiscard]] static bool LuaConstantIsOwnedWString(const ConstantDecl& constant)
+{
+    return constant.return_type.contains("wxString") && !constant.return_type.contains("const");
+}
+
+// True when the constant's accessor hands back a borrowed wxString* (const wxString*): the value
+// is read without releasing a wxString another object still owns.
+[[nodiscard]] static bool LuaConstantIsBorrowedWString(const ConstantDecl& constant)
+{
+    return constant.return_type.contains("wxString") && constant.return_type.contains("const");
+}
+
+// True when the constant's accessor hands back a raw pointer the caller receives as cdata.
+[[nodiscard]] static bool LuaConstantIsPointer(const ConstantDecl& constant)
+{
+    return constant.return_type.contains('*');
+}
+
 static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject,
                                 const std::vector<std::pair<std::string, std::string>>& entries,
-                                const std::unordered_set<std::string>& wstring_names = {})
+                                const std::unordered_set<std::string>& wstring_names = {},
+                                const std::unordered_set<std::string>& borrowed_wstring_names = {})
 {
     stream << "\nlocal C = ffi.C\n\n";
 
@@ -1110,6 +1169,18 @@ static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject
         stream << "end\n\n";
     }
 
+    if (!borrowed_wstring_names.empty())
+    {
+        stream << "-- Borrowed wxString* accessor result -> Lua string.  The wxString belongs to\n";
+        stream << "-- another object, so it is read and never released.\n";
+        stream << "local function _borrow_ws(ptr)\n";
+        stream << "    local buf = C.kwxUtf8Buffer_Create(ptr)\n";
+        stream << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
+        stream << "    C.kwxUtf8Buffer_Delete(buf)\n";
+        stream << "    return str\n";
+        stream << "end\n\n";
+    }
+
     // Emit in sorted order so regeneration produces a stable file.
     std::vector<std::string> sorted_wstring_names(wstring_names.begin(), wstring_names.end());
     std::ranges::sort(sorted_wstring_names);
@@ -1119,6 +1190,20 @@ static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject
         stream << "\n";
     }
     for (const auto& name: sorted_wstring_names)
+    {
+        stream << "    " << name << " = true,\n";
+    }
+    stream << "}\n\n";
+
+    std::vector<std::string> sorted_borrowed_names(borrowed_wstring_names.begin(),
+                                                   borrowed_wstring_names.end());
+    std::ranges::sort(sorted_borrowed_names);
+    stream << "local _borrowed_wstring = {";
+    if (!sorted_borrowed_names.empty())
+    {
+        stream << "\n";
+    }
+    for (const auto& name: sorted_borrowed_names)
     {
         stream << "    " << name << " = true,\n";
     }
@@ -1142,6 +1227,8 @@ static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject
     stream << "        local value = C[symbol]()\n";
     stream << "        if _wstring[name] then\n";
     stream << "            value = _ws_to_str(value)\n";
+    stream << "        elseif _borrowed_wstring[name] then\n";
+    stream << "            value = _borrow_ws(value)\n";
     stream << "        end\n";
     stream << "        rawset(self, name, value)\n";
     stream << "        return value\n";
@@ -1174,7 +1261,11 @@ void LuaJITEmitter::GenerateEvents(const ParsedFFI& ffi_data, const fs::path& ou
     std::ranges::sort(sorted,
                       [](const EventDecl& left, const EventDecl& right)
                       {
-                          return left.event_name < right.event_name;
+                          if (left.event_name != right.event_name)
+                          {
+                              return left.event_name < right.event_name;
+                          }
+                          return left.export_name < right.export_name;
                       });
 
     for (const auto& event: sorted)
@@ -1255,7 +1346,11 @@ void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_
     std::ranges::sort(sorted,
                       [](const KeyDecl& left, const KeyDecl& right)
                       {
-                          return left.key_name < right.key_name;
+                          if (left.key_name != right.key_name)
+                          {
+                              return left.key_name < right.key_name;
+                          }
+                          return left.export_name < right.export_name;
                       });
 
     for (const auto& key_decl: sorted)
@@ -1268,9 +1363,13 @@ void LuaJITEmitter::GenerateKeys(const ParsedFFI& ffi_data, const fs::path& out_
     // Idiomatic table: the exported accessor behind each key-name macro.
     std::vector<std::pair<std::string, std::string>> entries;
     entries.reserve(sorted.size());
+    std::unordered_set<std::string> emitted_names;
     for (const auto& key_decl: sorted)
     {
-        entries.emplace_back(key_decl.key_name, key_decl.export_name);
+        if (emitted_names.insert(key_decl.key_name).second)
+        {
+            entries.emplace_back(key_decl.key_name, key_decl.export_name);
+        }
     }
 
     EmitLazySymbolTable(writer, "Key codes exported as K_* accessors", entries);
@@ -1352,21 +1451,31 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
 
     std::vector<std::pair<std::string, std::string>> entries;
     std::unordered_set<std::string> wstring_names;
+    std::unordered_set<std::string> borrowed_wstring_names;
+    std::unordered_set<std::string> pointer_names;
     std::unordered_set<std::string> emitted_names;
     for (const auto& constant: table_constants)
     {
         if (emitted_names.insert(constant.constant_name).second)
         {
             entries.emplace_back(constant.constant_name, constant.export_name);
-            if (constant.return_type.contains("wxString"))
+            if (LuaConstantIsOwnedWString(constant))
             {
                 wstring_names.insert(constant.constant_name);
+            }
+            else if (LuaConstantIsBorrowedWString(constant))
+            {
+                borrowed_wstring_names.insert(constant.constant_name);
+            }
+            else if (LuaConstantIsPointer(constant))
+            {
+                pointer_names.insert(constant.constant_name);
             }
         }
     }
 
-    EmitLazySymbolTable(writer, "Scalar and wxString constants exported as accessors", entries,
-                        wstring_names);
+    EmitLazySymbolTable(writer, "Scalar, wxString and pointer constants exported as accessors",
+                        entries, wstring_names, borrowed_wstring_names);
 
     if (recorder != nullptr)
     {
@@ -1376,12 +1485,21 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
             item.name = entry.first;
             item.usage = entry.first;
             item.form = "accessor";
-            item.type = wstring_names.contains(entry.first) ? "string" : "number";
+            const bool is_string =
+                wstring_names.contains(entry.first) || borrowed_wstring_names.contains(entry.first);
+            item.type = "number";
+            if (is_string)
+            {
+                item.type = "string";
+            }
+            else if (pointer_names.contains(entry.first))
+            {
+                item.type = "cdata";
+            }
             item.anchor = "    " + entry.first + " = \"";
             const std::unordered_map<std::string, long long>::const_iterator value_iter =
                 ffi_data.constant_values.find(entry.first);
-            if (!wstring_names.contains(entry.first) &&
-                value_iter != ffi_data.constant_values.end())
+            if (!is_string && value_iter != ffi_data.constant_values.end())
             {
                 item.value = value_iter->second;
             }
@@ -1455,11 +1573,6 @@ void LuaJITEmitter::GenerateClasses(const ParsedFFI& ffi_data, const fs::path& o
 
 void LuaJITEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, const fs::path& out_dir)
 {
-    if (ffi_data.free_functions.empty())
-    {
-        return;
-    }
-
     const fs::path path = out_dir / "kwxffi_freefuncs_gen.lua";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
@@ -1570,7 +1683,7 @@ void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
     writer << "--- @param ws_ptr cdata wxString pointer returned by a C wrapper\n";
     writer << "--- @return string\n";
     writer << "function M.wxs_to_str(ws_ptr)\n";
-    writer << "    if ws_ptr == nil then return \"\" end\n";
+    writer << "    if ws_ptr == nil or tonumber(ws_ptr) == 0 then return \"\" end\n";
     writer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
     writer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
     writer << "    C.kwxUtf8Buffer_Delete(buf)\n";
@@ -1589,7 +1702,7 @@ void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
     writer << "--- @param ws_ptr cdata wxString pointer owned by the callee\n";
     writer << "--- @return string\n";
     writer << "function M.borrow_wxs(ws_ptr)\n";
-    writer << "    if ws_ptr == nil then return \"\" end\n";
+    writer << "    if ws_ptr == nil or tonumber(ws_ptr) == 0 then return \"\" end\n";
     writer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
     writer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
     writer << "    C.kwxUtf8Buffer_Delete(buf)\n";
@@ -1658,6 +1771,7 @@ void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
     writer << "function M.wrap(module_name, ptr, owned)\n";
     writer << "    if ptr == nil then return nil end\n";
     writer << "    if type(ptr) == \"table\" then return ptr end\n";
+    writer << "    if tonumber(ptr) == 0 then return nil end\n";
     writer << "    local mod = M._wrap_cache[module_name]\n";
     writer << "    if mod == nil then\n";
     writer << "        mod = require(module_name)\n";
@@ -1962,6 +2076,9 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
     output << "\n";
 
     // ---------- Constructors ----------
+    // A second function resolving to the same Lua member name would overwrite the first at load
+    // time, so only the first is emitted.
+    std::unordered_set<std::string> emitted_members;
     for (const auto& func: class_info.methods)
     {
         if (!IsValidFunction(func))
@@ -1971,6 +2088,10 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         if (!func.is_constructor || func.has_self)
         {
             continue;  // Only true constructors (no self param)
+        }
+        if (!emitted_members.insert(func.method_name).second)
+        {
+            continue;  // A later overload would overwrite this member at load time
         }
 
         // Build idiomatic param list.
@@ -2017,7 +2138,7 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         EmitLuaPostCalls(output, param_groups);
 
         // Null check and return.
-        output << "    if ptr == nil then return nil end\n";
+        output << "    if ptr == nil or tonumber(ptr) == 0 then return nil end\n";
         output << "    return setmetatable({ _ptr = ptr }, MT)\n";
         output << "end\n";
         output << "\n";
@@ -2037,6 +2158,10 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         if (func.is_destructor)
         {
             continue;  // Emitted separately below
+        }
+        if (!emitted_members.insert(func.method_name).second)
+        {
+            continue;  // A later overload would overwrite this member at load time
         }
 
         const bool is_void = IsVoidReturn(func.return_type);
@@ -2132,7 +2257,12 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
 
         if (has_non_self_params)
         {
-            // Not a true destructor — emit as a regular method.
+            // Not a true destructor — emit as a regular method, with the same pre/post calls and
+            // surface record the method loop emits.
+            if (!emitted_members.insert(func.method_name).second)
+            {
+                continue;  // A later overload would overwrite this member at load time
+            }
             std::vector<std::vector<LuaIdiomParam>> param_groups;
             for (size_t pi = 0; pi < func.params.size(); ++pi)
             {
@@ -2142,10 +2272,30 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
                 }
                 param_groups.push_back(ConvertToLuaIdiomParams(func.params[pi], false));
             }
+            const bool has_post_calls = HasLuaPostCalls(param_groups);
 
             output << (is_static ? "function M." : "function M:") << func.method_name << "(";
             EmitLuaParamNames(output, param_groups);
             output << ")\n";
+            if (recorder != nullptr)
+            {
+                SurfaceMethod record;
+                record.name = func.method_name;
+                for (const auto& group: param_groups)
+                {
+                    for (const LuaIdiomParam& lua_param: group)
+                    {
+                        record.params.push_back(lua_param.name);
+                    }
+                }
+                record.ret = LuaSurfaceReturnType(func, wrapped_classes);
+                record.is_static = is_static;
+                record.anchor =
+                    std::string(is_static ? "function M." : "function M:") + func.method_name + "(";
+                recorder->AddMethod(class_info.name, std::move(record));
+            }
+
+            EmitLuaPreCalls(output, param_groups);
 
             const std::string c_call =
                 BuildLuaCCall(func, param_groups, is_static ? "" : "self._ptr");
@@ -2154,6 +2304,14 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
             if (is_void)
             {
                 output << "    " << c_call << "\n";
+                EmitLuaPostCalls(output, param_groups);
+            }
+            else if (has_post_calls)
+            {
+                output << "    local _result = "
+                       << LuaWrappedReturnExpr(func, c_call, wrapped_classes) << "\n";
+                EmitLuaPostCalls(output, param_groups);
+                output << "    return _result\n";
             }
             else
             {
@@ -2326,7 +2484,7 @@ static std::string LuaUiParamType(const Param& param)
     }
     if (param.macro_name == "TBool" || param.raw_type == "TBool")
     {
-        return "bool";
+        return "boolean";
     }
     if (param.raw_type.contains('*'))
     {
@@ -2521,25 +2679,6 @@ static UiCallable LuaUiStdButtonSizerCtor(const ParsedFFI& ffi_data)
     return callable;
 }
 
-// True when kwxffi_constants_gen.lua exposes this name.  GenerateConstants() keeps a scalar or a
-// wxString accessor and drops every other pointer-returning accessor.
-static bool LuaEmitsConstant(const ParsedFFI& ffi_data, std::string_view constant_name)
-{
-    for (const ConstantDecl& constant: ffi_data.constants)
-    {
-        if (constant.constant_name != constant_name)
-        {
-            continue;
-        }
-        if (constant.return_type.contains('*') && !constant.return_type.contains("wxString"))
-        {
-            continue;
-        }
-        return true;
-    }
-    return false;
-}
-
 // One role of a required class and the method names that can satisfy it, most preferred first.
 struct LuaUiRoleSpec
 {
@@ -2622,10 +2761,6 @@ static void LuaUiDescribeClass(const ParsedFFI& ffi_data, std::string_view class
 
     for (const std::string_view constant_name: constant_names)
     {
-        if (!LuaEmitsConstant(ffi_data, constant_name))
-        {
-            continue;
-        }
         ui_class.constants.emplace(std::string(constant_name),
                                    "require(\"kwxffi_constants_gen\")." +
                                        std::string(constant_name));
@@ -2986,7 +3121,7 @@ UiDescriptor LuaJITEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
     descriptor.app.entry_signature = "local wx = require(\"kwxffi_idiomatic_gen\")";
     descriptor.app.set_top_window = UiCallable {
         .symbol = "SetTopWindow",
-        .params = { UiParam { .name = "window", .type = "cdata" } },
+        .params = { UiParam { .name = "window", .type = "table" } },
         .idiom = "method-on-self",
     };
     descriptor.app.emit_entry = false;
@@ -3002,6 +3137,7 @@ UiDescriptor LuaJITEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
 // tree.  The table is usually `M`; app.lua declares its methods on `App`.
 struct LuaUiDeclaration
 {
+    std::string module;  // generated module the declaration was read from
     std::string name;
     size_t arg_count = 0;
 };
@@ -3011,6 +3147,7 @@ struct LuaUiDeclaration
 static void LuaCollectDeclarations(const fs::path& file_path,
                                    std::vector<LuaUiDeclaration>& declarations)
 {
+    const std::string module_name = file_path.stem().string();
     std::ifstream input(file_path, std::ios::binary);
     if (!input.is_open())
     {
@@ -3092,8 +3229,8 @@ static void LuaCollectDeclarations(const fs::path& file_path,
             ++arg_count;
         }
 
-        declarations.push_back(
-            LuaUiDeclaration { .name = declaration_name, .arg_count = arg_count });
+        declarations.push_back(LuaUiDeclaration {
+            .module = module_name, .name = declaration_name, .arg_count = arg_count });
     }
 }
 
@@ -3139,6 +3276,47 @@ static void LuaUiCollectCallables(const UiDescriptor& descriptor,
     callables.emplace_back("std_buttons.add_button", &descriptor.std_buttons.add_button);
     callables.emplace_back("std_buttons.realize", &descriptor.std_buttons.realize);
     callables.emplace_back("app.set_top_window", &descriptor.app.set_top_window);
+}
+
+// Modules a class callable may be declared in: the class's own module, every module merged into it
+// by a mixin, and the module that declares an inherited or mixin method.
+[[nodiscard]] static std::vector<std::string> LuaUiOwnerModules(const ParsedFFI& ffi_data,
+                                                                const std::string& class_name,
+                                                                const UiCallable& callable)
+{
+    std::vector<std::string> modules;
+    modules.push_back(LuaClassModuleName(class_name));
+    if (callable.owner.has_value())
+    {
+        modules.push_back(LuaClassModuleName(*callable.owner));
+    }
+    const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixins =
+        ffi_data.mixin_map.find(class_name);
+    if (mixins != ffi_data.mixin_map.end())
+    {
+        for (const std::string& mixin_name: mixins->second)
+        {
+            modules.push_back(LuaClassModuleName(mixin_name));
+        }
+    }
+    return modules;
+}
+
+// True when a declaration satisfies the callable.  An empty owner_modules list means the callable
+// is not class-scoped, so any module may declare it.
+[[nodiscard]] static bool LuaUiDeclarationMatches(const LuaUiDeclaration& declaration,
+                                                  const std::vector<std::string>& owner_modules,
+                                                  const UiCallable& callable)
+{
+    if (declaration.name != callable.symbol || declaration.arg_count != callable.params.size())
+    {
+        return false;
+    }
+    if (owner_modules.empty())
+    {
+        return true;
+    }
+    return std::ranges::find(owner_modules, declaration.module) != owner_modules.end();
 }
 
 // Reads the tree `generated_dir` already holds and never modifies a generated file.  The tree is
@@ -3188,11 +3366,23 @@ std::vector<std::string> LuaJITEmitter::VerifyUiDescriptor(const UiDescriptor& d
         {
             continue;
         }
+        // A class callable is verified only against the modules that can declare it: its own
+        // module, the mixins it merges, and the module that declares an inherited or mixin method.
+        // A non-class callable (sizers, events, app) keeps the pooled match.
+        std::vector<std::string> owner_modules;
+        const size_t dot_pos = label.find('.');
+        if (dot_pos != std::string::npos)
+        {
+            const std::string label_class = label.substr(0, dot_pos);
+            if (descriptor.classes.contains(label_class))
+            {
+                owner_modules = LuaUiOwnerModules(*m_ui_model, label_class, *callable);
+            }
+        }
         bool matched = false;
         for (const LuaUiDeclaration& declaration: declarations)
         {
-            if (declaration.name == callable->symbol &&
-                declaration.arg_count == callable->params.size())
+            if (LuaUiDeclarationMatches(declaration, owner_modules, *callable))
             {
                 matched = true;
                 break;

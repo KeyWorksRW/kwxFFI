@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [11-27-2026]
 
 #include "lang_julia.h"
 
@@ -12,6 +13,7 @@
 #include "lang_common.h"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -50,13 +52,14 @@ static const std::unordered_set<std::string> kSkipClass = {
 // ambiguous with the Base generic function in the consumer's Main -- `push!` (from
 // kwxArtProv_Push) broke every generated constructor and the event bridge for exactly that reason.
 static const std::unordered_set<std::string> kBaseMethodNames = {
-    "append!", "bind",    "broadcast!",    "close",      "compile",  "contains", "copy",    "copy!",
-    "count",   "delete!", "detach",        "display",    "dump",     "eof",      "error",   "float",
-    "flush",   "get!",    "get_extension", "get_offset", "insert!",  "length",   "lock",    "mkdir",
-    "open",    "parse",   "pause",         "peek",       "position", "prepend!", "print",   "push!",
-    "pwd",     "read",    "read!",         "rename",     "replace",  "replace!", "resize!", "run",
-    "seek",    "show",    "size",          "sort!",      "time",     "touch",    "unlock",  "wait",
-    "write",   "yield"
+    "append!", "bind",     "broadcast!", "close",    "compile", "contains",      "copy",
+    "copy!",   "count",    "delete!",    "detach",   "display", "dump",          "eof",
+    "error",   "float",    "flush",      "get",      "get!",    "get_extension", "get_offset",
+    "insert!", "length",   "lock",       "mkdir",    "open",    "parse",         "pause",
+    "peek",    "position", "prepend!",   "print",    "push!",   "pwd",           "read",
+    "read!",   "rename",   "replace",    "replace!", "resize!", "run",           "seek",
+    "show",    "size",     "sort",       "sort!",    "time",    "touch",         "unlock",
+    "wait",    "write",    "yield"
 };
 // One entry in a class file's duplicate-dispatch guard: the C symbol that claimed a Julia dispatch
 // signature, and the Julia name the wrapper was emitted under.
@@ -190,22 +193,6 @@ static void EmitFunctionWrapper(std::ostream& output, const FunctionDecl& func)
 // -------------------------------------------------------------------------
 // Idiomatic-layer helpers
 // -------------------------------------------------------------------------
-
-// Strip wx/kwx prefix: "wxButton" → "Button"
-static std::string StripWxPrefix(const std::string& name)
-{
-    if (name.size() > WX_PREFIX.length() && name.starts_with(WX_PREFIX) &&
-        std::isupper(static_cast<unsigned char>(name[WX_PREFIX.length()])))
-    {
-        return name.substr(WX_PREFIX.length());
-    }
-    if (name.size() > KWX_PREFIX.length() && name.starts_with(KWX_PREFIX) &&
-        std::isupper(static_cast<unsigned char>(name[KWX_PREFIX.length()])))
-    {
-        return name.substr(KWX_PREFIX.length());
-    }
-    return name;
-}
 
 // CamelCase → snake_case (matches Rust/Go helper).
 
@@ -370,9 +357,10 @@ struct JuliaRootRef
 static constexpr JuliaRootRef kRootRefs[] = {
     { "wxObject", "wxObjectRef", false },
     { "wxEvtHandler", "wxEvtHandlerRef", false },
-    { "wxWindow", "wxWindowRef", true },                  // the three wxWindow-derived roots carry
-    { "wxControl", "wxControlRef", true },                // the children/closures fields every
-    { "wxTopLevelWindow", "wxTopLevelWindowRef", true },  // window wrapper struct has
+    { "wxWindow", "wxWindowRef", true },                  // the wxWindow-derived roots carry the
+    { "wxControl", "wxControlRef", true },                // children/closures fields that every
+    { "wxNonOwnedWindow", "wxNonOwnedWindowRef", true },  // window wrapper struct has
+    { "wxTopLevelWindow", "wxTopLevelWindowRef", true },
     { "wxSizer", "wxSizerRef", false },
     { "wxEvent", "wxEventRef", false },
 };
@@ -743,8 +731,18 @@ static std::vector<JuliaIdiomParam>
                                                               std::to_string(names.size()));
             return result;
         }
-        result.push_back({ names[0] + "::Integer", "Cint(" + names[0] + ")", "", "" });
-        result.push_back({ names[1] + "::Ptr{Cvoid}", names[1], "", "" });
+        std::string count_name = JuliaEscapeName(names[0]);
+        std::string data_name = JuliaEscapeName(names[1]);
+        if (count_name == "obj")
+        {
+            count_name = "arg";
+        }
+        if (data_name == "obj" || data_name == count_name)
+        {
+            data_name = "arg2";
+        }
+        result.push_back({ count_name + "::Integer", "Cint(" + count_name + ")", "", "" });
+        result.push_back({ data_name + "::Ptr{Cvoid}", data_name, "", "" });
         return result;
     }
 
@@ -790,6 +788,11 @@ static std::vector<JuliaIdiomParam>
         {
             std::string name = param.param_name.empty() ? "str" : param.param_name;
             name = JuliaEscapeName(name);
+            // Avoid the clash with the method receiver, which is always named "obj".
+            if (name == "obj")
+            {
+                name = "arg";
+            }
             const std::string wx_str = name + "_ws";
             result.push_back({ name + "::AbstractString", wx_str + ".ptr",
                                wx_str + " = wxString(" + name + ")", "Base.delete!(" + wx_str + ")",
@@ -1023,13 +1026,22 @@ static std::string JuliaReturnExpr(const FunctionDecl& func, const std::string& 
     }
     if (func.return_type == "TString" || func.return_type == "TStringOut")
     {
-        // The C side strdup's the buffer, so copy it and free the original.  A borrowed return
-        // (see IsBorrowedCStringReturn) is not strdup'ed: it is copied and left alone.
+        // Ownership is keyed on the shared predicates: only a bare owned C string is strdup'ed
+        // and freed, and only a known borrowed accessor is copied without freeing.  Anything else
+        // is copied without freeing and reported, so an unknown contract can never become an
+        // invalid free.
+        if (IsBareCStringReturn(func))
+        {
+            return "_wx_take_cstring(" + call + ")";
+        }
         if (IsBorrowedCStringReturn(func))
         {
             return "_wx_borrow_cstring(" + call + ")";
         }
-        return "_wx_take_cstring(" + call + ")";
+        ReportDiagnostic(DiagnosticSeverity::warning,
+                         CFuncName(func) +
+                             ": unknown TString ownership; copying without freeing the buffer");
+        return "_wx_borrow_cstring(" + call + ")";
     }
     if (func.return_type == "TStringVoid")
     {
@@ -1090,8 +1102,19 @@ static std::string JuliaReturnExpr(const FunctionDecl& func, const std::string& 
         {
             return type_name.empty() ? "Ptr{Cvoid}" : "String";
         }
-        if (wrapped_classes.contains(type_name) || FindJuliaRootRef(type_name) != nullptr)
+        if (type_name == "wxEvent")
         {
+            // JuliaReturnExpr emits wxEvent(call), which yields a wxEventRef.
+            return "wxEventRef";
+        }
+        if (FindJuliaRootRef(type_name) != nullptr)
+        {
+            // JuliaReturnExpr emits _wx_ref(type, call): a <Root>Ref (or nothing).
+            return type_name + "Ref";
+        }
+        if (!kSkipStruct.contains(type_name) && wrapped_classes.contains(type_name))
+        {
+            // JuliaReturnExpr emits _wx_wrap(type, call): the concrete struct.
             return type_name;
         }
         return "Ptr{Cvoid}";
@@ -1125,6 +1148,20 @@ static std::string JuliaReturnExpr(const FunctionDecl& func, const std::string& 
     if (func.return_type == "wxUIntPtr" || func.return_type == "uintptr_t")
     {
         return "UInt";
+    }
+    // JuliaReturnExpr leaves these ccall results unwrapped, so the surface type is the raw ccall
+    // type rather than Ptr{Cvoid}.
+    if (func.return_type == "unsigned" || func.return_type == "unsigned int")
+    {
+        return "Cuint";
+    }
+    if (func.return_type == "TChar")
+    {
+        return "Cchar";
+    }
+    if (func.return_type == "size_t")
+    {
+        return "Csize_t";
     }
     return "Ptr{Cvoid}";
 }
@@ -1533,12 +1570,19 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
 
     // Module-local bindings only: a Base.-qualified name extends an existing generic function and
     // is not something the module can export.
-    if (!method_name.starts_with("Base."))
+    const bool base_qualified = method_name.starts_with("Base.");
+    if (!base_qualified)
     {
         s_idiomatic_exports.insert(method_name);
     }
 
-    // Signature line.
+    // Signature line.  A Base.-qualified name must exist in Base or the whole module fails to
+    // load, so the definition is guarded on isdefined(Base, :name).
+    if (base_qualified)
+    {
+        output << "if isdefined(Base, :" << method_name.substr(std::string("Base.").size())
+               << ")\n";
+    }
     output << "function " << method_name << "(";
     bool first_output_param = true;
     if (has_receiver)
@@ -1562,6 +1606,14 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
         }
     }
     output << ")\n";
+
+    // A method invoked on an object whose receiver was released (Close/delete! cleared the
+    // pointer) must fail here instead of passing C_NULL into the C++ object.
+    if (has_receiver)
+    {
+        output << "    obj.ptr == C_NULL && error(\"" << method_name
+               << " called on a released object\")\n";
+    }
 
     // Pre-call statements.
     for (const auto& group: param_groups)
@@ -1649,7 +1701,14 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
                 }
             }
         }
-        output << "    end\n    return _result\n";
+        output << "    end\n";
+        if (consumes_receiver)
+        {
+            output << "    if _result\n";
+            output << "        obj.ptr = C_NULL\n";
+            output << "    end\n";
+        }
+        output << "    return _result\n";
     }
     else if (consumes_receiver)
     {
@@ -1667,6 +1726,11 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
     }
 
     output << "end\n\n";
+
+    if (base_qualified)
+    {
+        output << "end\n\n";
+    }
 
     if (recorder != nullptr)
     {
@@ -1899,9 +1963,12 @@ function run_app(setup::Function; app_name::String="wxApp")
     kwxapp_setappname(app_name)
     kwxapp_initallimagehandlers()
 
-    setup()
-
-    return kwxapp_mainloop()
+    try
+        setup()
+        return kwxapp_mainloop()
+    finally
+        kwxapp_shutdown()
+    end
 end
 
 """
@@ -1916,7 +1983,9 @@ exit_app() = kwxapp_exit()
 
 Set the top-level window.  The event loop exits when this window closes.
 """
-set_top_window(window) = kwxapp_settopwindow(window.ptr)
+function set_top_window(window)
+    kwxapp_settopwindow(window.ptr)
+end
 
 """
     set_exit_on_frame_delete(flag::Bool)
@@ -2201,11 +2270,24 @@ void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
 #endif
 }
 
-// Double-quote a path for std::system / a Julia string literal.  Paths may contain
-// spaces; neither shell nor Julia treats the quotes as content.
+// Single-quote a path for a POSIX shell so `$(...)`, backticks and backslashes expand to
+// nothing, wrapping each embedded single quote in the close/escape/reopen sequence.
 [[nodiscard]] static std::string QuoteForShell(const std::string& text)
 {
-    return "\"" + text + "\"";
+    std::string quoted = "'";
+    for (const char character: text)
+    {
+        if (character == '\'')
+        {
+            quoted += "'\\''";
+        }
+        else
+        {
+            quoted += character;
+        }
+    }
+    quoted += "'";
+    return quoted;
 }
 
 [[nodiscard]] static std::string TrimEdges(const std::string& text)
@@ -2302,6 +2384,27 @@ VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& d
     }
     std::ranges::sort(generated_files);
 
+    // One module can span several files (`classes_gen.jl` and `freefuncs_gen.jl` share `KwxFFI`;
+    // every idiomatic file shares the consumer module), so the duplicate map is keyed by owning
+    // module and hoisted out of the per-file loop.  A signature repeated across two files of the
+    // same module is the same method overwrite as one repeated inside a single file.
+    struct JuliaSignatureClaim
+    {
+        std::string file;
+        std::size_t line { 0 };
+    };
+    std::unordered_map<std::string, JuliaSignatureClaim> signatures;
+    const auto owning_module = [](const std::string& file_name) -> std::string
+    {
+        if (file_name == "classes_gen.jl" || file_name == "freefuncs_gen.jl" ||
+            file_name == "events_gen.jl" || file_name == "keys_gen.jl" ||
+            file_name == "constants_gen.jl")
+        {
+            return "KwxFFI";
+        }
+        return "Idiomatic";
+    };
+
     for (const fs::path& file_path: generated_files)
     {
         std::ifstream input(file_path);
@@ -2312,8 +2415,8 @@ VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& d
             continue;
         }
 
-        // The same signature twice is a method overwrite, which fails precompilation.
-        std::unordered_map<std::string, std::size_t> signatures;
+        const std::string file_name = file_path.filename().string();
+        const std::string module_name = owning_module(file_name);
         std::string line;
         std::size_t line_number = 0;
         while (std::getline(input, line))
@@ -2323,25 +2426,26 @@ VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& d
             {
                 continue;
             }
-            const std::string signature = DeclarationSignature(line);
-            if (signature.starts_with("("))
+            if (line.starts_with("function ("))
             {
                 // "function (obj::T)" — a definition whose value is discarded and which
                 // defines no method (lang_julia.cpp's inverted guard produced 9,000 of these).
                 result.success = false;
-                result.messages.push_back(file_path.filename().string() + ":" +
-                                          std::to_string(line_number) +
+                result.messages.push_back(file_name + ":" + std::to_string(line_number) +
                                           ": anonymous method definition");
                 continue;
             }
-            const auto [existing, was_inserted] = signatures.try_emplace(signature, line_number);
+            const std::string signature = DeclarationSignature(line);
+            const std::string claim_key = module_name + "::" + signature;
+            const auto [existing, was_inserted] =
+                signatures.try_emplace(claim_key, JuliaSignatureClaim { file_name, line_number });
             if (!was_inserted)
             {
                 result.success = false;
-                result.messages.push_back(file_path.filename().string() + ":" +
-                                          std::to_string(line_number) + ": duplicate signature '" +
-                                          signature + "' (first at line " +
-                                          std::to_string(existing->second) + ")");
+                result.messages.push_back(file_name + ":" + std::to_string(line_number) +
+                                          ": duplicate signature '" + signature + "' in module " +
+                                          module_name + " (first at " + existing->second.file +
+                                          ":" + std::to_string(existing->second.line) + ")");
             }
         }
     }
@@ -2356,7 +2460,23 @@ VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& d
     // Meta.parseall over every file catches syntax errors the static checks cannot see.  The
     // script lives outside the compared directory (or verify would report it as an extra file)
     // and takes the directory as ARGV[1] (so no path escaping inside a Julia literal).
-    const fs::path script_path = fs::temp_directory_path() / "kwxgen_julia_verify.jl";
+    // A unique name per run so two concurrent verifies never overwrite each other's script.
+    const std::chrono::steady_clock::rep verify_stamp =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path script_path =
+        fs::temp_directory_path() / ("kwxgen_julia_verify_" + std::to_string(verify_stamp) + ".jl");
+    // Remove the temp script on every exit path, including a nonzero system() result and any
+    // early return.
+    struct ScopedScriptCleanup
+    {
+        fs::path path;
+        ~ScopedScriptCleanup()
+        {
+            std::error_code cleanup_error;
+            std::ignore = fs::remove(path, cleanup_error);
+        }
+    };
+    const ScopedScriptCleanup script_cleanup { script_path };
     {
         std::ofstream script(script_path, std::ios::binary | std::ios::trunc);
         if (!script.is_open())
@@ -2385,11 +2505,6 @@ VerifyResult JuliaEmitter::Verify(const ParsedFFI& parsed_ffi, const fs::path& d
         result.success = false;
         result.messages.push_back("Julia parse check failed (script: " + script_path.string() +
                                   ")");
-    }
-    else
-    {
-        std::error_code error_code;
-        std::ignore = fs::remove(script_path, error_code);
     }
 
     return result;
@@ -2694,8 +2809,16 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
             continue;
         }
 
-        const std::string retType =
-            (constant.return_type.find('*') != std::string::npos) ? "Ptr{Cvoid}" : "Cint";
+        const std::string retType = JuliaReturnType(constant.return_type, std::string());
+        if (retType == "Cint" && constant.return_type != "int" && constant.return_type != "TBool" &&
+            constant.return_type != "TBoolInt" && constant.return_type != "TArrayLen" &&
+            constant.return_type != "TByteStringLen" &&
+            constant.return_type.find('*') == std::string::npos)
+        {
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             constant.constant_name + ": unmapped constant return type '" +
+                                 constant.return_type + "'; assuming Cint");
+        }
 
         output << constant.constant_name << "() = ccall((:" << constant.export_name
                << ", libkwxFFI), " << retType << ", ())\n";
@@ -2805,8 +2928,30 @@ void JuliaEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::
 // KwxFFI_gen.jl — Julia module that includes all generated files
 // -------------------------------------------------------------------------
 
+// Escape a value for inclusion inside a Julia double-quoted string literal.
+[[nodiscard]] static std::string JuliaEscapeStringLiteral(const std::string& text)
+{
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (const char character: text)
+    {
+        if (character == '\\' || character == '"')
+        {
+            escaped += '\\';
+        }
+        escaped += character;
+    }
+    return escaped;
+}
+
 void JuliaEmitter::GenerateModule(const fs::path& outDir, const std::string& libName)
 {
+    if (libName.empty())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error,
+                         "Julia module: lib_name is empty; cannot emit const libkwxFFI");
+        return;
+    }
     const fs::path path = outDir / "KwxFFI_gen.jl";
     ConditionalFileWriter output(path);
     if (!output.is_open())
@@ -2817,7 +2962,7 @@ void JuliaEmitter::GenerateModule(const fs::path& outDir, const std::string& lib
 
     WriteGeneratedHeader(output, "#");
     output << "module KwxFFI\n\n";
-    output << "const libkwxFFI = \"" << libName << "\"\n\n";
+    output << "const libkwxFFI = \"" << JuliaEscapeStringLiteral(libName) << "\"\n\n";
     output << "include(\"events_gen.jl\")\n";
     output << "include(\"keys_gen.jl\")\n";
     output << "include(\"constants_gen.jl\")\n";
@@ -2931,6 +3076,7 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
         std::string type_signature;
         std::vector<std::vector<JuliaIdiomParam>> param_groups;
         std::string preserve_names;
+        std::string parent_param_name;  // first window-derived class argument, if any
         bool has_post_calls = false;
         for (const auto& param: func.params)
         {
@@ -2939,6 +3085,18 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
                 continue;
             }
             std::vector<JuliaIdiomParam> group = ConvertToIdiomParams(param, wrapped_classes);
+            if (parent_param_name.empty() && param.macro_name == "TClass" &&
+                !param.macro_arg.empty() && !group.empty() && !group.front().decl.empty())
+            {
+                const ClassInfo* const parent_class = JuliaFindClass(parsed_ffi, param.macro_arg);
+                if (parent_class != nullptr && parent_class->is_window_derived)
+                {
+                    const std::size_t separator = group.front().decl.find("::");
+                    parent_param_name = separator == std::string::npos ?
+                                            group.front().decl :
+                                            group.front().decl.substr(0, separator);
+                }
+            }
             for (const auto& julia_param: group)
             {
                 if (julia_param.decl.empty())
@@ -3033,7 +3191,9 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
                 }
             }
             ctor_record.ret = class_info.name;
-            ctor_record.owned = true;
+            // A skipped struct is carried by a borrowed root ref; a window is owned by its parent.
+            // Only a non-skipped, non-window factory object is owned by the wrapper.
+            ctor_record.owned = !skip_struct && !class_info.is_window_derived;
             ctor_record.anchor = "function " + julia_name + "(";
             recorder->AddCtor(class_info.name, std::move(ctor_record));
         }
@@ -3109,44 +3269,47 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
             continue;
         }
 
-        // Construct Julia object.
+        // Construct Julia object.  Construction routes through _wx_attach_finalizer so an owned
+        // factory object is finalized.  A window is owned by its parent (owned = false), so it
+        // gets no deleting finalizer and is instead rooted in the parent's children vector.
         if (class_info.is_window_derived)
         {
-            bool has_parent_param = false;
-            for (const auto& group: param_groups)
+            output << "    obj = _wx_attach_finalizer(" << class_info.name
+                   << "(ptr, Any[], Any[]), false)\n";
+            if (!parent_param_name.empty())
             {
-                for (const auto& julia_param: group)
-                {
-                    if (julia_param.pre_call.find("parent_ptr") != std::string::npos)
-                    {
-                        has_parent_param = true;
-                    }
-                }
-            }
-
-            output << "    obj = " << class_info.name << "(ptr, Any[], Any[])\n";
-            if (has_parent_param)
-            {
-                output << "    isnothing(parent) || push!(parent.children, obj)\n";
+                // Root the child in the parent's children vector using the exact escaped name of
+                // the window-derived argument, so a parent spelled anything but "parent" works.
+                output << "    isnothing(" << parent_param_name << ") || push!("
+                       << parent_param_name << ".children, obj)\n";
             }
         }
         else
         {
-            output << "    obj = " << class_info.name << "(ptr)\n";
+            output << "    obj = _wx_attach_finalizer(" << class_info.name << "(ptr), true)\n";
         }
         output << "    return obj\n";
         output << "end\n\n";
     }
 
+    // ---------- methods (emitted for ALL classes, including abstract types) ----------
+    // A polymorphic base declares its own instance methods on its dispatch base so the structs
+    // derived from that base inherit them.  Everything else (constructors, _wx_wrap, field
+    // emission, mixin re-emission) keeps the concrete class name.
+    std::string receiver_type = class_info.name;
+    const std::unordered_map<std::string, std::string>::const_iterator base_iter =
+        s_polymorphic_bases.find(class_info.name);
+    if (base_iter != s_polymorphic_bases.end())
+    {
+        receiver_type = base_iter->second;
+    }
+
     // ---------- mixin methods re-emitted through this class ----------
     // A consumer of a mixin (wxTextCtrl consumes wxTextEntry, wxListBox consumes
     // wxItemContainer) exposes the mixin's methods on itself, so the wrapper is emitted here
-    // against the consumer's own type.
-    //
-    // This block is written before the class's own methods, so when the class also declares a
-    // method with the same dispatch signature the mixin's wrapper claims it and the class's own
-    // wrapper is the one dropped.  That is harmless: both wrappers call the same C symbol and
-    // dispatch virtually to the same wxWidgets method, so the duplicate is inherent.
+    // against the consumer's dispatch type.  It is written before the class's own methods so
+    // that, when the class also declares a method with the same dispatch signature, the mixin's
+    // wrapper claims it and the class's own wrapper is the duplicate that is dropped.
     const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixin_iter =
         parsed_ffi.mixin_map.find(class_info.name);
     if (mixin_iter != parsed_ffi.mixin_map.end())
@@ -3180,24 +3343,12 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
                         continue;
                     }
                     std::ignore = EmitIdiomaticMethod(
-                        output, func, class_info.name, mixin_explicit_receiver, wrapped_classes,
+                        output, func, receiver_type, mixin_explicit_receiver, wrapped_classes,
                         emitted_signatures, recorder, class_info.name);
                 }
                 break;
             }
         }
-    }
-
-    // ---------- methods (emitted for ALL classes, including abstract types) ----------
-    // A polymorphic base declares its own instance methods on its dispatch base so the structs
-    // derived from that base inherit them.  Everything else (constructors, _wx_wrap, field
-    // emission, mixin re-emission) keeps the concrete class name.
-    std::string receiver_type = class_info.name;
-    const std::unordered_map<std::string, std::string>::const_iterator base_iter =
-        s_polymorphic_bases.find(class_info.name);
-    if (base_iter != s_polymorphic_bases.end())
-    {
-        receiver_type = base_iter->second;
     }
 
     const bool explicit_receiver = JuliaUsesExplicitReceiver(class_info);
@@ -4039,12 +4190,61 @@ static void JuliaUiAddClass(UiDescriptor& descriptor, const ParsedFFI& parsed_ff
     return count;
 }
 
-// Record every Julia function declaration in one generated file as name -> arity.  Both the
-// multi-line "function name(args)" form and the compact "name(args) = ccall(...)" form are
-// read, because Generate() uses the compact form for zero-argument functions.
+// A recorded Julia declaration: its argument count and the ccall type of each argument (empty
+// when the argument was emitted without a type annotation).
+struct JuliaDeclaration
+{
+    std::size_t arity { 0 };
+    std::vector<std::string> param_types;
+};
+
+// The top-level comma-separated entries of a Julia parameter list.
+[[nodiscard]] static std::vector<std::string> JuliaTopLevelParams(const std::string& text)
+{
+    std::vector<std::string> entries;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t index = 0; index <= text.size(); ++index)
+    {
+        if (index < text.size())
+        {
+            const char character = text[index];
+            if (character == '{' || character == '(' || character == '[')
+            {
+                ++depth;
+            }
+            else if (character == '}' || character == ')' || character == ']')
+            {
+                --depth;
+            }
+            if (character != ',' || depth != 0)
+            {
+                continue;
+            }
+        }
+        const std::string entry = TrimEdges(text.substr(start, index - start));
+        if (!entry.empty())
+        {
+            entries.push_back(entry);
+        }
+        start = index + 1;
+    }
+    return entries;
+}
+
+// The declared type of one Julia parameter ("x::Integer" -> "Integer", "x" -> "").
+[[nodiscard]] static std::string JuliaDeclaredType(const std::string& entry)
+{
+    const std::size_t separator = entry.find("::");
+    return separator == std::string::npos ? std::string() : TrimEdges(entry.substr(separator + 2));
+}
+
+// Record every Julia function declaration in one generated file as name -> arity + param types.
+// Both the multi-line "function name(args)" form and the compact "name(args) = ccall(...)" form
+// are read, because Generate() uses the compact form for zero-argument functions.
 static void CollectJuliaDeclarations(
     const fs::path& file_path,
-    std::unordered_map<std::string, std::vector<std::size_t>>& declarations)
+    std::unordered_map<std::string, std::vector<JuliaDeclaration>>& declarations)
 {
     std::ifstream input(file_path);
     if (!input.is_open())
@@ -4087,7 +4287,13 @@ static void CollectJuliaDeclarations(
         {
             arguments = arguments.substr(0, close);
         }
-        declarations[name].push_back(JuliaParameterCount(arguments));
+        JuliaDeclaration recorded_declaration;
+        recorded_declaration.arity = JuliaParameterCount(arguments);
+        for (const std::string& entry: JuliaTopLevelParams(arguments))
+        {
+            recorded_declaration.param_types.push_back(JuliaDeclaredType(entry));
+        }
+        declarations[name].push_back(std::move(recorded_declaration));
     }
 }
 
@@ -4096,6 +4302,11 @@ UiDescriptor JuliaEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
     // VerifyUiDescriptor has no model parameter and emit-ui calls the two methods back to back,
     // so the model is kept here for the verification pass to regenerate from.
     m_ui_model = parsed_ffi;
+    // The class-typed parameter text is spelled from s_polymorphic_bases, which GenerateInto
+    // computes from this same model.  Recompute it here so the descriptor never reads a stale or
+    // empty map left over from a previous generation into a different model.
+    s_polymorphic_bases = ComputePolymorphicBases(parsed_ffi);
+    s_parent_map = parsed_ffi.parent_map;
     s_ui_wrapped_classes = CollectWrappedClasses(parsed_ffi);
 
     UiDescriptor descriptor;
@@ -4326,8 +4537,8 @@ UiDescriptor JuliaEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) const
     descriptor.app.entry_signature = "run_app(setup::Function; app_name::String=\"wxApp\")";
 
     UiCallable set_top_window;
-    set_top_window.symbol = "kwxapp_settopwindow";
-    set_top_window.params = { UiParam { .name = "window", .type = "Ptr{Cvoid}" } };
+    set_top_window.symbol = "set_top_window";
+    set_top_window.params = { UiParam { .name = "window", .type = "wxWindow" } };
     set_top_window.idiom = "procedure";
     descriptor.app.set_top_window = set_top_window;
     descriptor.app.emit_entry = true;
@@ -4352,7 +4563,7 @@ std::vector<std::string> JuliaEmitter::VerifyUiDescriptor(const UiDescriptor& de
     // symbol -> every arity the generated tree declares it with.  Any declaration of the symbol
     // with the expected arity is accepted, because a Julia generic function has one method per
     // receiver type.
-    std::unordered_map<std::string, std::vector<std::size_t>> declarations;
+    std::unordered_map<std::string, std::vector<JuliaDeclaration>> declarations;
     std::error_code iteration_error;
     const fs::recursive_directory_iterator end_iter;
     for (fs::recursive_directory_iterator iter(generated_dir, iteration_error);
@@ -4382,14 +4593,33 @@ std::vector<std::string> JuliaEmitter::VerifyUiDescriptor(const UiDescriptor& de
             receiver_count = 1;
         }
 
-        const std::unordered_map<std::string, std::vector<std::size_t>>::const_iterator iter =
+        const std::unordered_map<std::string, std::vector<JuliaDeclaration>>::const_iterator iter =
             declarations.find(callable.symbol);
         bool matched = false;
         if (iter != declarations.end())
         {
-            for (const std::size_t arity: iter->second)
+            for (const JuliaDeclaration& declaration: iter->second)
             {
-                if (arity >= receiver_count && (arity - receiver_count) == callable.params.size())
+                if (declaration.arity < receiver_count ||
+                    (declaration.arity - receiver_count) != callable.params.size())
+                {
+                    continue;
+                }
+                // The arity agrees; now require the parameter types the descriptor publishes to
+                // match the emitted ones.  A recorded parameter without an annotation does not
+                // constrain the type.
+                bool types_match = true;
+                for (std::size_t index = 0; index < callable.params.size(); ++index)
+                {
+                    const std::string& recorded = declaration.param_types[receiver_count + index];
+                    const std::string& expected = callable.params[index].type;
+                    if (!recorded.empty() && !expected.empty() && recorded != expected)
+                    {
+                        types_match = false;
+                        break;
+                    }
+                }
+                if (types_match)
                 {
                     matched = true;
                     break;

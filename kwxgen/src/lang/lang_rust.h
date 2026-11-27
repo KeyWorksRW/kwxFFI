@@ -34,7 +34,7 @@ private:
     static void GenerateCargoToml(const std::filesystem::path& outDir);
     static void GenerateSys(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
     static void GenerateObject(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
-    static void GenerateSupport(const std::filesystem::path& srcDir);
+    static void GenerateSupport(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
     static void GenerateTraits(const ParsedFFI& ffi, const std::filesystem::path& srcDir);
     static void GenerateEvents(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
                                SurfaceRecorder* recorder);

@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [11-27-2026]
 
 #include "lang_go.h"
 
@@ -14,8 +15,10 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <print>
 #include <sstream>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -33,7 +36,7 @@ constexpr std::size_t COMMENT_BANNER_WIDTH = 70;
 // -------------------------------------------------------------------------
 
 constexpr size_t kFixedFileCount =
-    7;  // cgo_glue, helpers, constants, events, event_types, keys, functions
+    8;  // cgo_glue, helpers, constants, events, event_types, keys, functions, modalhook
 
 // Determine the Go expression for a constant.
 // A wxString* constant allocates a fresh wxString, so it is copied into a Go
@@ -127,7 +130,7 @@ static const std::unordered_set<std::string> kAppLayerFreeFunctions = {
     return filename == "cgo_glue_gen.go" || filename == "helpers_gen.go" ||
            filename == "constants_gen.go" || filename == "events_gen.go" ||
            filename == "event_types_gen.go" || filename == "keys_gen.go" ||
-           filename == "functions_gen.go";
+           filename == "functions_gen.go" || filename == "modalhook.go";
 }
 
 [[nodiscard]] static bool EndsWith(const std::string& value, const std::string& suffix)
@@ -201,6 +204,7 @@ static std::string RenameGoKeyword(const std::string& name)
         { "import", "imp" },      { "return", "ret" }, { "break", "brk" },
         { "continue", "cont" },   { "for", "loop" },   { "if", "cond" },
         { "else", "alt" },        { "goto", "jmp" },   { "fallthrough", "ft" },
+        { "const", "constVal" },
     };
     const std::unordered_map<std::string, std::string>::const_iterator iter = keywords.find(name);
     return (iter != keywords.end()) ? iter->second : name;
@@ -492,7 +496,15 @@ static std::string Capitalize(const std::string& text)
     {
         return "C.longlong";
     }
-    return "C.int";
+    if (c_type == "int")
+    {
+        return "C.int";
+    }
+    if (c_type == "TBool")
+    {
+        return "C.int";  // TBool is an int-sized C bool
+    }
+    return {};
 }
 
 // Convert one Param to one or more GoParams for the requested API layer.
@@ -649,8 +661,10 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
             const std::string first_name = ParamName(names[0], reserved_name);
             const std::string second_name = ParamName(names[1], reserved_name);
             result.push_back({ first_name, "int", "C.int(" + first_name + ")", "", "", false });
-            result.push_back(
-                { second_name, "unsafe.Pointer", "(*C.int)(" + second_name + ")", "", "", true });
+            const std::string second_cast = param.macro_name == "TArrayIntPtr" ?
+                                                "(*C.intptr_t)(" + second_name + ")" :
+                                                "(*C.int)(" + second_name + ")";
+            result.push_back({ second_name, "unsafe.Pointer", second_cast, "", "", true });
         }
         else
         {
@@ -716,7 +730,8 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
     {
         const std::string name =
             ParamName(param.param_name.empty() ? "arr" : param.param_name, reserved_name);
-        result.push_back({ name, "unsafe.Pointer", name, "", "", true });
+        result.push_back(
+            { name, "unsafe.Pointer", "(*unsafe.Pointer)(" + name + ")", "", "", true });
         return result;
     }
 
@@ -725,9 +740,17 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
     {
         const std::string name =
             ParamName(param.param_name.empty() ? "arg" : param.param_name, reserved_name);
-        result.push_back({ name, "unsafe.Pointer",
-                           "(*" + GoScalarPointerCType(scalar_pointer.c_type) + ")(" + name + ")",
-                           "", "", true });
+        const std::string cgo_ptr_type = GoScalarPointerCType(scalar_pointer.c_type);
+        if (cgo_ptr_type.empty())
+        {
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             "unmapped scalar pointer type '" + scalar_pointer.c_type +
+                                 "' for parameter '" + name + "' — passed as unsafe.Pointer");
+            result.push_back({ name, "unsafe.Pointer", name, "", "", true });
+            return result;
+        }
+        result.push_back(
+            { name, "unsafe.Pointer", "(*" + cgo_ptr_type + ")(" + name + ")", "", "", true });
         return result;
     }
 
@@ -1080,10 +1103,19 @@ static std::vector<GoParam> ConvertParam(const Param& param, const std::string& 
 static std::string GoReturnType(const FunctionDecl& func_decl, const std::string& go_class_name,
                                 const std::unordered_set<std::string>& wrapped_classes)
 {
-    // True constructors (no self param) return *ClassName
-    if (func_decl.is_constructor && !func_decl.has_self && func_decl.return_type != "TBool")
+    // True constructors (no self param) return *ClassName.  A classless declaration (a free
+    // function marked is_constructor) has no wrapper type to name, so fall through to the
+    // declared return type instead of emitting a bare "*".
+    if (func_decl.is_constructor && !func_decl.has_self && func_decl.return_type != "TBool" &&
+        !go_class_name.empty())
     {
         return "*" + go_class_name;
+    }
+    if (func_decl.is_constructor && !func_decl.has_self && go_class_name.empty())
+    {
+        ReportDiagnostic(DiagnosticSeverity::warning,
+                         "constructor-shaped free function '" + CFuncName(func_decl) +
+                             "' has no wrapper class — using its declared return type");
     }
 
     if (func_decl.return_type == "void" || func_decl.return_type.empty())
@@ -1209,7 +1241,7 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
     {
         return "int32";
     }
-    if (func_decl.return_type == "intptr_t")
+    if (func_decl.return_type == "intptr_t" || func_decl.return_type == "TIntPtr")
     {
         return "int64";
     }
@@ -1454,7 +1486,7 @@ static std::string GlueReturnType(const FunctionDecl& func_decl)
     {
         return "int32";
     }
-    if (func_decl.return_type == "intptr_t")
+    if (func_decl.return_type == "intptr_t" || func_decl.return_type == "TIntPtr")
     {
         return "int64";
     }
@@ -1511,7 +1543,7 @@ static void EmitGlueFunction(std::ostream& output, const FunctionDecl& func_decl
         first_param = false;
     }
 
-    bool first_tself = true;
+    bool first_tself = !pseudo_self;
     for (size_t param_index = 0; param_index < func_decl.params.size(); ++param_index)
     {
         const Param& param = func_decl.params[param_index];
@@ -1623,10 +1655,21 @@ static void EmitConstructor(std::ostream& output, const ClassInfo& /*class_info*
                             const FunctionDecl& func_decl, const std::string& go_class_name,
                             SurfaceRecorder* recorder = nullptr)
 {
-    // Collect Go params (excluding TSelf since constructors typically don't have it)
+    // Collect Go params (excluding the receiver). A TClass(OwnClass) first parameter is the
+    // receiver, not a constructor argument; passing it through would leave BuildGlueCall's
+    // receiver slot empty.
     std::vector<std::vector<GoParam>> param_groups;
-    for (const auto& param: func_decl.params)
+    const bool constructor_pseudo_self = !func_decl.class_name.empty() &&
+                                         !func_decl.params.empty() &&
+                                         func_decl.params[0].macro_name == "TClass" &&
+                                         func_decl.params[0].macro_arg == func_decl.class_name;
+    for (size_t param_index = 0; param_index < func_decl.params.size(); ++param_index)
     {
+        const Param& param = func_decl.params[param_index];
+        if (param_index == 0 && constructor_pseudo_self)
+        {
+            continue;
+        }
         if (param.macro_name == "TSelf")
         {
             continue;
@@ -2114,6 +2157,15 @@ struct GoFreeFunction
     return result;
 }
 
+// Names of free functions and class statics already emitted somewhere in package wx, so a C
+// function reachable from two class blocks (or also from functions_gen.go) is declared once.
+// Membership only — never iterated — so the emitted output stays deterministic.
+static std::unordered_set<std::string>& EmittedFreeFunctionNames()
+{
+    static std::unordered_set<std::string> names;
+    return names;
+}
+
 // Canonical constant list: drops entries that would declare the same Go name.
 // Each ribbon constant is exported from both kwx_defs.cpp (expwx*) and
 // kwx_constants.h (exp*); emitting both is a redeclaration in one const block.
@@ -2252,7 +2304,19 @@ static void CountGoClassMethods(
 CoverageInfo GoEmitter::Coverage(const ParsedFFI& parsed_ffi) const
 {
     CoverageInfo report;
-    report.free_function_count = parsed_ffi.free_functions.size();
+    // Every valid model free function reaches package wx by exactly one route: emitted by
+    // GenerateFreeFunctions (CollectFreeFunctions), hand-written in wx/app.go
+    // (kAppLayerFreeFunctions), or collapsed into an already-emitted Go identifier because the
+    // same C function is reachable from a second header.  Reporting only the emitted subset
+    // would make the parity gate see a permanent shortfall for declarations that are covered,
+    // so each route is accounted for here instead of silently dropping the entries.
+    for (const auto& free_func: parsed_ffi.free_functions)
+    {
+        if (IsValidFunction(free_func))
+        {
+            ++report.free_function_count;
+        }
+    }
     report.event_count = parsed_ffi.events.size();
     report.key_count = parsed_ffi.keys.size();
     report.constant_count = parsed_ffi.constants.size();
@@ -3622,6 +3686,7 @@ static void clearGoEventCallback(void) {
 import "C"
 import (
 	"runtime/cgo"
+	"sync"
 	"unsafe"
 )
 
@@ -3649,6 +3714,7 @@ func goEventDispatch(_ unsafe.Pointer, data unsafe.Pointer, evt unsafe.Pointer) 
 		// the pointer through the promoted SetPtr method.
 		goEvt := &Event{}
 		goEvt.SetPtr(evt)
+		goEvt.SetBorrowed(true)
 		fn(goEvt)
 	}
 }
@@ -3657,38 +3723,67 @@ func goEventDispatch(_ unsafe.Pointer, data unsafe.Pointer, evt unsafe.Pointer) 
 // The handler fires whenever an event of the given type originates from
 // this object (any ID).
 func (o *EvtHandler) Bind(evtType int, fn EventHandler) {
-	h := cgo.NewHandle(fn)
-	C.kwxGO_Connect(o.Ptr(), -1, -1, C.int(evtType), unsafe.Pointer(uintptr(h)))
+	bindEvent(o.Ptr(), evtType, -1, -1, fn)
 }
 
 // BindId connects a Go handler to an event type for a specific command ID.
 // Used for menu items, buttons with known IDs, etc.
 func (o *EvtHandler) BindId(evtType int, id int, fn EventHandler) {
-	h := cgo.NewHandle(fn)
-	C.kwxGO_Connect(o.Ptr(), C.int(id), C.int(id), C.int(evtType), unsafe.Pointer(uintptr(h)))
+	bindEvent(o.Ptr(), evtType, id, id, fn)
 }
 
 // BindIdRange connects a Go handler to evtType for every command id in
 // [first, last] inclusive. This is the Go equivalent of EVT_MENU_RANGE and
 // EVT_UPDATE_UI_RANGE.
 func (o *EvtHandler) BindIdRange(evtType int, first int, last int, fn EventHandler) {
-	h := cgo.NewHandle(fn)
-	C.kwxGO_Connect(o.Ptr(), C.int(first), C.int(last), C.int(evtType), unsafe.Pointer(uintptr(h)))
+	bindEvent(o.Ptr(), evtType, first, last, fn)
 }
 
 // Unbind disconnects all handlers for the given event type on this object.
 func (o *EvtHandler) Unbind(evtType int) {
-	C.kwxGO_Disconnect(o.Ptr(), -1, -1, C.int(evtType))
+	unbindEvent(o.Ptr(), evtType, -1, -1)
 }
 
 // UnbindId disconnects all handlers for the given event type and ID.
 func (o *EvtHandler) UnbindId(evtType int, id int) {
-	C.kwxGO_Disconnect(o.Ptr(), C.int(id), C.int(id), C.int(evtType))
+	unbindEvent(o.Ptr(), evtType, id, id)
 }
 
 // UnbindIdRange disconnects all handlers for the given event type and id range.
 func (o *EvtHandler) UnbindIdRange(evtType int, first int, last int) {
-	C.kwxGO_Disconnect(o.Ptr(), C.int(first), C.int(last), C.int(evtType))
+	unbindEvent(o.Ptr(), evtType, first, last)
+}
+
+// eventBindKey identifies one Bind registration: the object, the event type and the
+// command-id range it was installed for. Re-binding the same key replaces the handler.
+type eventBindKey struct {
+	obj     unsafe.Pointer
+	evtType int
+	first   int
+	last    int
+}
+
+// eventBindHandles owns the cgo.Handle behind every Bind, so Unbind can delete it.
+var eventBindHandles sync.Map
+
+// bindEvent installs fn and keeps its handle so it can be released on Unbind.
+func bindEvent(obj unsafe.Pointer, evtType int, first int, last int, fn EventHandler) {
+	key := eventBindKey{obj: obj, evtType: evtType, first: first, last: last}
+	if previous, ok := eventBindHandles.LoadAndDelete(key); ok {
+		previous.(cgo.Handle).Delete()
+	}
+	handle := cgo.NewHandle(fn)
+	eventBindHandles.Store(key, handle)
+	C.kwxGO_Connect(obj, C.int(first), C.int(last), C.int(evtType), unsafe.Pointer(uintptr(handle)))
+}
+
+// unbindEvent disconnects the key and frees the handle Bind stored for it.
+func unbindEvent(obj unsafe.Pointer, evtType int, first int, last int) {
+	key := eventBindKey{obj: obj, evtType: evtType, first: first, last: last}
+	if value, ok := eventBindHandles.LoadAndDelete(key); ok {
+		value.(cgo.Handle).Delete()
+	}
+	C.kwxGO_Disconnect(obj, C.int(first), C.int(last), C.int(evtType))
 }
 )GO";
 
@@ -3761,8 +3856,35 @@ type ModalDialogExitHandler func(dialog *Dialog)
 // modalDialogHookState is what the C dispatchers recover from the hook's opaque
 // object pointer: the caller's two Go handlers.
 type modalDialogHookState struct {
+	mu    sync.Mutex
 	enter ModalDialogEnterHandler
 	exit  ModalDialogExitHandler
+}
+
+// setEnter and setExit guard the handler fields against the //export dispatchers, which run
+// on the thread showing the dialog while the setter runs on the caller's goroutine.
+func (state *modalDialogHookState) setEnter(fn ModalDialogEnterHandler) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.enter = fn
+}
+
+func (state *modalDialogHookState) setExit(fn ModalDialogExitHandler) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.exit = fn
+}
+
+func (state *modalDialogHookState) getEnter() ModalDialogEnterHandler {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.enter
+}
+
+func (state *modalDialogHookState) getExit() ModalDialogExitHandler {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.exit
 }
 
 // modalDialogHookStates maps a hook's native pointer to the cgo handle holding its
@@ -3796,7 +3918,7 @@ func NewModalDialogHook(enter ModalDialogEnterHandler, exit ModalDialogExitHandl
 // It is a no-op on a hook that did not come from NewModalDialogHook.
 func (o *KwxModalDialogHook) SetEnterHandler(fn ModalDialogEnterHandler) {
 	if value, ok := modalDialogHookStates.Load(o.Ptr()); ok {
-		value.(cgo.Handle).Value().(*modalDialogHookState).enter = fn
+		value.(cgo.Handle).Value().(*modalDialogHookState).setEnter(fn)
 	}
 }
 
@@ -3804,7 +3926,7 @@ func (o *KwxModalDialogHook) SetEnterHandler(fn ModalDialogEnterHandler) {
 // kwxModalDialogHook_SetOnExit. Same rules as SetEnterHandler.
 func (o *KwxModalDialogHook) SetExitHandler(fn ModalDialogExitHandler) {
 	if value, ok := modalDialogHookStates.Load(o.Ptr()); ok {
-		value.(cgo.Handle).Value().(*modalDialogHookState).exit = fn
+		value.(cgo.Handle).Value().(*modalDialogHookState).setExit(fn)
 	}
 }
 
@@ -3829,10 +3951,14 @@ func kwxGoDispatchModalDialogHookEnter(state unsafe.Pointer, dialog unsafe.Point
 		return C.int(ID_NONE)
 	}
 	registration, ok := cgo.Handle(uintptr(state)).Value().(*modalDialogHookState)
-	if !ok || registration.enter == nil {
+	if !ok {
 		return C.int(ID_NONE)
 	}
-	return C.int(registration.enter(DialogFromPtr(dialog)))
+	enterHandler := registration.getEnter()
+	if enterHandler == nil {
+		return C.int(ID_NONE)
+	}
+	return C.int(enterHandler(DialogFromPtr(dialog)))
 }
 
 //export kwxGoDispatchModalDialogHookExit
@@ -3841,10 +3967,14 @@ func kwxGoDispatchModalDialogHookExit(state unsafe.Pointer, dialog unsafe.Pointe
 		return
 	}
 	registration, ok := cgo.Handle(uintptr(state)).Value().(*modalDialogHookState)
-	if !ok || registration.exit == nil {
+	if !ok {
 		return
 	}
-	registration.exit(DialogFromPtr(dialog))
+	exitHandler := registration.getExit()
+	if exitHandler == nil {
+		return
+	}
+	exitHandler(DialogFromPtr(dialog))
 }
 )GO";
 
@@ -4079,11 +4209,9 @@ void GoEmitter::GenerateFreeFunctions(const ParsedFFI& parsed_ffi, const fs::pat
                                       SurfaceRecorder* recorder)
 {
     const std::vector<GoFreeFunction> free_functions = CollectFreeFunctions(parsed_ffi);
-    if (free_functions.empty())
-    {
-        return;
-    }
 
+    // Always rewrite the file, even when the list is empty: a previous run's file may still
+    // reference cgo_ glue for functions that no longer exist, which breaks the package.
     const fs::path path = out_dir / "functions_gen.go";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
@@ -4466,6 +4594,15 @@ size_t GoEmitter::GenerateClassFiles(const ParsedFFI& parsed_ffi, const fs::path
         }
     }
 
+    // Seed the package-wide emitted-name set with the canonical free functions so a class-block
+    // declaration of one functions_gen.go already emits is skipped.
+    std::unordered_set<std::string>& emitted_free_functions = EmittedFreeFunctionNames();
+    emitted_free_functions.clear();
+    for (const GoFreeFunction& free_func: CollectFreeFunctions(parsed_ffi))
+    {
+        emitted_free_functions.insert(free_func.go_name);
+    }
+
     std::unordered_set<std::string> expected_class_files;
     expected_class_files.reserve(wrapped_classes.size());
 
@@ -4596,8 +4733,21 @@ static void EmitServerReplyHookRegistration(std::ostream& output, const std::str
     output << "// serverReplyState is what the C hook dispatcher recovers from the upload's\n";
     output << "// opaque hook object pointer: the caller's closure and its native instance.\n";
     output << "type serverReplyState struct {\n";
+    output << "\tmu       sync.Mutex\n";
     output << "\thandler  ServerReplyHandler\n";
     output << "\tinstance unsafe.Pointer\n";
+    output << "}\n\n";
+    output << "// setHandler and getHandler guard handler against the //export dispatcher, which\n";
+    output << "// reads it on the thread that finished the upload.\n";
+    output << "func (state *serverReplyState) setHandler(fn ServerReplyHandler) {\n";
+    output << "\tstate.mu.Lock()\n";
+    output << "\tdefer state.mu.Unlock()\n";
+    output << "\tstate.handler = fn\n";
+    output << "}\n\n";
+    output << "func (state *serverReplyState) getHandler() ServerReplyHandler {\n";
+    output << "\tstate.mu.Lock()\n";
+    output << "\tdefer state.mu.Unlock()\n";
+    output << "\treturn state.handler\n";
     output << "}\n\n";
 
     output << "// serverReplyHandles maps an upload's native pointer to the cgo handle whose\n";
@@ -4642,7 +4792,7 @@ static void EmitServerReplyHookRegistration(std::ostream& output, const std::str
     output << "\tif !ok {\n";
     output << "\t\treturn\n";
     output << "\t}\n";
-    output << "\tvalue.(cgo.Handle).Value().(*serverReplyState).handler = fn\n";
+    output << "\tvalue.(cgo.Handle).Value().(*serverReplyState).setHandler(fn)\n";
     output << "\tcgo_" << kServerReplyHookClass << "_SetOnOnServerReply(" << kReceiverVar
            << ".Ptr(), C.kwxGoServerReplyDispatchPointer())\n";
     output << "}\n\n";
@@ -4654,16 +4804,20 @@ static void EmitServerReplyHookRegistration(std::ostream& output, const std::str
     output << "\t\treturn\n";
     output << "\t}\n";
     output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*serverReplyState)\n";
-    output << "\tif !ok || registration.handler == nil || reply == nil {\n";
+    output << "\tif !ok || reply == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\thandler := registration.getHandler()\n";
+    output << "\tif handler == nil {\n";
     output << "\t\treturn\n";
     output << "\t}\n";
     output << "\tcount := cgo_wxArrayString_GetCount(reply)\n";
     output << "\tlines := make([]string, 0, count)\n";
     output << "\tfor index := 0; index < count; index++ {\n";
-    output << "\t\tlines = append(lines, WxStringToGoAndFree(cgo_wxArrayString_Item(reply, "
+    output << "\t\tlines = append(lines, WxStringToGo(cgo_wxArrayString_Item(reply, "
               "index)))\n";
     output << "\t}\n";
-    output << "\tif !registration.handler(lines) {\n";
+    output << "\tif !handler(lines) {\n";
     output << "\t\tcgo_" << kServerReplyHookClass
            << "_SetOnServerReplyResult(registration.instance, false)\n";
     output << "\t}\n";
@@ -4930,6 +5084,9 @@ static void EmitFileDialogExtraControlCreator(std::ostream& output,
            << "(creator FileDialogExtraControlCreator) bool {\n";
     output << "\tif creator == nil {\n";
     output << "\t\tfileDialogExtraControlCreators.Delete(" << kReceiverVar << ".Ptr())\n";
+    output << "\t\tfileDialogExtraControlCreators.Delete(unsafe.Pointer(nil))\n";
+    output << "\t\tcgo_" << kFileDialogExtraControlClass << "_SetExtraControlCreator("
+           << kReceiverVar << ".Ptr(), nil)\n";
     output << "\t\treturn false\n";
     output << "\t}\n";
     output << "\tfileDialogExtraControlCreators.Store(" << kReceiverVar << ".Ptr(), creator)\n";
@@ -4949,9 +5106,6 @@ static void EmitFileDialogExtraControlCreator(std::ostream& output,
     output << "\t\treturn\n";
     output << "\t}\n";
     output << "\tvalue, ok := fileDialogExtraControlCreators.Load(parent)\n";
-    output << "\tif ok {\n";
-    output << "\t\tfileDialogExtraControlCreators.Delete(parent)\n";
-    output << "\t}\n";
     output << "\tif !ok {\n";
     output << "\t\tvalue, ok = fileDialogExtraControlCreators.Load(unsafe.Pointer(nil))\n";
     output << "\t\tif !ok {\n";
@@ -5070,7 +5224,9 @@ static void EmitAddRemoveHookCallback(std::ostream& output, const std::string& g
     output << "\tif state == nil {\n";
     output << "\t\treturn\n";
     output << "\t}\n";
+    output << "\tstate.mu.Lock()\n";
     output << "\tstate." << field << " = fn\n";
+    output << "\tstate.mu.Unlock()\n";
     output << "\tcgo_" << kAddRemoveHookClass << "_" << method << "(" << kReceiverVar
            << ".Ptr(), C." << pointer_fn << "())\n";
     output << "}\n\n";
@@ -5083,19 +5239,25 @@ static void EmitAddRemoveHookCallback(std::ostream& output, const std::string& g
     output << (returns_bool ? "\t\treturn 0\n" : "\t\treturn\n");
     output << "\t}\n";
     output << "\tregistration, ok := cgo.Handle(uintptr(state)).Value().(*addRemoveHookState)\n";
-    output << "\tif !ok || registration." << field << " == nil {\n";
+    output << "\tif !ok {\n";
+    output << (returns_bool ? "\t\treturn 0\n" : "\t\treturn\n");
+    output << "\t}\n";
+    output << "\tregistration.mu.Lock()\n";
+    output << "\tcallback := registration." << field << "\n";
+    output << "\tregistration.mu.Unlock()\n";
+    output << "\tif callback == nil {\n";
     output << (returns_bool ? "\t\treturn 0\n" : "\t\treturn\n");
     output << "\t}\n";
     if (returns_bool)
     {
-        output << "\tif registration." << field << "() {\n";
+        output << "\tif callback() {\n";
         output << "\t\treturn 1\n";
         output << "\t}\n";
         output << "\treturn 0\n";
     }
     else
     {
-        output << "\tregistration." << field << "()\n";
+        output << "\tcallback()\n";
     }
     output << "}\n\n";
 }
@@ -5120,6 +5282,7 @@ static void EmitAddRemoveHookRegistration(std::ostream& output, const std::strin
     output << "// addRemoveHookState is what the C hook dispatchers recover from the adaptor's\n";
     output << "// opaque object pointer: the caller's callbacks.\n";
     output << "type addRemoveHookState struct {\n";
+    output << "\tmu        sync.Mutex\n";
     output << "\tonAdd     AddRemoveAction\n";
     output << "\tonRemove  AddRemoveAction\n";
     output << "\tcanAdd    AddRemoveCan\n";
@@ -5218,12 +5381,13 @@ static void EmitAddRemoveHookRegistration(std::ostream& output, const std::strin
 }
 
 void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
-                              const ParsedFFI& /*parsed_ffi*/,
+                              const ParsedFFI& parsed_ffi,
                               const std::unordered_set<std::string>& wrapped_classes,
                               SurfaceRecorder* recorder)
 {
     const std::string go_class_name = StripPrefix(class_info.name);
     const bool is_window_derived = class_info.is_window_derived;
+    const std::unordered_set<std::string> class_type_names = CollectClassTypeNames(parsed_ffi);
     std::string dispose_name;
 
     // Header
@@ -5382,6 +5546,14 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
             {
                 continue;  // wx/app.go declares this package-level function
             }
+            if (class_type_names.contains(member_name))
+            {
+                member_name += "Func";  // same collision suffix CollectFreeFunctions applies
+            }
+            if (EmittedFreeFunctionNames().contains(member_name))
+            {
+                continue;  // functions_gen.go or another class block already emits it
+            }
         }
         else if (is_class_static)
         {
@@ -5394,6 +5566,30 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         else
         {
             member_name = SafeGoIdentifier(func.method_name);
+            // A destructor that also takes parameters (e.g. wxChoice_Delete(self, index)) is a
+            // list-item method, not the class destructor. Give it its own Go name so it cannot
+            // consume the zero-arg Delete() slot that dispose relies on.
+            if (func.is_destructor)
+            {
+                const bool destructor_pseudo_self = IsPseudoSelf(func);
+                bool destructor_has_params = false;
+                for (size_t param_index = 0; param_index < func.params.size(); ++param_index)
+                {
+                    const Param& param = func.params[param_index];
+                    if (param_index == 0 && destructor_pseudo_self)
+                    {
+                        continue;
+                    }
+                    if (param.macro_name != "TSelf")
+                    {
+                        destructor_has_params = true;
+                    }
+                }
+                if (destructor_has_params)
+                {
+                    member_name = "DeleteItem";
+                }
+            }
         }
 
         // wx/event.go hand-implements the idiomatic Go event API on EvtHandler.
@@ -5411,6 +5607,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
 
         if (is_free_function || is_class_static)
         {
+            if (!EmittedFreeFunctionNames().insert(member_name).second)
+            {
+                continue;  // package-wide dedupe of free functions and class statics
+            }
             if (recorder != nullptr)
             {
                 recorder->AddRaw(go_class_name, CFuncName(func));
@@ -5490,6 +5690,12 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                     output << "\t\tvalue.(cgo.Handle).Delete()\n";
                     output << "\t}\n";
                 }
+                if (has_extra_control_creator)
+                {
+                    // The extra-control creator is keyed by the dialog's native pointer and
+                    // wxFileDialog::Delete cannot reach back into Go, so release it here.
+                    output << "\tfileDialogExtraControlCreators.Delete(" << recv << ".Ptr())\n";
+                }
                 output << "\tcgo_" << CFuncName(func) << "(" << recv << ".Ptr())\n";
                 output << "}\n\n";
             }
@@ -5561,20 +5767,33 @@ void GoEmitter::GenerateGlueFile(const ParsedFFI& parsed_ffi, const fs::path& ou
     writer << "#include \"kwx_constants.h\"\n";
     writer << "#include <stdlib.h>\n";
 
-    // Extern declarations for defs constants (defined in kwx_defs.cpp, no header)
-    if (!parsed_ffi.constants.empty())
+    // Extern declarations only for constants the included headers do NOT declare: the
+    // expwx* defs exports live in kwx_defs.cpp, which has no header, while kwx_constants.h
+    // already declares the exp* constants (redeclaring them conflicts).
+    bool wrote_constant_externs = false;
+    for (const ConstantDecl* constant: CollectConstants(parsed_ffi))
     {
-        writer << "\n// extern declarations for defs constants (from kwx_defs.cpp)\n";
-        for (const auto& constant: parsed_ffi.constants)
+        if (!constant->export_name.starts_with("expwx"))
         {
-            if (constant.return_type == "int")
-            {
-                writer << "extern int " << constant.export_name << "(void);\n";
-            }
-            else
-            {
-                writer << "extern void* " << constant.export_name << "(void);\n";
-            }
+            continue;
+        }
+        if (!wrote_constant_externs)
+        {
+            writer << "\n// extern declarations for defs constants (from kwx_defs.cpp)\n";
+            wrote_constant_externs = true;
+        }
+        if (constant->return_type == "int")
+        {
+            writer << "extern int " << constant->export_name << "(void);\n";
+        }
+        else if (constant->return_type.find('*') != std::string::npos)
+        {
+            writer << "extern void* " << constant->export_name << "(void);\n";
+        }
+        else
+        {
+            writer << "extern " << constant->return_type << " " << constant->export_name
+                   << "(void);\n";
         }
     }
 

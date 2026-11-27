@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [11-27-2026]
 
 #include "lang_rust.h"
 
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -434,9 +436,11 @@ struct RustConvertContext
     }
 
     const std::string name = RustSafeMethodName(func.method_name);
-    // These names are already defined by the generated handle type (from_raw, as_ptr) or by
-    // the WxObject trait (is_null); suffixing keeps the inherent impl free of duplicates.
-    if (name == "from_raw" || name == "as_ptr" || name == "is_null")
+    // These names are already defined by the generated handle type (from_raw, as_ptr, from_ptr,
+    // delete, new, new_full) or by the WxObject trait (is_null); suffixing keeps the inherent
+    // impl free of duplicates.
+    if (name == "from_raw" || name == "as_ptr" || name == "is_null" || name == "from_ptr" ||
+        name == "delete" || name == "new" || name == "new_full")
     {
         return name + "_wx";
     }
@@ -658,8 +662,8 @@ struct RustConvertContext
     }
     else if (param.raw_type == "TBool*")
     {
-        safe_param.safe_type = "i32";
-        safe_param.ffi_expr = safe_param.name + " as c_int";
+        safe_param.safe_type = "*mut c_int";
+        safe_param.ffi_expr = safe_param.name;
     }
     else if (param.macro_name == "TBool" || param.raw_type == "TBool" ||
              param.raw_type == "TBoolInt")
@@ -718,8 +722,8 @@ struct RustConvertContext
         }
         else if (raw_type == "long")
         {
-            safe_param.safe_type = "i32";
-            safe_param.ffi_expr = safe_param.name + " as c_long";
+            safe_param.safe_type = "c_long";
+            safe_param.ffi_expr = safe_param.name;
         }
         else if (raw_type == "TInt64" || raw_type == "int64_t")
         {
@@ -955,7 +959,7 @@ void RustEmitter::Generate(const ParsedFFI& ffi, const fs::path& outDir)
     GenerateCargoToml(outDir);
     GenerateSys(ffi, srcDir);
     GenerateObject(ffi, srcDir);
-    GenerateSupport(srcDir);
+    GenerateSupport(ffi, srcDir);
     GenerateTraits(ffi, srcDir);
     GenerateEvents(ffi, srcDir, surface_recorder());
     GenerateKeys(ffi, srcDir, surface_recorder());
@@ -1095,7 +1099,11 @@ pub fn init_all_image_handlers() {
     }
 
     WriteGeneratedAppHeader(writer);
-    writer << kAppHost;
+    // kAppHost is a raw string literal, so it copies the checkout's line endings.  Strip CR so
+    // src/app_host.rs stays LF-only and byte-identical across LF and CRLF checkouts.
+    std::string appHostText { kAppHost };
+    std::erase(appHostText, '\r');
+    writer << appHostText;
 }
 
 // -------------------------------------------------------------------------
@@ -1381,8 +1389,15 @@ void RustEmitter::GenerateSys(const ParsedFFI& ffi, const fs::path& srcDir)
         std::ranges::sort(sorted, {}, &KeyDecl::key_name);
 
         out << "    // Keys\n";
+        std::set<std::string> emittedExports;
         for (const auto& k: sorted)
         {
+            // keys.rs dedupes by name, so the model can repeat a declaration; a repeated
+            // extern would be a duplicate definition in sys.rs.
+            if (!emittedExports.insert(k.export_name).second)
+            {
+                continue;
+            }
             out << "    pub fn " << k.export_name << "() -> c_int;\n";
         }
         out << "\n";
@@ -1394,8 +1409,15 @@ void RustEmitter::GenerateSys(const ParsedFFI& ffi, const fs::path& srcDir)
         std::ranges::sort(sorted, {}, &ConstantDecl::export_name);
 
         out << "    // Constants\n";
+        std::set<std::string> emittedExports;
         for (const auto& cnst: sorted)
         {
+            // constants.rs dedupes by name, so the model can repeat a declaration; a repeated
+            // extern would be a duplicate definition in sys.rs.
+            if (!emittedExports.insert(cnst.export_name).second)
+            {
+                continue;
+            }
             const std::string retType = cnst.return_type.contains('*') ? "*mut c_void" : "c_int";
             out << "    pub fn " << cnst.export_name << "() -> " << retType << ";\n";
         }
@@ -1562,7 +1584,10 @@ static bool EmitConstOrFallback(std::ostream& out, const std::string& rust_name,
     if (has_value)
     {
         // std::to_string never adds locale grouping, unlike integer stream insertion.
-        out << "pub const " << rust_name << ": i32 = " << std::to_string(value) << ";\n\n";
+        // Normalise to i32 so a value outside that range prints a valid literal instead of an
+        // out-of-range one.
+        out << "pub const " << rust_name
+            << ": i32 = " << std::to_string(static_cast<std::int32_t>(value)) << ";\n\n";
         return true;
     }
     out << "#[inline]\n";
@@ -1845,8 +1870,10 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
         const bool has_value = !isPointer && value_iter != ffi.constant_values.end();
         if (has_value)
         {
+            // Normalise to i32 so a dump value outside that range still prints a valid literal.
             out << "pub const " << cnst.constant_name
-                << ": i32 = " << std::to_string(value_iter->second) << ";\n\n";
+                << ": i32 = " << std::to_string(static_cast<std::int32_t>(value_iter->second))
+                << ";\n\n";
             ++const_count;
             const_entries.push_back({ cnst.constant_name, cnst.export_name });
             if (recorder != nullptr)
@@ -1927,7 +1954,7 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
     std::set<std::string> classImports;
     const std::set<std::string> traitClasses = BuildTraitClassSet(ffi);
     const std::string noName;
-    const RustConvertContext context { ffi, traitClasses, noName, supportImports };
+    RustConvertContext context { ffi, traitClasses, noName, supportImports };
     const RustReturnContext returnContext { ffi,    noName,       noName,
                                             noName, classImports, supportImports };
 
@@ -1941,6 +1968,11 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
 
         const std::string funcName = CFuncName(func);
         const SafeReturn ret = ClassifyMethodReturn(func, returnContext);
+
+        // Each free function gets a fresh namespace for its parameter names: macro-expanded
+        // parameters may otherwise repeat a component name and produce duplicate bindings.
+        std::set<std::string> usedParamNames;
+        context.used_param_names = &usedParamNames;
 
         // Collect safe params
         std::vector<RustSafeParam> params;
@@ -2504,7 +2536,7 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
                     "i.e.\n";
             body << "    /// for a value returned by a factory and not handed to wxWidgets; a\n";
             body << "    /// wx-owned window or child is destroyed by wx.\n";
-            body << "    pub fn delete(&self) {\n";
+            body << "    pub unsafe fn delete(&self) {\n";
             body << "        unsafe { sys::" << CFuncName(method) << "(self.as_ptr()) }\n";
             body << "    }\n\n";
             ++methodCount;
@@ -3081,7 +3113,7 @@ void RustEmitter::EmitClassFile(std::ostream& out, const ClassInfo& cls, const P
 // src/support.rs — string and geometry helpers shared by every wrapper
 // -------------------------------------------------------------------------
 
-void RustEmitter::GenerateSupport(const fs::path& srcDir)
+void RustEmitter::GenerateSupport(const ParsedFFI& ffi, const fs::path& srcDir)
 {
     const fs::path path = srcDir / "support.rs";
     ConditionalFileWriter out(path);
@@ -3096,6 +3128,31 @@ void RustEmitter::GenerateSupport(const fs::path& srcDir)
     out << "use std::os::raw::*;\n\n";
     out << "use crate::sys;\n";
     out << "use crate::traits::*;\n\n";
+
+    // support.rs calls these externs directly, so a model that omits one leaves an unresolved
+    // reference; report it at generation time rather than letting the crate fail to compile.
+    {
+        static constexpr std::array<std::string_view, 4> SUPPORT_EXTERNS {
+            "wxString_CreateLen", "wxString_GetString", "wxString_Delete", "wxCFree"
+        };
+        for (const std::string_view symbol: SUPPORT_EXTERNS)
+        {
+            bool found = false;
+            for (const FunctionDecl& func: ffi.free_functions)
+            {
+                if (IsValidFunction(func) && CFuncName(func) == symbol)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                ReportDiagnostic(DiagnosticSeverity::error,
+                                 "support.rs requires the " + std::string(symbol) + " extern");
+            }
+        }
+    }
 
     out << "/// Owned wxString used to pass a Rust string across the FFI boundary.\n";
     out << "/// The wxString is released when this value goes out of scope.\n";
@@ -3237,8 +3294,18 @@ void RustEmitter::GenerateSupport(const fs::path& srcDir)
     out << "        std::ptr::null_mut()\n";
     out << "    }\n";
     out << "}\n\n";
-    out << "impl WxEvtHandler for NoParent {}\n";
-    out << "impl WxWindow for NoParent {}\n\n";
+    // WxEvtHandler/WxWindow exist only when the model emits wxEvtHandler/wxWindow; a curated
+    // surface that drops either class must not leave an unresolved trait impl behind.
+    const std::set<std::string> traitClasses = BuildTraitClassSet(ffi);
+    if (traitClasses.contains("wxEvtHandler"))
+    {
+        out << "impl WxEvtHandler for NoParent {}\n";
+    }
+    if (traitClasses.contains("wxWindow"))
+    {
+        out << "impl WxWindow for NoParent {}\n";
+    }
+    out << "\n";
     out << "pub const NO_PARENT: NoParent = NoParent;\n";
 
     std::println(stderr, "  support.rs:          WxStr + take_string + Point/Size/Rect");

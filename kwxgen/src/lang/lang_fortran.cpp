@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [11-27-2026]
 
 #include "lang_fortran.h"
 
@@ -34,6 +35,9 @@ namespace fs = std::filesystem;
 // is wrapped well before that so the generated line never depends on how long the imported
 // names happen to be.
 static constexpr std::size_t FORTRAN_USE_LINE_LIMIT = 100;
+
+// Free-form Fortran caps a source line at 132 characters, continuation lines included.
+static constexpr std::size_t FORTRAN_SOURCE_LINE_LIMIT = 132;
 
 // The `wxString_Delete` export as the raw interface module spells it. Every wrapper that
 // converts a Fortran string to a wxString releases the buffer through it.
@@ -184,8 +188,15 @@ struct ConstantFortranName
                       });
 
     std::map<std::string, ConstantFortranName> names;
+    // A constant can be declared twice in the parsed surface. Naming must not depend on which
+    // copy is seen: the first declaration wins, exactly as it does for methods and events.
+    std::set<std::string> seen_export_names;
     for (const ConstantDecl* constant: sorted_constants)
     {
+        if (!seen_export_names.insert(constant->export_name).second)
+        {
+            continue;
+        }
         const std::string natural_name = FortranName(constant->export_name);
         // A constant's Fortran identifier is capped at 63 characters like every other
         // identifier. Without this, a long wxRichTextStyleOrganiserDialog ID spelling (68
@@ -195,14 +206,28 @@ struct ConstantFortranName
         bool renamed = name != natural_name;
         if (used.contains(ToLower(name)))
         {
-            const std::string base_name = name + "_FLAG";
+            // The cap above ran before the suffix was appended, so reserve room for the suffix
+            // before truncating again: 63 characters plus "_FLAG" is a fatal gfortran error.
+            const std::string suffix_marker = "_FLAG";
+            std::string base_name = name;
+            if (base_name.size() + suffix_marker.size() > FORTRAN_IDENTIFIER_LIMIT)
+            {
+                base_name.resize(FORTRAN_IDENTIFIER_LIMIT - suffix_marker.size());
+            }
+            base_name += suffix_marker;
             name = base_name;
             renamed = true;
             int suffix = 0;
             while (used.contains(ToLower(name)))
             {
                 ++suffix;
-                name = base_name + std::to_string(suffix);
+                const std::string numeric_suffix = std::to_string(suffix);
+                std::string candidate = base_name;
+                if (candidate.size() + numeric_suffix.size() > FORTRAN_IDENTIFIER_LIMIT)
+                {
+                    candidate.resize(FORTRAN_IDENTIFIER_LIMIT - numeric_suffix.size());
+                }
+                name = candidate + numeric_suffix;
             }
         }
         used.insert(ToLower(name));
@@ -426,7 +451,7 @@ static constexpr std::string_view FORTRAN_ROOT_CLASS = "wxObject";
         // Mirrors the returns_class branch of BuildFortranWrapperProcedure(): a wxString return
         // becomes a native Fortran string, so it never names a class type.
         if ((func.return_macro == "TClass" || func.return_macro == "TClassRef") &&
-            !func.return_arg.empty() && func.return_arg != "wxString")
+            !func.return_arg.empty() && TrimFortranTypeName(func.return_arg) != "wxString")
         {
             referenced_names.insert(TrimFortranTypeName(func.return_arg));
         }
@@ -591,8 +616,16 @@ CoverageInfo FortranEmitter::Coverage(const ParsedFFI& ffi_data) const
     report.key_count = ffi_data.keys.size();
     report.constant_count = ffi_data.constants.size();
 
-    const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
-    report.wrapped_classes.assign(class_names.begin(), class_names.end());
+    // Count from the same source GenerateClassModules() iterates, so a class the emitter skips
+    // can never be reported as wrapped.
+    const std::unordered_set<std::string> wrapped_names = CollectWrappedClasses(ffi_data);
+    for (const std::string& class_name: CollectFortranClassNames(ffi_data))
+    {
+        if (wrapped_names.contains(class_name))
+        {
+            report.wrapped_classes.push_back(class_name);
+        }
+    }
 
     // Mirror GenerateClassModules(): a class gets a module only when it owns at least one
     // valid method and its module name does not collide with an earlier class.
@@ -730,8 +763,15 @@ void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& 
                           return left.export_name < right.export_name;
                       });
 
+    std::set<std::string> emitted_constant_exports;
     for (const auto& constant: sorted_constants)
     {
+        // BuildConstantNames() maps a duplicate export name to the first declaration's
+        // identifier, so emitting the second copy would declare the same interface twice.
+        if (!emitted_constant_exports.insert(constant.export_name).second)
+        {
+            continue;
+        }
         if (constant.return_type == "wxString*")
         {
             // The C accessor allocates a wxString the caller owns. Its idiomatic form is a
@@ -839,7 +879,11 @@ std::size_t FortranEmitter::GenerateClassInterfaces(const ClassInfo& class_info,
 // Free Functions
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output)
+// Write the free-function interfaces, skipping any identifier already emitted into the same
+// module. Fortran is case-insensitive, so two exports that differ only in case cannot both be
+// declared; the first one wins.
+static void EmitFreeFunctionInterfaces(const ParsedFFI& ffi_data, std::ostream& output,
+                                       std::set<std::string>& emitted_interfaces)
 {
     if (ffi_data.free_functions.empty())
     {
@@ -848,10 +892,15 @@ void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostre
 
     output << "    ! Free functions\n\n";
 
-    size_t count = 0;
-    for (const auto& func: ffi_data.free_functions)
+    std::size_t count = 0;
+    for (const FunctionDecl& func: ffi_data.free_functions)
     {
         if (!IsValidFunction(func))
+        {
+            continue;
+        }
+        const std::string interface_name = ToLower(FortranCInterfaceIdentifier(CFuncName(func)));
+        if (!emitted_interfaces.insert(interface_name).second)
         {
             continue;
         }
@@ -861,6 +910,12 @@ void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostre
     }
 
     std::println(stderr, "  Free functions:   {:L}", count);
+}
+
+void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output)
+{
+    std::set<std::string> emitted_interfaces;
+    EmitFreeFunctionInterfaces(ffi_data, output, emitted_interfaces);
 }
 
 // -------------------------------------------------------------------------
@@ -898,10 +953,32 @@ void FortranEmitter::GenerateInterfaceModules(
         }
         if (module_name == plan.global_interface_module)
         {
-            GenerateEvents(events, output, recorder, module_name + ".f90");
-            GenerateKeys(keys, output, recorder, module_name + ".f90");
+            // Fortran is case-insensitive and the same C symbol can be declared twice, so
+            // events, keys, free functions and this module's class interfaces share one
+            // lowercased identifier set. The first declaration wins; the other stays available
+            // in the case-sensitive bindings.
+            std::vector<EventDecl> unique_events;
+            unique_events.reserve(events.size());
+            for (const EventDecl& event: events)
+            {
+                if (emitted_interfaces.insert(ToLower(FortranName(event.export_name))).second)
+                {
+                    unique_events.push_back(event);
+                }
+            }
+            std::vector<KeyDecl> unique_keys;
+            unique_keys.reserve(keys.size());
+            for (const KeyDecl& key_decl: keys)
+            {
+                if (emitted_interfaces.insert(ToLower(FortranName(key_decl.export_name))).second)
+                {
+                    unique_keys.push_back(key_decl);
+                }
+            }
+            GenerateEvents(unique_events, output, recorder, module_name + ".f90");
+            GenerateKeys(unique_keys, output, recorder, module_name + ".f90");
             GenerateConstants(ffi_data, output, recorder, module_name + ".f90");
-            GenerateFreeFunctions(ffi_data, output);
+            EmitFreeFunctionInterfaces(ffi_data, output, emitted_interfaces);
         }
 
         const std::map<std::string, std::vector<std::string>>::const_iterator class_iter =
@@ -945,8 +1022,10 @@ void FortranEmitter::GenerateInterfaceUmbrella(const FortranModulePlan& plan,
     ConditionalFileWriter output(outDir / "kwxffi_gen.f90");
 
     output << "! Code generated by kwxgen. DO NOT EDIT.\n";
-    output << "! Umbrella module. Prefer `use kwxffi_<area>` with an `only:` list: this module\n";
-    output << "! depends on every area module, so any raw interface change invalidates it.\n";
+    output
+        << "! Umbrella module. Prefer importing `kwxffi_<area>` directly with an `only:` list.\n";
+    output << "! This module depends on every area module, so any raw interface change invalidates "
+              "it.\n";
     output << "module kwxffi\n";
     output << "  use, intrinsic :: iso_c_binding\n";
     for (const std::string& module_name: plan.interface_modules)
@@ -1136,6 +1215,47 @@ static void EmitFortranUse(std::ostream& output, const std::string& module_name,
         --remaining;
     }
     output << line << "\n";
+}
+
+// Write one statement, breaking an over-long argument list at ", " boundaries with a trailing
+// continuation ampersand and the continuation indented to `indent`. Text that already fits on a
+// single line is emitted unchanged, so short statements stay byte-identical.
+[[nodiscard]] static std::string WrapFortranContinuation(const std::string& prefix,
+                                                         const std::string& body,
+                                                         const std::string& suffix,
+                                                         std::size_t indent)
+{
+    std::string wrapped = prefix + body + suffix;
+    if (wrapped.size() <= FORTRAN_SOURCE_LINE_LIMIT)
+    {
+        return wrapped;
+    }
+
+    wrapped.clear();
+    std::string line = prefix;
+    std::size_t piece_start = 0;
+    while (piece_start <= body.size())
+    {
+        const std::size_t separator = body.find(", ", piece_start);
+        const std::size_t piece_end =
+            (separator == std::string::npos) ? body.size() : (separator + 2);
+        const std::string piece = body.substr(piece_start, piece_end - piece_start);
+        if (line.size() + piece.size() > FORTRAN_SOURCE_LINE_LIMIT && line.size() > indent)
+        {
+            wrapped += line;
+            wrapped += " &\n";
+            line.assign(indent, ' ');
+        }
+        line += piece;
+        if (separator == std::string::npos)
+        {
+            break;
+        }
+        piece_start = piece_end;
+    }
+    wrapped += line;
+    wrapped += suffix;
+    return wrapped;
 }
 
 // Resolve the type each class extends. An empty, self-referential, or unknown parent extends
@@ -1617,8 +1737,10 @@ void FortranEmitter::GenerateTypeTree(const ParsedFFI& ffi_data, const FortranMo
         ConditionalFileWriter output(outDir / "kwx_types.f90");
 
         output << "! Code generated by kwxgen. DO NOT EDIT.\n";
-        output << "! Umbrella module. Prefer `use kwx_types_<area>` with an `only:` list: this\n";
-        output << "! module depends on every type module, so any type change invalidates it.\n";
+        output
+            << "! Umbrella module. Prefer importing `kwx_types_<area>` directly with an `only:`\n";
+        output << "! list. This module depends on every type module, so any type change "
+                  "invalidates it.\n";
         output << "module kwx_types\n";
         output << "    use, intrinsic :: iso_c_binding\n";
         output << "    use " << fortran_areas::TYPE_BASE_MODULE << "\n";
@@ -2088,7 +2210,8 @@ end module wx_events
     {
         return 1;
     }
-    if (first_param.macro_name == "TClass" && first_param.macro_arg == func.class_name)
+    if (first_param.macro_name == "TClass" &&
+        TrimFortranTypeName(first_param.macro_arg) == func.class_name)
     {
         return 1;
     }
@@ -2123,7 +2246,10 @@ end module wx_events
 // True when the only parameter a destructor declares is its receiver.
 [[nodiscard]] static bool IsFortranDestructor(const FunctionDecl& func)
 {
-    return func.is_destructor && func.params.size() == FortranReceiverParamCount(func);
+    // A destructor with no receiver declares no `self` dummy but its body still references one,
+    // so the receiver must be present as well as being the only parameter.
+    return func.is_destructor && FortranReceiverParamCount(func) > 0 &&
+           func.params.size() == FortranReceiverParamCount(func);
 }
 
 // A single wrapper procedure ready to be written into its class module.
@@ -2263,25 +2389,58 @@ struct FortranClassModuleState
 
 // Fortran type of the pointee behind a scalar-pointer macro. Fortran has no unsigned
 // integer, so T*Out and TUIntOut share integer(c_int) exactly as their value parameters do.
-[[nodiscard]] static std::string FortranScalarPointerType(const std::string& c_type)
+// Returns false when the pointee is outside the known set; the caller reports a diagnostic
+// rather than letting an unknown type silently become an integer(c_int) written through.
+[[nodiscard]] static bool FortranScalarPointerType(const std::string& c_type,
+                                                   std::string& declaration)
 {
     if (c_type == "long" || c_type == "unsigned long")
     {
-        return "integer(c_long)";
+        declaration = "integer(c_long)";
+        return true;
     }
     if (c_type == "double")
     {
-        return "real(c_double)";
+        declaration = "real(c_double)";
+        return true;
+    }
+    if (c_type == "float")
+    {
+        declaration = "real(c_float)";
+        return true;
+    }
+    if (c_type == "short" || c_type == "unsigned short")
+    {
+        declaration = "integer(c_short)";
+        return true;
     }
     if (c_type == "size_t")
     {
-        return "integer(c_size_t)";
+        declaration = "integer(c_size_t)";
+        return true;
     }
     if (c_type == "int64_t")
     {
-        return "integer(c_int64_t)";
+        declaration = "integer(c_int64_t)";
+        return true;
     }
-    return "integer(c_int)";
+    if (c_type == "char" || c_type == "TChar" || c_type == "signed char")
+    {
+        declaration = "character(c_char)";
+        return true;
+    }
+    if (c_type == "TUInt8" || c_type == "unsigned char")
+    {
+        declaration = "integer(c_int8_t)";
+        return true;
+    }
+    if (c_type.empty() || c_type == "int" || c_type == "unsigned" || c_type == "unsigned int" ||
+        c_type == "TUInt" || c_type == "TUInt16" || c_type == "TUInt32" || c_type == "TBool")
+    {
+        declaration = "integer(c_int)";
+        return true;
+    }
+    return false;
 }
 
 // True when a parameter is a scalar length argument for a neighbouring buffer. A TStringOut
@@ -2448,6 +2607,9 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     {
         dummy_names.insert(receiver_name);
     }
+    // The fallback result name is spelled literally in the emitted declarations, so a C
+    // parameter with that name must yield instead of becoming the function result variable.
+    dummy_names.insert("result_value");
     std::vector<std::string> dummy_declarations;
     std::vector<std::string> call_arguments;
     std::vector<std::string> local_declarations;
@@ -2697,8 +2859,8 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         if (kind == FortranParamKind::string_array_output ||
             kind == FortranParamKind::object_array_output)
         {
-            dummy_declarations.push_back("type(c_ptr), dimension(:), intent(out), target :: " +
-                                         base_name);
+            dummy_declarations.push_back(
+                "type(c_ptr), dimension(:), intent(out), contiguous, target :: " + base_name);
             call_arguments.push_back("c_loc(" + base_name + ")");
             continue;
         }
@@ -2767,8 +2929,23 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
                 cleanup_statements.push_back(base_name + " = (" + value_name + " /= 0)");
                 continue;
             }
-            dummy_declarations.push_back(FortranScalarPointerType(scalar_pointer.c_type) +
-                                         ", intent(" + intent + "), target :: " + base_name);
+            std::string pointer_type;
+            if (!FortranScalarPointerType(scalar_pointer.c_type, pointer_type))
+            {
+                // An unknown pointee must not silently become integer(c_int): a char, short or
+                // float written through a c_int dummy corrupts the callee's storage. Report it
+                // so the missing case can be added.
+                RecordFortranDiagnostic(
+                    diagnostics, FortranDiagnostic::Severity::warning,
+                    state.class_name + "." + func.method_name + " pointer parameter '" + base_name +
+                        "' has unsupported pointee type '" +
+                        (scalar_pointer.c_type.empty() ? std::string("unknown") :
+                                                         scalar_pointer.c_type) +
+                        "', falling back to integer(c_int)");
+                pointer_type = "integer(c_int)";
+            }
+            dummy_declarations.push_back(pointer_type + ", intent(" + intent +
+                                         "), target :: " + base_name);
             call_arguments.push_back("c_loc(" + base_name + ")");
             continue;
         }
@@ -2885,7 +3062,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
                 state.uses_free_cstring = true;
             }
         }
-        else if (returns_class && func.return_arg == "wxString")
+        else if (returns_class && TrimFortranTypeName(func.return_arg) == "wxString")
         {
             result_is_string = true;
             result_name = make_dummy_name("result_text");
@@ -2958,16 +3135,20 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
     // Assemble the call expression. The callee name must match the interface identifier
     // emitted for the raw C export, which shortens names over the Fortran identifier cap.
-    std::string call_expression = FortranCInterfaceIdentifier(c_function) + "(";
+    std::string joined_call_arguments;
     for (std::size_t arg_index = 0; arg_index < call_arguments.size(); ++arg_index)
     {
         if (arg_index > 0)
         {
-            call_expression += ", ";
+            joined_call_arguments += ", ";
         }
-        call_expression += call_arguments[arg_index];
+        joined_call_arguments += call_arguments[arg_index];
     }
-    call_expression += ")";
+    // The call line and the result assignment both embed this expression, so wrapping it here
+    // keeps a many-argument method inside free-form Fortran's 132-column limit. Continuation
+    // lines sit one level deeper than the statement body indentation (8).
+    const std::string call_expression = WrapFortranContinuation(
+        FortranCInterfaceIdentifier(c_function) + "(", joined_call_arguments, ")", 12);
 
     if (is_constructor)
     {
@@ -2986,8 +3167,13 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     else if (returns_value && result_is_string)
     {
         result_assignment = result_name + "_ptr = " + call_expression + "\n        " + result_name +
-                            " = from_wxstring(" + result_name +
-                            "_ptr)\n        call wxString_Delete(" + result_name + "_ptr)";
+                            " = from_wxstring(" + result_name + "_ptr)";
+        // The export only hands over ownership when it owns the wxString; deleting a borrowed
+        // string would double-free it.
+        if (func.returns_owned)
+        {
+            result_assignment += "\n        call wxString_Delete(" + result_name + "_ptr)";
+        }
     }
     else if (returns_value && result_is_wrapper)
     {
@@ -3023,7 +3209,8 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
     if (!returns_value)
     {
-        text << "    subroutine " << identifier << "(" << argument_list << ")\n";
+        text << WrapFortranContinuation("    subroutine " + identifier + "(", argument_list, ")", 8)
+             << "\n";
         for (const std::string& declaration: dummy_declarations)
         {
             text << "        " << declaration << "\n";
@@ -3056,8 +3243,9 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     }
     else
     {
-        text << "    function " << identifier << "(" << argument_list << ") result(" << result_name
-             << ")\n";
+        text << WrapFortranContinuation("    function " + identifier + "(", argument_list,
+                                        ") result(" + result_name + ")", 8)
+             << "\n";
         for (const std::string& declaration: dummy_declarations)
         {
             text << "        " << declaration << "\n";
@@ -3071,7 +3259,21 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         {
             text << "        " << statement << "\n";
         }
-        text << "        " << result_assignment << "\n";
+        if (is_destructor)
+        {
+            // A non-void destructor still has to honour the ownership guard and reset the
+            // handle, or the destroyed object stays owned and valid and the next destroy
+            // double-frees it.
+            text << "        if (self%owned .and. c_associated(self%ptr)) then\n";
+            text << "            " << result_name << " = " << call_expression << "\n";
+            text << "        end if\n";
+            text << "        self%ptr = c_null_ptr\n";
+            text << "        self%owned = .false.\n";
+        }
+        else
+        {
+            text << "        " << result_assignment << "\n";
+        }
         for (const std::string& statement: cleanup_statements)
         {
             text << "        " << statement << "\n";
@@ -3620,6 +3822,12 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
     }
     if (state.procedures.empty() && string_constants.empty())
     {
+        // BeginFile() already ran, so the surface recorder's file has to be closed before
+        // leaving or the next module's anchors land in a file that was never finished.
+        if (recorder != nullptr)
+        {
+            recorder->EndFile({});
+        }
         return;
     }
 
@@ -3734,13 +3942,13 @@ static constexpr std::string_view FORTRAN_APP_MODULE =
 !
 ! Usage:
 !   use wx_app
-!   call wx_initialize()
+!   ok = wx_initialize()
 !   ! ... create windows ...
-!   call wx_main_loop()
+!   exit_code = wx_main_loop()
 
 module wx_app
     use, intrinsic :: iso_c_binding
-    use kwx_types
+    use kwx_types_window, only: wxwindow_t
     implicit none
     private
 
@@ -4015,29 +4223,25 @@ contains
     ! Get application name
     !---------------------------------------------------------------------------
     function wx_get_app_name() result(name)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
         character(len=:), allocatable :: name
-        type(c_ptr) :: c_str_ptr
-        character(kind=c_char), pointer :: c_str_array(:)
-        integer :: i, len
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=1024), pointer :: f_str
+        integer :: n
 
-        c_str_ptr = kwxApp_GetAppName()
-        if (.not. c_associated(c_str_ptr)) then
+        c_str = kwxApp_GetAppName()
+        if (.not. c_associated(c_str)) then
             name = ""
             return
         end if
-
-        ! Find string length by searching for null terminator
-        len = 0
-        call c_f_pointer(c_str_ptr, c_str_array, [1024])  ! Max reasonable length
-        do i = 1, 1024
-            if (c_str_array(i) == c_null_char) exit
-            len = len + 1
-        end do
-
-        allocate(character(len=len) :: name)
-        do i = 1, len
-            name(i:i) = c_str_array(i)
-        end do
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            name = ""
+        else
+            name = f_str(1:n-1)
+        end if
+        call kwxApp_FreeString(c_str)
     end function wx_get_app_name
 
     !---------------------------------------------------------------------------
@@ -4055,29 +4259,25 @@ contains
     ! Get vendor name
     !---------------------------------------------------------------------------
     function wx_get_vendor_name() result(name)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
         character(len=:), allocatable :: name
-        type(c_ptr) :: c_str_ptr
-        character(kind=c_char), pointer :: c_str_array(:)
-        integer :: i, len
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=1024), pointer :: f_str
+        integer :: n
 
-        c_str_ptr = kwxApp_GetVendorName()
-        if (.not. c_associated(c_str_ptr)) then
+        c_str = kwxApp_GetVendorName()
+        if (.not. c_associated(c_str)) then
             name = ""
             return
         end if
-
-        ! Find string length by searching for null terminator
-        len = 0
-        call c_f_pointer(c_str_ptr, c_str_array, [1024])
-        do i = 1, 1024
-            if (c_str_array(i) == c_null_char) exit
-            len = len + 1
-        end do
-
-        allocate(character(len=len) :: name)
-        do i = 1, len
-            name(i:i) = c_str_array(i)
-        end do
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            name = ""
+        else
+            name = f_str(1:n-1)
+        end if
+        call kwxApp_FreeString(c_str)
     end function wx_get_vendor_name
 
     !---------------------------------------------------------------------------
@@ -4280,9 +4480,12 @@ contains
             return
         end if
         call c_f_pointer(c_str, f_str)
-        n = index(f_str, c_null_char) - 1
-        if (n <= 0) n = len(f_str)
-        desc = f_str(1:n)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            desc = ""
+        else
+            desc = f_str(1:n-1)
+        end if
         call kwxApp_FreeString(c_str)
     end function wx_get_os_description
 
@@ -4302,9 +4505,12 @@ contains
             return
         end if
         call c_f_pointer(c_str, f_str)
-        n = index(f_str, c_null_char) - 1
-        if (n <= 0) n = len(f_str)
-        uid = f_str(1:n)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            uid = ""
+        else
+            uid = f_str(1:n-1)
+        end if
         call kwxApp_FreeString(c_str)
     end function wx_get_user_id
 
@@ -4324,9 +4530,12 @@ contains
             return
         end if
         call c_f_pointer(c_str, f_str)
-        n = index(f_str, c_null_char) - 1
-        if (n <= 0) n = len(f_str)
-        uname = f_str(1:n)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            uname = ""
+        else
+            uname = f_str(1:n-1)
+        end if
         call kwxApp_FreeString(c_str)
     end function wx_get_user_name
 
