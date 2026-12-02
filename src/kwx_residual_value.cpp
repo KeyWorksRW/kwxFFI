@@ -147,6 +147,11 @@ extern "C"
         return static_cast<int64_t>(self->Tell());
     }
 
+    EXPORT int wxFFile_Write(wxFFile* self, wxString* text)
+    {
+        return self->Write(*text) ? 1 : 0;
+    }
+
     // ---- wxFFileInputStream / wxFFileOutputStream -----------------------------------
     EXPORT wxFFileInputStream* wxFFileInputStream_Create(wxString* fileName, wxString* mode)
     {

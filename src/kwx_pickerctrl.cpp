@@ -12,10 +12,11 @@
 extern "C"
 {
     EXPORT wxColourPickerCtrl* wxColorPickerCtrl_Create(wxWindow* parent, int id,
-                                                        const wxColour& colour, int x, int y, int width,
-                                                        int height, int style)
+                                                        const wxColour& colour, int x, int y,
+                                                        int width, int height, int style)
     {
-        return new wxColourPickerCtrl(parent, id, colour, wxPoint(x, y), wxSize(width, height), style);
+        return new wxColourPickerCtrl(parent, id, colour, wxPoint(x, y), wxSize(width, height),
+                                      style);
     }
 
     EXPORT void wxColorPickerCtrl_GetColour(wxColourPickerCtrl* self, wxColour* colour)
@@ -26,5 +27,17 @@ extern "C"
     EXPORT void wxColorPickerCtrl_SetColour(wxColourPickerCtrl* self, const wxColour& colour)
     {
         self->SetColour(colour);
+    }
+
+    // The allocating factory for wxColourPickerCtrl.  The generated export is the member
+    // wxColourPickerCtrl_Create, which can only re-create a picker that already exists, so the
+    // bindings had no way to produce the first instance.  The validator and name stay on their
+    // defaults, as wxTextCtrl_Create does.
+    EXPORT wxColourPickerCtrl* wxColourPickerCtrl_New(wxWindow* parent, int id, wxColour* col,
+                                                      int x, int y, int width, int height,
+                                                      long style)
+    {
+        return new wxColourPickerCtrl(parent, id, *col, wxPoint(x, y), wxSize(width, height), style,
+                                      wxDefaultValidator, wxColourPickerCtrlNameStr);
     }
 }

@@ -25,7 +25,25 @@ wxClosure::wxClosure(ClosureFun fun, void* data)
 
 wxClosure::~wxClosure()
 {
-    // call for the last time with a nullptr event. Give opportunity to clean up resources
+    // One final invocation with a null event: a destruction notification, not an
+    // event.  Every language bridge depends on it.
+    //
+    // wxWidgets 3.3 deletes the event user data this FFI installs (the wxCallback
+    // that owns this closure) from wxEvtHandler::~wxEvtHandler, which runs only
+    // after wxWindowBase has already destroyed the window's children.  A language
+    // runtime cannot observe that teardown from the outside, so this null
+    // invocation is the only signal that the connection's wxEvtHandler is gone.
+    // Bridges use it to mark the connection dead and to skip
+    // wxEvtHandler_Disconnect calls in their shutdown paths (LuaJIT's events.lua
+    // registry entry, Julia's `evt == C_NULL` guard, Fortran's
+    // `c_associated(evt)` guards).  Without it, a shutdown pass calls
+    // wxEvtHandler_Disconnect on handlers that already died with their window and
+    // faults inside freed memory.
+    //
+    // The callback must honour the null-event contract: treat it as "this
+    // connection is over", touch only its own bookkeeping, and never call
+    // wxWidgets -- the object graph is half torn down.  Live events keep arriving
+    // through Invoke(), which never passes a null event.
     if (m_fun)
     {
         m_fun((void*) m_fun, m_data, nullptr);

@@ -441,8 +441,8 @@ uses it any more**: every backend names a generated symbol for `app.set_top_wind
 | `typescript` | `true` | `run` (`run(): number`) | `setTopWindow` |
 
 The entry shapes are deliberately not unified; each reproduces the signature the consumer repo
-already publishes. `docs/runtime_contract.md` lists the files and the remaining hand-written
-build files.
+already publishes. `docs/runtime_contract.md` lists the files each backend owns and the one
+host file (`kwxLuaJIT/src/main.cpp`) that stays outside the generated tree.
 
 ---
 

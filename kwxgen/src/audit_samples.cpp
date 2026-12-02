@@ -2289,8 +2289,9 @@ int RunAuditSamples(const AuditOptions& options)
         // Served by a concrete handle under another name (src/wx_numvalidator.cpp).
         { "wxFloatingPointValidator", OWNER_NON_PORTABLE,
           "C++ template; use wxMakeFloatingPointValidator / wxFloatingPointValidator_*" },
-        { "wxIntegerValidator", OWNER_NON_PORTABLE,
-          "C++ template; use wxNumValidator_Create(0, style) and wxNumValidator_*" },
+        // wxIntegerValidator is a concrete wrapped class now (the unsigned instantiation), so
+        // it is no longer a template row here: the class is in the model and every backend
+        // wraps it.
         // C++-only templates the samples name in C++ positions: a member, a base class,
         // or a callback parameter type. There is no cross-boundary object to wrap.
         { "wxSharedPtr", OWNER_NON_PORTABLE,

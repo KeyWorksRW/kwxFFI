@@ -643,8 +643,9 @@ extern "C"
     }
     EXPORT wxString* kwxTextDropTarget_GetDropText(void* self)
     {
-        // Borrowed: the copy lives in the helper's hook state.
-        return const_cast<wxString*>(&((kwxTextDropTarget*) self)->GetDropText());
+        // Owned by the caller, which releases it with wxString_Delete. It must be a copy:
+        // the helper keeps the text in its own hook state for the lifetime of the target.
+        return new wxString(((kwxTextDropTarget*) self)->GetDropText());
     }
 
     // ---- kwxFileDropTarget ----
@@ -698,8 +699,9 @@ extern "C"
     }
     EXPORT wxArrayString* kwxFileDropTarget_GetDropFiles(void* self)
     {
-        // Borrowed: the copy lives in the helper's hook state.
-        return const_cast<wxArrayString*>(&((kwxFileDropTarget*) self)->GetDropFiles());
+        // Owned by the caller, which releases it with wxArrayString_Delete. It must be a copy:
+        // the helper keeps the array in its own hook state for the lifetime of the target.
+        return new wxArrayString(((kwxFileDropTarget*) self)->GetDropFiles());
     }
 
     EXPORT int wxDropTarget_GetData(void* self)

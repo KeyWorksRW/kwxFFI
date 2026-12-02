@@ -43,6 +43,7 @@
 #include "json_dump.h"
 #include "keys_parser.h"
 #include "lang/lang_common.h"
+#include "lang/lang_cpphost.h"
 #include "lang/lang_fortran.h"
 #include "lang/lang_go.h"
 #include "lang/lang_julia.h"
@@ -164,12 +165,18 @@ static void PrintUsage(const char* prog_name)
         stderr,
         "  {} generate-app --headers <dir> --defs <file> --lang <lang> [--out <dir>] [--check]",
         prog_name);
+    std::println(stderr,
+                 "  {} generate-app --headers <dir> --defs <file> --lang cpp --out <dir> [--check]",
+                 prog_name);
     std::println(stderr, "  {} verify   --headers <dir> --defs <file> --lang <lang> --dir <dir>",
                  prog_name);
     std::println(
         stderr, "  {} check    --headers <dir> --defs <file> [--deno <exe>] [--deno-config <file>]",
         prog_name);
     std::println(stderr, "  Available langs: fortran go julia lua rust typescript");
+    std::println(stderr,
+                 "  Host backend (generate-app only): cpp \u2014 the kwxApp_* bridge compiled into "
+                 "kwxFFI");
     std::println(stderr, "  {} exports  --headers <dir> --defs <file> --out <dir>", prog_name);
     std::println(stderr, "  {} diff     --headers <dir> --manifest <file>", prog_name);
     std::println(stderr, "  {} langs", prog_name);
@@ -640,6 +647,10 @@ static std::vector<std::unique_ptr<LanguageEmitter>> CreateEmitters()
     // emitters.push_back(std::make_unique<PerlEmitter>());
     emitters.push_back(std::make_unique<TypeScriptEmitter>());
     emitters.push_back(std::make_unique<RustEmitter>());
+    // The `cpp` host backend emits the kwxApp_* bridge kwxFFI itself compiles.  It is
+    // registered so `generate-app --lang cpp` can find it, and IsConsumerBackend() keeps it out
+    // of every command that iterates the consumer language list.
+    emitters.push_back(std::make_unique<CppHostEmitter>());
     return emitters;
 }
 
@@ -679,6 +690,12 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
 // Filename suffixes produced by each backend; used by `verify` when comparing a
 // generated directory against a reference directory.  Matching on the generated-name
 // suffix keeps hand-written files in the same directory out of the comparison.
+//
+// The Go list covers every non-`_gen.go` file `generate` writes, not just the class files.
+// event.go owns releaseEventBindings, which the Delete() of every EvtHandler-derived class
+// calls, and types.go owns Point/Size/Rect, which other class files use in signatures; a
+// `_gen.go`-only comparison passed while both were stale, so a consumer tree could hold
+// regenerated class files referencing helpers its runtime files did not define.
 [[nodiscard]] static std::vector<std::string_view> GeneratedSuffixes(std::string_view lang)
 {
     if (lang == "typescript")
@@ -704,7 +721,7 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
     {
         return { ".rs" };
     }
-    return { "_gen.go" };
+    return { "_gen.go", "modalhook.go", "event.go", "types.go" };
 }
 
 // Write the complete deno output to log_path.  No-op when no log path was requested.
@@ -821,6 +838,7 @@ static ParsedFFI RunParsers(const fs::path& headers_dir, const fs::path& defs_fi
         parsed_ffi.classes = std::move(classes_result.classes);
         parsed_ffi.parent_map = std::move(classes_result.parent_map);
         parsed_ffi.mixin_map = std::move(classes_result.mixin_map);
+        parsed_ffi.complete_structs = std::move(classes_result.complete_structs);
         // Merge any free functions (e.g., expPROPSHEET_*) found embedded in kwx_classes.h
         for (auto& func: classes_result.free_functions)
         {
@@ -1262,6 +1280,47 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
     return files;
 }
 
+// Every regular file below the `roots` directories of `dir`, relative to `dir` and sorted, with
+// duplicates removed.  A run whose output directory is a repository root must not have the rest
+// of that tree judged; scoping the scan to the directories the run wrote keeps the comparison to
+// its own surface.
+[[nodiscard]] static std::vector<fs::path> CollectTreeFilesUnder(const fs::path& dir,
+                                                                 const std::set<fs::path>& roots)
+{
+    std::vector<fs::path> files;
+    for (const fs::path& root: roots)
+    {
+        std::error_code directory_error;
+        const fs::path absolute_root = dir / root;
+        if (!fs::is_directory(absolute_root, directory_error))
+        {
+            continue;
+        }
+        for (const fs::directory_entry& entry:
+             fs::recursive_directory_iterator(absolute_root, directory_error))
+        {
+            if (directory_error)
+            {
+                break;
+            }
+            if (!entry.is_regular_file())
+            {
+                continue;
+            }
+            const fs::path relative_path = fs::relative(entry.path(), dir, directory_error);
+            if (directory_error)
+            {
+                break;
+            }
+            files.push_back(relative_path.lexically_normal());
+        }
+    }
+    std::ranges::sort(files);
+    const auto [first, last] = std::ranges::unique(files);
+    files.erase(first, last);
+    return files;
+}
+
 // A staging directory beside `target`: a `--check` run must never write into the target, and a
 // normal app run stages its output so the exact set of files it owns is known before pruning.
 [[nodiscard]] static fs::path StagingDirFor(const fs::path& target)
@@ -1311,7 +1370,23 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
     }
 
     const std::set<fs::path> staged_set(staged_files.begin(), staged_files.end());
-    for (const fs::path& relative_path: CollectTreeFiles(target))
+
+    // An app-surface run judges only the directories it wrote into, so an app directory that is
+    // a repository root does not report (or later prune) unrelated app-bannered files elsewhere
+    // in the tree.  The API tree's scan is unchanged: its directory is dedicated output.
+    std::set<fs::path> scan_roots;
+    if (app_surface)
+    {
+        for (const fs::path& relative_path: staged_files)
+        {
+            const fs::path parent = relative_path.parent_path();
+            scan_roots.insert(parent.empty() ? fs::path(".") : parent);
+        }
+    }
+
+    const std::vector<fs::path> target_files =
+        app_surface ? CollectTreeFilesUnder(target, scan_roots) : CollectTreeFiles(target);
+    for (const fs::path& relative_path: target_files)
     {
         if (staged_set.contains(relative_path))
         {
@@ -1555,6 +1630,12 @@ int main(int argc, char* argv[])
             bool any_error = false;
             for (const std::unique_ptr<LanguageEmitter>& all_emitter: all_emitters)
             {
+                // A host backend has no binding surface, so it owns no manifest: writing one
+                // would put a bridge description into a consumer's manifest directory.
+                if (!all_emitter->IsConsumerBackend())
+                {
+                    continue;
+                }
                 const std::string lang_name(all_emitter->Name());
                 const fs::path staging_dir =
                     fs::temp_directory_path() / ("kwxgen_surface_" + lang_name);
@@ -1622,6 +1703,14 @@ int main(int argc, char* argv[])
                 std::print(stderr, " {}", entry->Name());
             }
             std::println(stderr, "");
+            return 1;
+        }
+        if (!emitter->IsConsumerBackend())
+        {
+            std::println(stderr,
+                         "Error: 'generate' emits no API tree for the '{}' host backend; use "
+                         "'generate-app --lang {}'",
+                         args.lang, args.lang);
             return 1;
         }
 
@@ -2114,19 +2203,26 @@ int main(int argc, char* argv[])
         {
             for (const auto& emitter: emitters)
             {
-                selected.push_back(emitter.get());
+                // Coverage describes a binding surface; a host backend has none.
+                if (emitter->IsConsumerBackend())
+                {
+                    selected.push_back(emitter.get());
+                }
             }
         }
         else
         {
             const LanguageEmitter* const emitter = FindEmitter(emitters, args.lang);
-            if (!emitter)
+            if (!emitter || !emitter->IsConsumerBackend())
             {
                 std::println(stderr, "Error: unknown language '{}'", args.lang);
                 std::print(stderr, "Available:");
                 for (const auto& entry: emitters)
                 {
-                    std::print(stderr, " {}", entry->Name());
+                    if (entry->IsConsumerBackend())
+                    {
+                        std::print(stderr, " {}", entry->Name());
+                    }
                 }
                 std::println(stderr, "");
                 return 1;
@@ -2444,7 +2540,12 @@ int main(int argc, char* argv[])
         std::println("Available language backends:");
         for (const auto& emitter: emitters)
         {
-            std::println("  {}", emitter->Name());
+            // `langs` lists the languages a consumer generates into.  The `cpp` host backend
+            // is reachable only through `generate-app --lang cpp`, so it is not listed here.
+            if (emitter->IsConsumerBackend())
+            {
+                std::println("  {}", emitter->Name());
+            }
         }
         return 0;
     }

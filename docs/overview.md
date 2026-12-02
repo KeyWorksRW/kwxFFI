@@ -54,8 +54,7 @@ kwxFFI is a thin in-process shim, not a separate server: a pointer handed to a b
 | `kwxgen/` | The binding generator: standalone C++23, no wxWidgets dependency. |
 | `tests/` | `run_checks.py` plus CMake/CTest suites; `tests/expected/symbols.sha256` is the export digest. |
 | `tools/` | Developer utilities, such as the constants-value dump kwxgen consumes. |
-| `examples/` | Small consumer samples (`CApp`). |
-| `docs/` | This overview and `decisions.md`. |
+| `docs/` | Architecture, design decisions, the runtime contract and the app-bootstrap contract. |
 | `files_list.cmake` | `FFI_HDR_FILES` and `FFI_SRC_FILES`: every file the library builds. |
 | `.tts/` | Task scripts, including `build-release.ps1`. |
 
@@ -214,6 +213,10 @@ The FFI supports `wxAppConsole` for programs that are not GUI applications. The 
 
 Console application traits install `wxLogStderr` and a console `wxMessageOutput`, so `LogError()` / `LogWarning()` and command-line help or syntax errors reach stderr through wx log formatting rather than hand-written writes. Subsystem choice belongs to the consumer's executable rule, not to the library: the kwxFFI archive is subsystem-neutral, and a console program must be linked with the console subsystem (MSVC `/SUBSYSTEM:CONSOLE`, CMake `add_executable()` without `WIN32`, no `-mwindows` for MinGW/clang, `go build` without `-ldflags "-H windowsgui"`).
 
+## The application bridge (`kwxApp_*`)
+
+GUI applications start wxWidgets through the generated application bridge: `include/kwxapp_host.h` and `src/kwxapp_host.cpp` are `kwxgen generate-app --lang cpp` output, compiled into this library, and callable from plain C. Every binding calls them instead of compiling its own `wxApp` subclass, so a process has exactly one definition of each `kwxApp_*` symbol. The GUI bootstrap sequence, the console path and its mutual exclusivity with the bridge, the build subsystem rules, string ownership, the 100 ms idle floor and the deliberate `kwxApp_` prefix overlap with `include/kwx_hook_exports.h` are the contract recorded in [app_bootstrap.md](app_bootstrap.md); [runtime_contract.md](runtime_contract.md) lists the app files `generate-app` owns per backend.
+
 ## kwxgen — the binding generator
 
 `kwxgen` is a standalone C++23 executable in `kwxgen/` with no wxWidgets dependency. It parses the headers into an in-memory model and renders each language backend from that model, so no binding hand-writes signature wrappers. It never modifies kwxFFI: `generate` writes only into a consumer tree.
@@ -224,6 +227,7 @@ Pipeline: `kwxgen.config.json` (optional, current directory) → `RunParsers` (`
 |---------|---------|
 | `parse` | Dump the parsed model as JSON. |
 | `generate` | Write bindings into a consumer tree. |
+| `generate-app` | Write the app/runtime surface (`generate-app --lang cpp` writes the `kwxApp_*` bridge) into a tree; `--check` is the drift gate. |
 | `verify` | Regenerate into a temp directory and compare with what is committed. |
 | `check` | Generate TypeScript into a temp directory and run `deno check`. |
 | `exports` | Write `.def` / `.map` / `.exp` for the complete surface. |
@@ -261,6 +265,8 @@ The suite is expected to be green. A `guard_lint`, `guard_parity` or `export_sna
 ## Related documentation
 
 - `docs/decisions.md` — rationale for the null-check policy, profiles, parity and helper conventions.
+- `docs/runtime_contract.md` — which runtime files `kwxgen` owns per language, and the names a consumer may rely on.
+- `docs/app_bootstrap.md` — the application bridge (`kwxApp_*`) contract: bootstrap sequence, console path, subsystem rules, string ownership and the idle floor.
 - `kwxgen/README.md` — generator usage.
 - `tests/README.md` — check semantics and CTest layout.
 

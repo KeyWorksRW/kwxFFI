@@ -7,8 +7,12 @@
 // borrowed, an in-place mutator returns void, and a wxString result is a dup'ed UTF-8 TString
 // freed with wxCFree.
 
+// The callback table the bundle factory below takes; self-contained, so it may precede
+// kwx_wrapper.h.
+#include "kwx_bitmap_bundle_impl.h"
 #include "kwx_wrapper.h"
 
+#include <bit>
 #include <wx/aboutdlg.h>
 #include <wx/animate.h>
 #include <wx/appprogress.h>
@@ -51,6 +55,61 @@ static char* KwxDup(const wxString& text)
     // wxStrdup copies the UTF-8 bytes into a malloc'd block, which wxCFree releases.
     return ::wxStrdup(text.utf8_str());
 }
+
+// wxBitmapBundleImpl whose three virtuals forward to the caller's function table.  The table is
+// copied, so the caller's copy may be temporary; userData is only ever handed back to the
+// callbacks, and destroy is fired from the destructor.  See include/kwx_residual_misc_extra.h
+// for the ownership contract the foreign side relies on.
+class kwxBitmapBundleImplCallbacks : public wxBitmapBundleImpl
+{
+public:
+    kwxBitmapBundleImplCallbacks(const wxBitmapBundleImplCallbacks& callbacks, void* user_data) :
+        m_callbacks(callbacks), m_user_data(user_data)
+    {
+    }
+
+    ~kwxBitmapBundleImplCallbacks() override
+    {
+        if (m_callbacks.destroy != nullptr)
+        {
+            m_callbacks.destroy(m_user_data);
+        }
+    }
+
+    wxSize GetDefaultSize() const override
+    {
+        int width = 0;
+        int height = 0;
+        m_callbacks.get_default_size(m_user_data, &width, &height);
+        return wxSize(width, height);
+    }
+
+    wxSize GetPreferredBitmapSizeAtScale(double scale) const override
+    {
+        int width = 0;
+        int height = 0;
+        m_callbacks.get_preferred_size(m_user_data, scale, &width, &height);
+        return wxSize(width, height);
+    }
+
+    wxBitmap GetBitmap(const wxSize& size) override
+    {
+        wxBitmap* bitmap =
+            static_cast<wxBitmap*>(m_callbacks.get_bitmap(m_user_data, size.x, size.y));
+        if (bitmap == nullptr)
+        {
+            return wxBitmap();
+        }
+        // Copy first: the callback's object is ours now, and the copy shares its ref data.
+        const wxBitmap result = *bitmap;
+        delete bitmap;
+        return result;
+    }
+
+private:
+    wxBitmapBundleImplCallbacks m_callbacks;
+    void* m_user_data;
+};
 
 extern "C"
 {
@@ -178,6 +237,55 @@ extern "C"
     EXPORT void wxBitmapBundleImpl_IncRef(wxBitmapBundleImpl* self)
     {
         self->IncRef();
+    }
+
+    EXPORT wxBitmapBundleImplCallbacks* wxBitmapBundleImplCallbacks_Create()
+    {
+        return new wxBitmapBundleImplCallbacks {};
+    }
+
+    EXPORT void wxBitmapBundleImplCallbacks_Delete(wxBitmapBundleImplCallbacks* self)
+    {
+        delete self;
+    }
+
+    EXPORT void wxBitmapBundleImplCallbacks_SetGetDefaultSize(wxBitmapBundleImplCallbacks* self,
+                                                              void* pFunction)
+    {
+        self->get_default_size = std::bit_cast<wxBitmapBundleImplGetDefaultSizeFunc>(pFunction);
+    }
+
+    EXPORT void wxBitmapBundleImplCallbacks_SetGetPreferredSize(wxBitmapBundleImplCallbacks* self,
+                                                                void* pFunction)
+    {
+        self->get_preferred_size = std::bit_cast<wxBitmapBundleImplGetPreferredSizeFunc>(pFunction);
+    }
+
+    EXPORT void wxBitmapBundleImplCallbacks_SetGetBitmap(wxBitmapBundleImplCallbacks* self,
+                                                         void* pFunction)
+    {
+        self->get_bitmap = std::bit_cast<wxBitmapBundleImplGetBitmapFunc>(pFunction);
+    }
+
+    EXPORT void wxBitmapBundleImplCallbacks_SetDestroy(wxBitmapBundleImplCallbacks* self,
+                                                       void* pFunction)
+    {
+        self->destroy = std::bit_cast<wxBitmapBundleImplDestroyFunc>(pFunction);
+    }
+
+    EXPORT wxBitmapBundle*
+        wxBitmapBundle_FromImplFactory(const wxBitmapBundleImplCallbacks* callbacks,
+                                       void* user_data)
+    {
+        if (callbacks == nullptr || callbacks->get_default_size == nullptr ||
+            callbacks->get_preferred_size == nullptr || callbacks->get_bitmap == nullptr)
+        {
+            return nullptr;
+        }
+        // FromImpl takes over the reference the new implementation holds; the bundle then
+        // Ref()/UnRef()s it through wxRefCounter like any other bundle implementation.
+        return new wxBitmapBundle(
+            wxBitmapBundle::FromImpl(new kwxBitmapBundleImplCallbacks(*callbacks, user_data)));
     }
 
     // ---- wxCalendarDateAttr / wxCaret ------------------------------------------------

@@ -4,7 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
-// CR: [11-27-2026]
+// CR: [11-30-2026]
 
 #include "lang_julia.h"
 
@@ -12,6 +12,7 @@
 #include "julia_type_map.h"
 #include "lang_common.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <map>
 #include <print>
 #include <set>
+#include <sstream>
 #include <system_error>
 #include <tuple>
 #include <unordered_map>
@@ -51,16 +53,26 @@ static const std::unordered_set<std::string> kSkipClass = {
 // A missing entry does not merely shadow: the module also exports the name, which makes it
 // ambiguous with the Base generic function in the consumer's Main -- `push!` (from
 // kwxArtProv_Push) broke every generated constructor and the event bridge for exactly that reason.
+// Membership is decided by Base's exports alone: a merely `public` Base name such as `release`
+// raises no ambiguity in the consumer's Main, so it stays module-local and is deliberately absent.
 static const std::unordered_set<std::string> kBaseMethodNames = {
-    "append!", "bind",     "broadcast!", "close",    "compile", "contains",      "copy",
-    "copy!",   "count",    "delete!",    "detach",   "display", "dump",          "eof",
-    "error",   "float",    "flush",      "get",      "get!",    "get_extension", "get_offset",
-    "insert!", "length",   "lock",       "mkdir",    "open",    "parse",         "pause",
-    "peek",    "position", "prepend!",   "print",    "push!",   "pwd",           "read",
-    "read!",   "rename",   "replace",    "replace!", "resize!", "run",           "seek",
-    "show",    "size",     "sort",       "sort!",    "time",    "touch",         "unlock",
-    "wait",    "write",    "yield"
+    "abs",      "abs2",     "append!",       "bind",       "broadcast!", "close",  "compile",
+    "contains", "copy",     "copy!",         "count",      "delete!",    "detach", "display",
+    "dump",     "empty!",   "eof",           "error",      "fd",         "float",  "flush",
+    "get",      "get!",     "get_extension", "get_offset", "insert!",    "kill",   "last",
+    "length",   "lock",     "mkdir",         "open",       "parse",      "pause",  "peek",
+    "position", "prepend!", "print",         "push!",      "pwd",        "read",   "read!",
+    "rename",   "replace",  "replace!",      "resize!",    "run",        "seek",   "show",
+    "size",     "sort",     "sort!",         "time",       "touch",      "unlock", "wait",
+    "write",    "yield"
 };
+
+// A Base export whose documented contract the wxWidgets method cannot honour, so the method must
+// not extend it either: Base.empty(x) returns an empty collection of x's type, while
+// wxRegion::Empty is a bool predicate that duplicates the is_empty wrapper.  The method keeps its
+// module-local name (WxWidgets.empty stays callable) but is withheld from the export list, so
+// `using WxWidgets` leaves Base's `empty` resolvable in the consumer's Main.
+static const std::unordered_set<std::string> kUnexportedBaseCollisions = { "empty" };
 // One entry in a class file's duplicate-dispatch guard: the C symbol that claimed a Julia dispatch
 // signature, and the Julia name the wrapper was emitted under.
 struct JuliaEmittedSignature
@@ -1569,9 +1581,11 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
     }
 
     // Module-local bindings only: a Base.-qualified name extends an existing generic function and
-    // is not something the module can export.
+    // is not something the module can export.  A name that shadows a Base export without extending
+    // it (kUnexportedBaseCollisions) is withheld too, so `using WxWidgets` leaves the Base binding
+    // resolvable in the consumer's Main.
     const bool base_qualified = method_name.starts_with("Base.");
-    if (!base_qualified)
+    if (!base_qualified && !kUnexportedBaseCollisions.contains(method_name))
     {
         s_idiomatic_exports.insert(method_name);
     }
@@ -1753,6 +1767,15 @@ static bool EmitIdiomaticMethod(std::ostream& output, const FunctionDecl& func,
             free_record.params = std::move(surface_params);
             free_record.ret = surface_ret;
             free_record.anchor = "function " + method_name + "(";
+            // Only the _wx_wrap branch of JuliaReturnExpr hands the caller an object to release;
+            // every other shape converts to a host value (or borrows) and leaves nothing.
+            if (func.returns_owned && !func.return_arg.empty() &&
+                wrapped_classes.contains(func.return_arg) && func.return_arg != "wxString" &&
+                !kSkipStruct.contains(func.return_arg))
+            {
+                free_record.owned = true;
+                free_record.dispose = "Base.delete!";
+            }
             recorder->AddFree(std::move(free_record));
         }
         else
@@ -1788,6 +1811,10 @@ void JuliaEmitter::Generate(const ParsedFFI& parsed_ffi, const fs::path& outDir)
     ResetDiagnostics();
     const DiagnosticSinkScope sink_scope(*this);
     GenerateInto(parsed_ffi, outDir, surface_recorder());
+    if (surface_recorder() != nullptr)
+    {
+        RecordSurfaceAppLayer();
+    }
     // Do not claim the tree was generated after an error: the run is about to fail.
     if (ErrorCount() == 0)
     {
@@ -1888,32 +1915,31 @@ end
 // wx_app_gen.jl - the kwxApp lifecycle
 // -------------------------------------------------------------------------
 
-void JuliaEmitter::GenerateAppFile(const fs::path& app_dir)
-{
-    // Was the lifecycle half of the hand-written src/core/kwxapp.jl.  The event bridge that
-    // followed it is emitted into wx_events_gen.jl by GenerateApp instead: wx_connect! and
-    // wx_disconnect! are already defined there, and a second definition of the same method
-    // makes the module fail to precompile ("Method overwriting is not permitted during Module
-    // precompilation").  The emitted text is byte-identical to lines 1-92 of that file after
-    // the generation banner, so the two can be diffed.
-    static constexpr std::string_view kLifecycle =
-        R"JL(# Application layer for the GUI samples.
+// Was the lifecycle half of the hand-written src/core/kwxapp.jl.  The event bridge that
+// followed it is emitted into wx_events_gen.jl by GenerateApp instead: wx_connect! and
+// wx_disconnect! are already defined there, and a second definition of the same method
+// makes the module fail to precompile ("Method overwriting is not permitted during Module
+// precompilation").  That hand-written copy predates generation; this emitted text is now
+// the authoritative lifecycle.  Hoisted to file scope so RecordSurfaceAppLayer rebuilds exactly
+// the bytes GenerateAppFile writes.
+static constexpr std::string_view kJuliaAppLifecycle =
+    R"JL(# Application layer for the GUI samples.
 #
 # kwxgen generates the complete widget surface into wx/: every class, its
 # constructor, its accessors, the sizer operations, the constants, and the
 # event primitives (`wxClosure` and `Base.bind`).  Samples call that surface
 # directly.
 #
-# The two things kwxgen cannot generate are the GUI application lifecycle and
-# the Julia callback trampoline.  Both are provided by src/cpp/kwxApp.cpp,
-# which is compiled into kwxFFI.dll (see CMakeLists.txt), so this file is the
-# only hand-written Julia that remains: the kwxApp_* declarations, the
-# run_app/exit_app helpers, and the event bridge that turns a Julia Function
-# into a generated wxClosure.
+# This file is the generated application lifecycle, emitted by
+# `kwxgen generate-app` (`generate` owns the API tree).  It declares the
+# kwxApp_* functions implemented by the kwxFFI bridge
+# (include/kwxapp_host.h), provides run_app/exit_app, and holds the
+# wxEntryCleanup shutdown the lifecycle must run.  The event bridge lives in
+# wx_events_gen.jl.
 
 using ..KwxFFI: libkwxFFI
 
-# ── kwxApp lifecycle (src/cpp/kwxApp.cpp) ─────────────────────────
+# ── kwxApp lifecycle (kwxFFI bridge, include/kwxapp_host.h) ───────
 function kwxapp_initialize()
     ccall((:kwxApp_Initialize, libkwxFFI), Cint,
           (Cint, Ptr{Ptr{Cchar}}), 0, C_NULL)
@@ -1996,6 +2022,8 @@ set_exit_on_frame_delete(flag::Bool) = kwxapp_setexitonframedelete(flag)
 
 )JL";
 
+void JuliaEmitter::GenerateAppFile(const fs::path& app_dir)
+{
     if (!EnsureDirectory(app_dir))
     {
         return;
@@ -2010,7 +2038,101 @@ set_exit_on_frame_delete(flag::Bool) = kwxapp_setexitonframedelete(flag)
     }
 
     WriteGeneratedAppHeader(writer, "#");
-    writer << kLifecycle;
+    writer << kJuliaAppLifecycle;
+}
+
+// The one declaration prefix a Julia module-level function uses.  Four leading spaces: the
+// inner constructors of the guarded `mutable struct wxString` are indented one level deeper and
+// are therefore not candidates, and a nested block's helper is never mistaken for a top-level
+// function.
+static constexpr std::array<std::string_view, 1> kJuliaLayerPrefixes = { "    function " };
+
+// One row per function wx_app_gen.jl declares, in emission order.  The two one-line aliases
+// (`exit_app()` and `set_exit_on_frame_delete(...)`) are anchored on their whole emitted form
+// rather than on `function `, which is all EndFile needs to resolve them to a line.
+static const std::array<LayerFunctionSpec, 12> kJuliaAppLayer = { {
+    { .name = "kwxapp_initialize",
+      .params = {},
+      .ret = "nothing",
+      .anchor = "function kwxapp_initialize()" },
+    { .name = "kwxapp_mainloop",
+      .params = {},
+      .ret = "nothing",
+      .anchor = "function kwxapp_mainloop()" },
+    { .name = "kwxapp_exit", .params = {}, .ret = "nothing", .anchor = "function kwxapp_exit()" },
+    { .name = "kwxapp_shutdown",
+      .params = {},
+      .ret = "nothing",
+      .anchor = "function kwxapp_shutdown()" },
+    { .name = "kwxapp_setappname",
+      .params = { "name::String" },
+      .ret = "nothing",
+      .anchor = "function kwxapp_setappname(name::String)" },
+    { .name = "kwxapp_settopwindow",
+      .params = { "window::Ptr{Cvoid}" },
+      .ret = "nothing",
+      .anchor = "function kwxapp_settopwindow(window::Ptr{Cvoid})" },
+    { .name = "kwxapp_setexitonframedelete",
+      .params = { "flag::Bool" },
+      .ret = "nothing",
+      .anchor = "function kwxapp_setexitonframedelete(flag::Bool)" },
+    { .name = "kwxapp_initallimagehandlers",
+      .params = {},
+      .ret = "nothing",
+      .anchor = "function kwxapp_initallimagehandlers()" },
+    { .name = "run_app",
+      .params = { "setup::Function" },
+      .ret = "nothing",
+      .summary = "Initialize wxWidgets, call `setup()` (where the windows are created), then",
+      .anchor = "function run_app(setup::Function; app_name::String=\"wxApp\")" },
+    { .name = "exit_app",
+      .params = {},
+      .ret = "nothing",
+      .summary = "Signal the event loop to exit.",
+      .anchor = "exit_app() =" },
+    { .name = "set_top_window",
+      .params = { "window" },
+      .ret = "nothing",
+      .summary = "Set the top-level window.  The event loop exits when this window closes.",
+      .anchor = "function set_top_window(window)" },
+    { .name = "set_exit_on_frame_delete",
+      .params = { "flag::Bool" },
+      .ret = "nothing",
+      .summary = "Control whether the app exits when the top window is deleted.  Default is true.",
+      .anchor = "set_exit_on_frame_delete(flag::Bool) =" },
+} };
+
+void JuliaEmitter::RecordSurfaceAppLayer() const
+{
+    SurfaceRecorder* const recorder = surface_recorder();
+    if (recorder == nullptr)
+    {
+        return;
+    }
+
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer, "#");
+    buffer << kJuliaAppLifecycle;
+    const std::string text = buffer.str();
+
+    recorder->BeginFile("wx_app_gen.jl");
+    recorder->SetAppGroup("wx/wx_app_gen.jl",
+                          { "App output: written by generate-app, not by generate. "
+                            "src/core/kwxapp.jl is repo-side and not kwxgen output." });
+    std::ignore = CheckLayerTable(kJuliaAppLayer, text, kJuliaLayerPrefixes, "wx/wx_app_gen.jl");
+    for (const LayerFunctionSpec& row: kJuliaAppLayer)
+    {
+        recorder->AddApp(SurfaceLayerItem { .name = std::string(row.name),
+                                            .params = row.params,
+                                            .ret = row.ret,
+                                            .summary = row.summary,
+                                            .anchor = std::string(row.anchor),
+                                            .owned = row.owned,
+                                            .dispose = row.dispose });
+    }
+    recorder->EndFile(text);
+    recorder->AddAppFile("wx/wx_app_gen.jl");
+    recorder->AddAppFile("wx/wx_events_gen.jl");
 }
 
 // The generation sequence without the summary line, so VerifyUiDescriptor can rebuild the tree
@@ -2035,7 +2157,7 @@ void JuliaEmitter::GenerateInto(const ParsedFFI& parsed_ffi, const fs::path& out
     GenerateFreeFunctions(parsed_ffi, outDir);
     GenerateModule(outDir, parsed_ffi.lib_name);
     GenerateTypePreamble(parsed_ffi, outDir);                // abstract roots + _wx_wrap
-    GenerateStringRuntime(outDir);                           // wxString + C string helpers
+    GenerateStringRuntime(outDir, recorder);                 // wxString + C string helpers
     GenerateIdiomaticStructs(parsed_ffi, outDir);            // every wrapper struct, ahead of use
     GenerateIdiomaticClasses(parsed_ffi, outDir, recorder);  // idiomatic Julia wrappers
     GenerateIdiomaticFreeFunctions(parsed_ffi, outDir, recorder);  // idiomatic top-level wrappers
@@ -2163,18 +2285,63 @@ void JuliaEmitter::GenerateTypePreamble(const ParsedFFI& parsed_ffi, const fs::p
 // wxstring_gen.jl — wxString lifecycle and free-standing C string helpers
 // -------------------------------------------------------------------------
 
+// One row per function wxstring_gen.jl declares.  The anchor is the exact leading text of the
+// declaration in the emitted module, which is what CheckLayerTable claims and what EndFile
+// resolves to a 1-based line.
+static const std::array<LayerFunctionSpec, 7> kJuliaHelpersLayer = { {
+    { .name = "wxString",
+      .params = { "s::AbstractString" },
+      .ret = "wxString",
+      .summary = "construct a wxString from a Julia string (allocates; finalizer frees it)",
+      .anchor = "    function wxString(s::AbstractString)" },
+    { .name = "wxString",
+      .params = { "ptr::Ptr{Cvoid}", "own::Bool = false" },
+      .ret = "wxString",
+      .summary = "wrap an existing wxString*; frees it only when own is true",
+      .anchor = "    function wxString(ptr::Ptr{Cvoid}, own::Bool = false)" },
+    { .name = "Base.delete!",
+      .params = { "ws::wxString" },
+      .ret = "nothing",
+      .summary = "release the wxString and clear its pointer",
+      .anchor = "    function Base.delete!(ws::wxString)" },
+    { .name = "Base.String",
+      .params = { "ws::wxString" },
+      .ret = "String",
+      .summary = "copy the wxString's UTF-8 text into a Julia String",
+      .anchor = "    function Base.String(ws::wxString)" },
+    { .name = "_wx_take_cstring",
+      .params = { "ptr::Ptr{Cchar}" },
+      .ret = "String",
+      .summary = "copy a caller-owned UTF-8 C string, then free it with wxCFree",
+      .anchor = "    function _wx_take_cstring(ptr::Ptr{Cchar})" },
+    { .name = "_wx_borrow_cstring",
+      .params = { "ptr::Ptr{Cchar}" },
+      .ret = "String",
+      .summary = "copy a borrowed UTF-8 C string; the buffer is never freed",
+      .anchor = "    function _wx_borrow_cstring(ptr::Ptr{Cchar})" },
+    { .name = "_wx_take_wxstring",
+      .params = { "ptr::Ptr{Cvoid}" },
+      .ret = "String",
+      .summary = "copy a caller-owned wxString* into a String, then delete it",
+      .anchor = "    function _wx_take_wxstring(ptr::Ptr{Cvoid})" },
+} };
+
 // Ported from the consumer's core/strings.jl, which was correct apart from relying on a
 // hand-written file.  TString parameters never need this type; only TClass(wxString)
 // parameters and TClass(wxString) returns do.
-void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
+void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir, SurfaceRecorder* recorder)
 {
     const fs::path path = outDir / "wxstring_gen.jl";
-    ConditionalFileWriter output(path);
-    if (!output.is_open())
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
     {
         ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
         return;
     }
+
+    // The text is buffered so the same bytes reach the file and the manifest recorder.
+    std::ostringstream buffer;
+    std::ostream& output = buffer;
 
     WriteGeneratedHeader(output, "#");
 
@@ -2252,6 +2419,30 @@ void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
     output << "    end\n";
     output << "end\n";
 
+    const std::string text = buffer.str();
+    writer << text;
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("wxstring_gen.jl");
+        recorder->SetHelperGroup("wx/wxstring_gen.jl",
+                                 { "src/core/kwxapp.jl and src/WxWidgets.jl are repo-side; they "
+                                   "are not kwxgen output." });
+        std::ignore =
+            CheckLayerTable(kJuliaHelpersLayer, text, kJuliaLayerPrefixes, "wx/wxstring_gen.jl");
+        for (const LayerFunctionSpec& row: kJuliaHelpersLayer)
+        {
+            recorder->AddHelper(SurfaceLayerItem { .name = std::string(row.name),
+                                                   .params = row.params,
+                                                   .ret = row.ret,
+                                                   .summary = row.summary,
+                                                   .anchor = std::string(row.anchor),
+                                                   .owned = row.owned,
+                                                   .dispose = row.dispose });
+        }
+        recorder->EndFile(text);
+    }
+
     std::println(stderr, "  wxstring_gen.jl:     wxString runtime");
 }
 
@@ -2270,10 +2461,32 @@ void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
 #endif
 }
 
-// Single-quote a path for a POSIX shell so `$(...)`, backticks and backslashes expand to
-// nothing, wrapping each embedded single quote in the close/escape/reopen sequence.
+// Quote one command-line argument for the shell that std::system() actually uses.
+// POSIX /bin/sh: single quotes make `$(...)`, backticks and backslashes expand to nothing, and
+// an embedded quote is wrapped in the close/escape/reopen sequence.
+// Windows: std::system() routes through cmd.exe, which does not recognise single quotes at all
+// -- they reach the child process as literal characters and the argument never matches a file.
+// cmd.exe needs double quotes, with an embedded double quote doubled so it cannot terminate the
+// quoted run early.  Both arguments of the parse-check command go through this one helper, so a
+// path containing a space stays a single argument on either platform.
 [[nodiscard]] static std::string QuoteForShell(const std::string& text)
 {
+#if defined(_WIN32)
+    std::string quoted = "\"";
+    for (const char character: text)
+    {
+        if (character == '"')
+        {
+            quoted += "\"\"";
+        }
+        else
+        {
+            quoted += character;
+        }
+    }
+    quoted += '"';
+    return quoted;
+#else
     std::string quoted = "'";
     for (const char character: text)
     {
@@ -2288,6 +2501,7 @@ void JuliaEmitter::GenerateStringRuntime(const fs::path& outDir)
     }
     quoted += "'";
     return quoted;
+#endif
 }
 
 [[nodiscard]] static std::string TrimEdges(const std::string& text)
@@ -2992,6 +3206,56 @@ void JuliaEmitter::GenerateModule(const fs::path& outDir, const std::string& lib
     return nullptr;
 }
 
+// True when a Create* factory result is owned by C++ as soon as it is handed to its container,
+// so the Julia wrapper must stay borrowed (no finalizer):
+//   * wxClosure           -- wxEvtHandler_Bind()/Connect() wrap it in a wxCallback whose DecRef()
+//                            deletes it together with the handler.
+//   * any wxSizer subclass -- wxWindow::SetSizer() and wxSizer::AddSizer() delete it.
+//   * wxMenu, wxMenuItem   -- wxMenuBar::Append() and wxMenu::Append() delete it.
+//   * the grid hook helpers -- kwx_grid_extra.h:120-123 states the contract: "a renderer created
+//                            by kwxGridCellRendererHook_Create is owned by the cell attribute or
+//                            grid it is passed to, an editor by the grid, and a provider by the
+//                            table".  kwxGridTable is the same bargain -- wxGrid_SetTable() takes
+//                            the table (its takeOwnership argument) and the grid deletes it at
+//                            teardown.  A finalizer on such a wrapper double-frees the object the
+//                            grid/attribute/table already deletes; the hook objects are the only
+//                            family where C++ takes ownership even though the class keeps a
+//                            _Delete binding of its own (kwxGridTable::Delete) or inherits one
+//                            through the wxObject root, so the hierarchy walk below cannot decide
+//                            it -- the header contract is per symbol and is listed here.
+// A finalizer on the wrapper freed an object its C++ owner also deletes, which crashed in
+// wxObject_Delete (sizer, grid hook, grid table) and wxClosure::~wxClosure (closure) at shutdown.
+[[nodiscard]] static bool JuliaIsCppOwnedFactory(const ParsedFFI& parsed_ffi,
+                                                 const std::string& class_name)
+{
+    if (class_name == "wxClosure" || class_name == "wxMenu" || class_name == "wxMenuItem")
+    {
+        return true;
+    }
+
+    if (class_name == "kwxGridCellRendererHook" || class_name == "kwxGridCellAttrProviderHook" ||
+        class_name == "kwxGridColumnHeaderRendererHook" ||
+        class_name == "kwxGridCellActivatableEditorHook" || class_name == "kwxGridTable")
+    {
+        return true;
+    }
+
+    const ClassInfo* current = JuliaFindClass(parsed_ffi, class_name);
+    for (int depth = 0; current != nullptr && depth < 64; ++depth)
+    {
+        if (current->name == "wxSizer")
+        {
+            return true;
+        }
+        if (current->parent.empty())
+        {
+            return false;
+        }
+        current = JuliaFindClass(parsed_ffi, current->parent);
+    }
+    return false;
+}
+
 // True when the curated surface flattened wxFoo's inheritance: both wxFoo and wxFooBase are wrapped
 // classes declared with the same parent, although wxFoo really derives from wxFooBase.
 [[nodiscard]] static bool
@@ -3191,9 +3455,12 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
                 }
             }
             ctor_record.ret = class_info.name;
-            // A skipped struct is carried by a borrowed root ref; a window is owned by its parent.
-            // Only a non-skipped, non-window factory object is owned by the wrapper.
-            ctor_record.owned = !skip_struct && !class_info.is_window_derived;
+            // A skipped struct is carried by a borrowed root ref, a window is owned by its parent,
+            // and a C++-owned factory (see JuliaIsCppOwnedFactory) is owned by its container.
+            // Only a non-skipped, non-window factory object the emitter finalizes is owned by the
+            // wrapper; the record must agree with the emitted `_wx_attach_finalizer` flag.
+            ctor_record.owned = !skip_struct && !class_info.is_window_derived &&
+                                !JuliaIsCppOwnedFactory(parsed_ffi, class_info.name);
             ctor_record.anchor = "function " + julia_name + "(";
             recorder->AddCtor(class_info.name, std::move(ctor_record));
         }
@@ -3283,6 +3550,11 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
                 output << "    isnothing(" << parent_param_name << ") || push!("
                        << parent_param_name << ".children, obj)\n";
             }
+        }
+        else if (JuliaIsCppOwnedFactory(parsed_ffi, class_info.name))
+        {
+            // Borrowed: C++ owns it once it is attached (see JuliaIsCppOwnedFactory).
+            output << "    obj = _wx_attach_finalizer(" << class_info.name << "(ptr), false)\n";
         }
         else
         {
@@ -3445,6 +3717,49 @@ void JuliaEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo&
     }
 }
 
+// -------------------------------------------------------------------------
+// Factory-handle classes: C++ templates the C surface exposes through free functions
+// -------------------------------------------------------------------------
+
+// wxFloatingPointValidator<T> is a class template, so kwxFFI declares no TClassDef for it.  The
+// C surface publishes wxMakeFloatingPointValidator[WithPrecision], which hands back a bare
+// void*, plus the wxFloatingPointValidator_Set*/Get* accessors that take that pointer.  Every
+// other backend can pass the raw pointer along, but Julia needs a concrete type: the accessors
+// must resolve as methods on it, and a parameter typed Union{wxValidatorBase, Nothing}
+// (wxWindow::SetValidator) rejects an untyped Ptr{Cvoid}.  Each entry therefore gets a thin
+// struct over the factory's pointer plus one method per <Class>_<Member> free function, derived
+// by EmitJuliaFactoryHandleFile.  Add an entry here -- never a per-sample special case -- when
+// another template-only class reaches the Julia surface that way.
+struct JuliaFactoryHandle
+{
+    const char* class_name;  // wrapper type emitted into wx_structs_gen.jl
+    const char* base_name;   // wxWidgets base class, for the dispatch supertype
+};
+
+static constexpr JuliaFactoryHandle kFactoryHandles[] = {
+    { "wxFloatingPointValidator", "wxValidator" },
+};
+
+// A class the curated model already declares has a full TClassDef wrapper; the thin one must not
+// shadow it, because two structs of one name fail to load.
+[[nodiscard]] static bool JuliaFactoryHandleIsEmittable(const ParsedFFI& parsed_ffi,
+                                                        const JuliaFactoryHandle& handle)
+{
+    return !kSkipClass.contains(handle.class_name) &&
+           JuliaFindClass(parsed_ffi, handle.class_name) == nullptr;
+}
+
+// The dispatch supertype for a factory handle: the abstract base generated for its wxWidgets base
+// (wxValidator -> wxValidatorBase), so the thin struct is accepted wherever that base is expected.
+// A concrete struct cannot subtype another concrete struct, so a base with no dispatch base gets
+// no supertype and the generated file still loads.
+[[nodiscard]] static std::string JuliaFactoryHandleParent(const std::string& base_name)
+{
+    const std::unordered_map<std::string, std::string>::const_iterator iter =
+        s_polymorphic_bases.find(base_name);
+    return iter == s_polymorphic_bases.end() ? std::string() : iter->second;
+}
+
 // One generated mutable struct.  Emitted into wx_structs_gen.jl for every wrapped class with a
 // concrete struct; a kSkipStruct class or a fixed abstract root is declared abstractly in
 // types_gen.jl instead.
@@ -3477,6 +3792,73 @@ static void EmitIdiomaticStruct(std::ostream& output, const ClassInfo& class_inf
     output << "end\n\n";
 }
 
+// The thin struct of a factory handle.  One field only: the wrapper carries the factory's pointer
+// and never owns it -- wxWindow::SetValidator clones the validator and owns the clone, so a
+// finalizer here would free a pointer the caller has already released.
+static void EmitJuliaFactoryHandleStruct(std::ostream& output, const JuliaFactoryHandle& handle)
+{
+    const std::string parent = JuliaFactoryHandleParent(handle.base_name);
+    output << "mutable struct " << handle.class_name;
+    if (!parent.empty())
+    {
+        output << " <: " << parent;
+    }
+    output << "\n    ptr::Ptr{Cvoid}\nend\n\n";
+}
+
+// One factory-handle class file.  The struct's implicit constructor takes the factory's pointer
+// unchanged (the C surface has no Create* factory to wrap), and every <Class>_<Member> free
+// function becomes a method on that pointer.
+static void EmitJuliaFactoryHandleFile(std::ostream& output, const JuliaFactoryHandle& handle,
+                                       const ParsedFFI& parsed_ffi,
+                                       const std::unordered_set<std::string>& wrapped_classes,
+                                       SurfaceRecorder* recorder)
+{
+    WriteGeneratedHeader(output, "#");
+
+    const std::string prefix = std::string(handle.class_name) + "_";
+    std::unordered_map<std::string, JuliaEmittedSignature> emitted_signatures;
+    for (const FunctionDecl& accessor: parsed_ffi.free_functions)
+    {
+        if (!IsValidFunction(accessor))
+        {
+            continue;
+        }
+        const std::string symbol = CFuncName(accessor);
+        if (!symbol.starts_with(prefix) || accessor.params.empty() ||
+            !IsJuliaOpaqueReceiverParam(accessor.params.front()))
+        {
+            // Not this class's accessor, or it does not name the handle first, so it is not an
+            // instance method at all.
+            continue;
+        }
+        // Re-present the accessor as an instance method: its leading void* is the receiver, which
+        // becomes the TSelf the emitter already understands, so it is never forwarded as well.
+        FunctionDecl method = accessor;
+        method.class_name = handle.class_name;
+        method.method_name = symbol.substr(prefix.size());
+        method.c_func_name = symbol;
+        method.has_self = true;
+        method.is_constructor = false;
+        method.is_destructor = false;
+        method.params.erase(method.params.begin());
+        method.params.insert(method.params.begin(),
+                             Param { "TSelf(" + std::string(handle.class_name) + ")", "TSelf",
+                                     handle.class_name, "pObject" });
+        std::ignore = EmitIdiomaticMethod(output, method, handle.class_name, false, wrapped_classes,
+                                          emitted_signatures, recorder, handle.class_name);
+    }
+
+    if (recorder != nullptr)
+    {
+        SurfaceClass class_record;
+        class_record.name = handle.class_name;
+        class_record.file = JuliaClassFileName(handle.class_name);
+        class_record.parent = handle.base_name;
+        recorder->AddClass(std::move(class_record));
+    }
+}
+
 void JuliaEmitter::GenerateIdiomaticStructs(const ParsedFFI& parsed_ffi, const fs::path& outDir)
 {
     const fs::path path = outDir / "wx_structs_gen.jl";
@@ -3500,6 +3882,18 @@ void JuliaEmitter::GenerateIdiomaticStructs(const ParsedFFI& parsed_ffi, const f
             continue;
         }
         EmitIdiomaticStruct(output, class_entry, parsed_ffi);
+        ++count;
+    }
+
+    // Template-only classes reached through factory free functions (see kFactoryHandles): a thin
+    // struct over the factory's Ptr{Cvoid}, after the model classes so the file stays stable.
+    for (const JuliaFactoryHandle& handle: kFactoryHandles)
+    {
+        if (!JuliaFactoryHandleIsEmittable(parsed_ffi, handle))
+        {
+            continue;
+        }
+        EmitJuliaFactoryHandleStruct(output, handle);
         ++count;
     }
 
@@ -3587,6 +3981,39 @@ void JuliaEmitter::GenerateIdiomaticClasses(const ParsedFFI& parsed_ffi, const f
         }
 
         master << "include(\"" << fileName << "\")\n";
+    }
+
+    // Factory-handle classes get a class file of their own, included before the free functions it
+    // derives its methods from (and before the export list either way).
+    for (const JuliaFactoryHandle& handle: kFactoryHandles)
+    {
+        if (!JuliaFactoryHandleIsEmittable(parsed_ffi, handle))
+        {
+            continue;
+        }
+        const std::string handle_file_name = JuliaClassFileName(handle.class_name);
+        const fs::path handle_path = outDir / handle_file_name;
+
+        ConditionalFileWriter output(handle_path);
+        if (!output.is_open())
+        {
+            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + handle_path.string());
+            continue;
+        }
+        ++classCount;
+        s_idiomatic_exports.insert(handle.class_name);
+
+        if (recorder != nullptr)
+        {
+            recorder->BeginFile(handle_file_name);
+        }
+        EmitJuliaFactoryHandleFile(output, handle, parsed_ffi, wrapped_classes, recorder);
+        if (recorder != nullptr)
+        {
+            recorder->EndFile(output.str());
+        }
+
+        master << "include(\"" << handle_file_name << "\")\n";
     }
     master << "include(\"wx_freefuncs_gen.jl\")\n";
     // Last: `export` is only meaningful once every binding above exists.  This file is included

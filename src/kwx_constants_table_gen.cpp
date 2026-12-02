@@ -2624,6 +2624,7 @@ extern "C"
     int expwxSL_MIN_MAX_LABELS();
     int expwxSL_RIGHT();
     int expwxSL_SELRANGE();
+    int expwxSL_TICKS();
     int expwxSL_TOP();
     int expwxSL_VALUE_LABEL();
     int expwxSL_VERTICAL();
@@ -3227,12 +3228,12 @@ extern "C"
     int expwxYES_NO();
     int expwxZIP_FORMAT_ZIP64();
 
-    static int s_values[3222];
+    static int s_values[3223];
     static std::once_flag s_once;
 
     WXFFI_EXPORT(int, kwxConstants_IntCount)()
     {
-        return 3222;
+        return 3223;
     }
 
     WXFFI_EXPORT(const int*, kwxConstants_IntTable)()
@@ -5783,7 +5784,8 @@ extern "C"
                            s_values[i++] = expwxROLE_SYSTEM_TOOLTIP();
                            s_values[i++] = expwxROLE_SYSTEM_WHITESPACE();
                            s_values[i++] = expwxROLE_SYSTEM_WINDOW();
-                           s_values[i++] = expwxRichTextFormattingDialog_Option_AllowPixelFontSize();
+                           s_values[i++] =
+                               expwxRichTextFormattingDialog_Option_AllowPixelFontSize();
                            s_values[i++] = expwxSASH_BOTTOM();
                            s_values[i++] = expwxSASH_DRAG_DRAGGING();
                            s_values[i++] = expwxSASH_DRAG_LEFT_DOWN();
@@ -5861,6 +5863,7 @@ extern "C"
                            s_values[i++] = expwxSL_MIN_MAX_LABELS();
                            s_values[i++] = expwxSL_RIGHT();
                            s_values[i++] = expwxSL_SELRANGE();
+                           s_values[i++] = expwxSL_TICKS();
                            s_values[i++] = expwxSL_TOP();
                            s_values[i++] = expwxSL_VALUE_LABEL();
                            s_values[i++] = expwxSL_VERTICAL();
@@ -6469,7 +6472,7 @@ extern "C"
 
     WXFFI_EXPORT(const char* const*, kwxConstants_NameTable)()
     {
-        static const char* const s_names[3222] = {
+        static const char* const s_names[3223] = {
             "EVT_ACCELERATOR_KEY",
             "EVT_ACTIVATE",
             "EVT_ACTIVATE_APP",
@@ -9090,6 +9093,7 @@ extern "C"
             "SL_MIN_MAX_LABELS",
             "SL_RIGHT",
             "SL_SELRANGE",
+            "SL_TICKS",
             "SL_TOP",
             "SL_VALUE_LABEL",
             "SL_VERTICAL",

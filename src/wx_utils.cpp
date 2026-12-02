@@ -906,7 +906,9 @@ namespace kwx
             return ::wxIslower(wxUniChar(static_cast<wxUint32>(character)));
         }
 
-        EXPORT void* wxMakeFloatingPointValidator(double* value, int style)
+        // Returns a caller-owned validator: wxWindowBase::SetValidator clones it, so the
+        // original has to be released with wxValidator_Delete once the window took its clone.
+        EXPORT wxValidator* wxMakeFloatingPointValidator(double* value, int style)
         {
             return new wxFloatingPointValidator<double>(value, style);
         }
@@ -1090,6 +1092,22 @@ namespace kwx
         EXPORT int wxArrayInt_IsEmpty(wxArrayInt* self)
         {
             return self->IsEmpty() ? 1 : 0;
+        }
+
+// wxDynamicCast(obj, TYPE) as a callable.  The wx macro has no C form, and
+// wxCheckDynamicCast() above needs a wxClassInfo* a binding cannot build from a
+// type name, so this resolves the name first.  The #undef is confined to this
+// translation unit and follows the last use of the macro in it.
+#undef wxDynamicCast
+        EXPORT void* wxDynamicCast(wxObject* obj, char* class_name)
+        {
+            if (!obj || !class_name)
+            {
+                return nullptr;
+            }
+
+            const wxClassInfo* info = wxClassInfo::FindClass(wxString::FromUTF8(class_name));
+            return info && obj->IsKindOf(info) ? obj : nullptr;
         }
     }
 }  // namespace kwx

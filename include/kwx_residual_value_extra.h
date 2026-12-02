@@ -62,6 +62,8 @@ int wxFFile_GetKind(TSelf(wxFFile) pObject);
 TString wxFFile_GetName(TSelf(wxFFile) pObject);
 TInt64 wxFFile_Length(TSelf(wxFFile) pObject);
 TInt64 wxFFile_Tell(TSelf(wxFFile) pObject);
+// Writes the string to the open file in the file's own encoding; false means the write failed.
+TBool wxFFile_Write(TSelf(wxFFile) pObject, TClass(wxString) text);
 
 TClass(wxFFileInputStream)
     wxFFileInputStream_Create(TClass(wxString) fileName, TClass(wxString) mode);

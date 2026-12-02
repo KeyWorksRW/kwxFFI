@@ -76,6 +76,14 @@ public:
     // Short name of the language backend (e.g., "go", "lua").
     virtual std::string_view Name() const = 0;
 
+    // True when this backend generates a binding for a consumer repository.  False marks a
+    // host backend (the `cpp` bridge emitter): it emits code kwxFFI itself compiles and is not
+    // a language any consumer generates into.  The commands that iterate every emitter --
+    // `--lang all`, `langs`, `coverage --require-parity`, `--wx_surface` -- skip a backend that
+    // is not a consumer backend, otherwise a host emitter would write a bridge into every
+    // consumer's manifest directory.
+    [[nodiscard]] virtual bool IsConsumerBackend() const { return true; }
+
     // Diagnostics the last Generate() run recorded at error severity: the emitted code is known
     // to disagree with the model.  A non-zero count must fail the run, otherwise the generator
     // reports success while writing a binding it has already flagged as wrong.

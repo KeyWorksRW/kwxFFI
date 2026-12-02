@@ -167,6 +167,53 @@ std::size_t RemoveStaleGeneratedFiles(const std::filesystem::path& dir,
     return removed_count;
 }
 
+std::vector<std::filesystem::path>
+    CollectOwnedAppFiles(const std::filesystem::path& dir,
+                         const std::set<std::filesystem::path>& expected)
+{
+    // The directories that hold this run's output, relative to `dir` and de-duplicated.  An
+    // empty `expected` owns nothing, which keeps a failed run from scanning (and pruning) an
+    // unrelated tree.
+    std::set<std::filesystem::path> scan_roots;
+    for (const std::filesystem::path& relative_path: expected)
+    {
+        const std::filesystem::path parent = relative_path.parent_path();
+        scan_roots.insert(parent.empty() ? std::filesystem::path(".") : parent);
+    }
+
+    std::vector<std::filesystem::path> files;
+    for (const std::filesystem::path& scan_root: scan_roots)
+    {
+        const std::filesystem::path absolute_root = dir / scan_root;
+        std::error_code directory_error;
+        if (!std::filesystem::is_directory(absolute_root, directory_error))
+        {
+            continue;
+        }
+
+        for (const std::filesystem::directory_entry& entry:
+             std::filesystem::recursive_directory_iterator(absolute_root, directory_error))
+        {
+            if (directory_error)
+            {
+                break;
+            }
+            if (!entry.is_regular_file())
+            {
+                continue;
+            }
+            const std::filesystem::path relative_path =
+                std::filesystem::relative(entry.path(), dir, directory_error).lexically_normal();
+            if (directory_error)
+            {
+                break;
+            }
+            files.push_back(relative_path);
+        }
+    }
+    return files;
+}
+
 std::size_t RemoveStaleAppFiles(const std::filesystem::path& dir,
                                 const std::set<std::filesystem::path>& expected)
 {
@@ -177,36 +224,22 @@ std::size_t RemoveStaleAppFiles(const std::filesystem::path& dir,
     }
 
     std::vector<std::filesystem::path> stale_files;
-    for (const std::filesystem::directory_entry& entry:
-         std::filesystem::recursive_directory_iterator(dir, directory_error))
+    for (const std::filesystem::path& relative_path: CollectOwnedAppFiles(dir, expected))
     {
-        if (directory_error)
-        {
-            break;
-        }
-        if (!entry.is_regular_file())
-        {
-            continue;
-        }
-        const std::filesystem::path relative_path =
-            std::filesystem::relative(entry.path(), dir, directory_error).lexically_normal();
-        if (directory_error)
-        {
-            break;
-        }
+        const std::filesystem::path absolute_path = dir / relative_path;
         if (expected.contains(relative_path))
         {
             continue;
         }
-        if (!HasGeneratedBanner(entry.path()))
+        if (!HasGeneratedBanner(absolute_path))
         {
             continue;
         }
-        if (!HasAppSurfaceBanner(entry.path()))
+        if (!HasAppSurfaceBanner(absolute_path))
         {
             continue;  // API-tree output in a shared directory — never removed here.
         }
-        stale_files.push_back(entry.path());
+        stale_files.push_back(absolute_path);
     }
 
     std::size_t removed_count = 0;

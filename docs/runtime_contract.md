@@ -8,18 +8,26 @@ written by `kwxgen generate-app`; the API tree (the class and free-function file
 The list is a contract, not a snapshot: renaming a name in this page is a breaking change and needs
 a major bump of the generator, because consumers compile against these symbols.
 
-| backend | app output file | emitter-owned helper names | hand-written, by decision |
+| backend | app output file | emitter-owned helper names | consumer-owned file (never generated) |
 |---|---|---|---|
-| `fortran` | `wx_app.f90` | `wx_main_loop`, `wx_set_top_window`; `module wx_app` and every public procedure name are frozen (`use kwxffi` consumer code binds them) | — |
-| `go` | `app.go` | `Run` (`func Run(onInit func() bool)`), `SetTopWindow`; `Bell`, `InitAllImageHandlers`, `SafeYield`, `Yield` are generated free functions in `functions_gen.go` | — |
-| `julia` | `wx_app_gen.jl` | `run_app`, `kwxapp_settopwindow`; `wx_connect!` / `wx_disconnect!` live in `wx_events_gen.jl` (a second definition of the same method breaks module precompilation) | — |
-| `lua` | `app.lua` | `kwxffi_idiomatic_gen`, `SetTopWindow` (no entry point is emitted) | `src/main.cpp` — the host-provided main loop |
-| `rust` | `src/app_host.rs` (relative to the crate root, which is `--out`) | `main`, `app_host::set_top_window`, `app_host::init_all_image_handlers`; `lib.rs` declares `pub mod app_host;` | `build.rs` — the link directive |
-| `typescript` | `kwxApp.ts` | `run` (`run(): number`), `setTopWindow` | — |
+| `fortran` | `wx/wx_app.f90` | `wx_main_loop`, `wx_set_top_window`; `module wx_app` and every public procedure name are frozen (`use kwxffi` consumer code binds them) | — |
+| `go` | `wx/app.go` | `Run` (`func Run(onInit func() bool)`), `SetTopWindow`; `Bell`, `InitAllImageHandlers`, `SafeYield`, `Yield` are generated free functions in `functions_gen.go` | — |
+| `julia` | `wx/wx_app_gen.jl` | `run_app`, `kwxapp_settopwindow`; the `wx_connect!` / `wx_disconnect!` event glue lives in `wx/wx_events_gen.jl` (a second definition of the same method breaks module precompilation) | — |
+| `lua` | `wx/app.lua` (with `wx/events.lua`) | `App.new`, `App:MainLoop`, `App:SetTopWindow` and the other `App:` lifecycle methods (no entry point is emitted); the `_M.connect*` event glue lives in `wx/events.lua` | `src/main.cpp` — the host that provides the process main loop and calls the emitter's helper; it sits beside the app tree, not in it, and is never pruned |
+| `rust` | `wx/src/app_host.rs` (relative to the crate root, which is `--out`) | `initialize`, `main_loop`, `shutdown`, `set_top_window`, `init_all_image_handlers`; the generated `lib.rs` declares `pub mod app_host;`, so `generate-app` must run before `cargo build` | — the generated crate (`wx/`) holds only `Cargo.toml` and `src/`; the link directives live in each sample's own `build.rs`, outside the generated tree |
+| `typescript` | `src/kwxApp.ts` | `run` (`run(): number`), `setTopWindow` | — |
+| `cpp` | `include/kwxapp_host.h` and `src/kwxapp_host.cpp` | every `kwxApp_*` symbol; this backend writes no API tree and is reachable only through `generate-app --lang cpp` | — |
+
+The `cpp` row is not a consumer binding: it emits the C application bridge that kwxFFI itself
+compiles, so the six language repositories call one implementation instead of each compiling its
+own copy. It is therefore excluded from `--lang all`, `langs`, `coverage --require-parity` and
+`--wx_surface`, and the contract it publishes is [app_bootstrap.md](app_bootstrap.md).
 
 `emit_entry` is `true` for `fortran`, `go`, `julia` and `typescript`: the generated file owns the
-process entry point. For `lua` and `rust` the entry stays in a hand-written host, so the emitter
-names the helper and not the entry.
+process entry point. For `lua` and `rust` it is `false` — the entry point is outside the generated
+app file (LuaJIT's `src/main.cpp` calls the emitter's helper; the Rust crate is a library, so its
+`app_host` module exports `initialize`/`main_loop`/`shutdown` and the sample's own `main` drives
+them) — so the emitter names the helpers and not the entry.
 
 ## Ownership rule
 
@@ -31,9 +39,9 @@ bytes. That banner is the only ownership test:
 - a file carrying only the API banner belongs to `generate` and is never touched by `generate-app`;
 - a file with neither banner is hand-written and is never touched.
 
-The two hand-written files in the table above are therefore safe in the same tree as generated
-output: `kwxRust/build.rs` and `kwxLuaJIT/src/main.cpp` never carry the banner, are never pruned,
-and must never be described as generated.
+The one consumer-owned file in the table above is therefore safe beside the generated output:
+`kwxLuaJIT/src/main.cpp` never carries the banner, is never pruned, and must never be described as
+generated.
 
 ## Version pin
 
@@ -43,4 +51,5 @@ the major component of the first non-blank, non-`#` line and exits 1 with one li
 empty pin or an unreadable pin. See
 [Decision: kwxgen ships a semver and consumers pin the major](decisions.md#decision-kwxgen-ships-a-semver-and-consumers-pin-the-major)
 for the contract and [Decision: Phase 6 emits each backend's app surface from `GenerateApp`](decisions.md#decision-phase-6-emits-each-backends-app-surface-from-generateapp)
-for the per-backend bytes each row is required to reproduce.
+for the per-backend bytes each row is required to reproduce. The `cpp` row is explained by
+[Decision: the `cpp` host backend owns the `kwxApp_` application bridge](decisions.md#decision-the-cpp-host-backend-owns-the-kwxapp_-application-bridge).

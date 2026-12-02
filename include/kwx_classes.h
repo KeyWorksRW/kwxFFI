@@ -122,11 +122,24 @@ void kwxClient_Delete(TSelf(kwxClient) pObject);
 void kwxClient_MakeConnection(TSelf(kwxClient) pObject, TClass(wxString) host,
                               TClass(wxServer) server, TClass(wxString) topic);
 
+// kwxCommand -- a command whose Do()/Undo() the binding implements.
+//
+// The `callback` handed to kwxCommand_Create has the type
+//
+//     void (*)(void* pObject, int undo)
+//
+// `undo` is 0 for Do() and 1 for Undo(). Every language runtime's callback thunk returns
+// void, so the callback reports its outcome with kwxCommand_SetDoResult before it returns:
+// Do()/Undo() return the published value instead of the thunk's (indeterminate) return.
+// A callback that publishes nothing is treated as success, because
+// wxCommandProcessor::Submit() deletes a command whose Do() returns false -- publishing
+// false is only correct when the callback also reverted its own change to the model.
 TClassDefExtend(kwxCommand, wxCommand) TBool kwxCommand_CanUndo(TSelf(kwxCommand) pObject);
 TClass(kwxCommand)
     kwxCommand_Create(int canUndo, TClass(wxString) name, void* pObject, void* callback);
 void kwxCommand_Delete(TSelf(kwxCommand) pObject);
 TClass(wxString) kwxCommand_GetName(TSelf(kwxCommand) pObject);
+void kwxCommand_SetDoResult(TSelf(kwxCommand) pObject, TBool result);
 
 TClassDefExtend(kwxConnection, wxConnection) int kwxConnection_Advise(TSelf(kwxConnection) pObject,
                                                                       TClass(wxString) item,
@@ -213,7 +226,7 @@ int kwxFileDropTarget_GetDropResult(TSelf(kwxFileDropTarget) pObject);
 void kwxFileDropTarget_SetOnDropFilesWithData(TSelf(kwxFileDropTarget) pObject, void* pFunction,
                                               void* data);
 void kwxFileDropTarget_SetDropFilesResult(TSelf(kwxFileDropTarget) pObject, int result);
-// borrowed: the copy is owned by the helper and is valid only while the hook runs
+// owned: a newly allocated copy of the dropped files, released with wxArrayString_Delete
 TClass(wxArrayString) kwxFileDropTarget_GetDropFiles(TSelf(kwxFileDropTarget) pObject);
 
 TClassDefExtend(kwxGridTable, wxGridTableBase) TClass(kwxGridTable)
@@ -351,7 +364,7 @@ int kwxTextDropTarget_GetDropResult(TSelf(kwxTextDropTarget) pObject);
 void kwxTextDropTarget_SetOnDropTextWithData(TSelf(kwxTextDropTarget) pObject, void* pFunction,
                                              void* data);
 void kwxTextDropTarget_SetDropTextResult(TSelf(kwxTextDropTarget) pObject, int result);
-// borrowed: the copy is owned by the helper and is valid only while the hook runs
+// owned: a newly allocated copy of the dropped text, released with wxString_Delete
 TClass(wxString) kwxTextDropTarget_GetDropText(TSelf(kwxTextDropTarget) pObject);
 
 TClassDefExtend(kwxTextValidator, wxTextValidator) TClass(kwxTextValidator)
@@ -438,6 +451,14 @@ TClass(wxWindow) wxApp_GetTopWindow(TSelf(wxApp) pObject);
 // application; do not delete it.
 TClass(wxAppTraits) wxApp_GetTraits(TSelf(wxApp) pObject);
 void wxApp_ExitMainLoop(TSelf(wxApp) pObject);
+// Command-line accessors: wxAppConsoleBase keeps the process argc/argv public for the
+// lifetime of the application, so a port can rebuild a parser input before the frame
+// exists.  GetCommandLine returns a new wxString built from argv[0]; GetArgvArray
+// returns a new wxArrayString copy of argv[0..argc-1].  Both belong to the caller and
+// must be deleted.
+int wxApp_GetArgc(TSelf(wxApp) pObject);
+TClassOwned(wxString) wxApp_GetCommandLine(TSelf(wxApp) pObject);
+TClassOwned(wxArrayString) wxApp_GetArgvArray(TSelf(wxApp) pObject);
 // Callable base implementations (plan section 6.2): a port that overrides one of
 // these virtuals writes the sample's `wxApp::OnInit()` base call.  Each export runs
 // the wxWidgets implementation directly (qualified in src/wx_app.cpp), so the kwxApp
@@ -2403,7 +2424,11 @@ TBool wxDateTime_IsWorkDay(TSelf(wxDateTime) pObject, int country);
 void wxDateTime_MakeGMT(TSelf(wxDateTime) pObject, int noDST);
 void wxDateTime_MakeTimezone(TSelf(wxDateTime) pObject, int timeZone, int noDST);
 void wxDateTime_Now(TSelf(wxDateTime) dateTime);
-void* wxDateTime_ParseDate(TSelf(wxDateTime) pObject, void* date);
+// Reads UTF-8 date text from a buffer the caller owns -- this export only reads it and never
+// frees it.  The unparsed remainder comes back as a caller-owned UTF-8 C string that the
+// binding releases with wxCFree; a null result means the C++ parser rejected the text, and
+// wxDateTime_IsValid reports whether the receiver got a value.
+TChar* wxDateTime_ParseDate(TSelf(wxDateTime) pObject, TString date);
 void* wxDateTime_ParseDateTime(TSelf(wxDateTime) pObject, void* datetime);
 void* wxDateTime_ParseFormat(TSelf(wxDateTime) pObject, void* date, void* format, void* dateDef);
 void* wxDateTime_ParseRfc822Date(TSelf(wxDateTime) pObject, void* date);
@@ -2737,18 +2762,22 @@ int wxEncodingConverter_Init(TSelf(wxEncodingConverter) pObject, int input_enc, 
 
 TClassDefExtend(wxEraseEvent, wxEvent) TClass(wxDC) wxEraseEvent_GetDC(TSelf(wxEraseEvent) pObject);
 
-TClassDefExtend(wxEvent, wxObject) TClass(wxObject) wxEvent_GetEventObject(TSelf(wxEvent) pObject);
+TClassDefExtend(wxEvent, wxObject) TBool wxEvent_AltDown(TSelf(wxEvent) pObject);
+TBool wxEvent_ControlDown(TSelf(wxEvent) pObject);
+TClass(wxObject) wxEvent_GetEventObject(TSelf(wxEvent) pObject);
 int wxEvent_GetEventType(TSelf(wxEvent) pObject);
 int wxEvent_GetId(TSelf(wxEvent) pObject);
 TBool wxEvent_GetSkipped(TSelf(wxEvent) pObject);
 int wxEvent_GetTimestamp(TSelf(wxEvent) pObject);
 TBool wxEvent_IsCommandEvent(TSelf(wxEvent) pObject);
 TBool wxEvent_IsOfClass(TSelf(wxEvent) pObject, TString className);
+TBool wxEvent_MetaDown(TSelf(wxEvent) pObject);
 int wxEvent_NewEventType();
 void wxEvent_SetEventObject(TSelf(wxEvent) pObject, TClass(wxObject) obj);
 void wxEvent_SetEventType(TSelf(wxEvent) pObject, int typ);
 void wxEvent_SetId(TSelf(wxEvent) pObject, int Id);
 void wxEvent_SetTimestamp(TSelf(wxEvent) pObject, int timestamp);
+TBool wxEvent_ShiftDown(TSelf(wxEvent) pObject);
 void wxEvent_Skip(TSelf(wxEvent) pObject, TBool skip);
 // wxPropagationDisabler is C++ RAII: StopPropagation() returns the previous level and
 // ResumePropagation(old) restores it. Together they are the exact equivalent, needed
@@ -3226,6 +3255,11 @@ TClassDefExtend(wxGenericValidator, wxValidator) TClass(wxGenericValidator)
     // wxDateTime / wxFileName / float / double / wxColour / wxCheckBoxState object.
     wxGenericValidator_CreateInt(TIntIn value);
 TClass(wxGenericValidator) wxGenericValidator_CreateBool(TBoolIn value);
+// The storage is a bool: TransferFromWindow writes one byte through it, so this is the form
+// for a real bool variable (CreateBool keeps the int-backed adapter for the TBool C surface).
+// Spelled void* like the retained-pointer forms below, because a bare `bool` does not parse in
+// the C preamble cgo emits; pass the address of a live bool.
+TClass(wxGenericValidator) wxGenericValidator_CreateBoolPointer(void* value);    // bool*
 TClass(wxGenericValidator) wxGenericValidator_CreateString(void* value);         // wxString*
 TClass(wxGenericValidator) wxGenericValidator_CreateArrayInt(void* value);       // wxArrayInt*
 TClass(wxGenericValidator) wxGenericValidator_CreateDateTime(void* value);       // wxDateTime*
@@ -4090,10 +4124,24 @@ TClass(wxString) wxItemContainer_GetStringSelection(TClass(wxItemContainer) self
 void wxItemContainer_Select(TClass(wxItemContainer) self, int n);
 int wxItemContainer_Append(TClass(wxItemContainer) self, TClass(wxString) item);
 int wxItemContainer_AppendItems(TClass(wxItemContainer) self, int count, void* items);
+// Bulk append with a parallel client-data array: `data` points to `count` void* entries that
+// stay owned by the caller (wxItemContainer::Append(items, void**)).
+int wxItemContainer_AppendItemsWithData(TClass(wxItemContainer) self, int count, void* items,
+                                        void* data);
+// Bulk append with a parallel client-object array: `clientObjects` points to `count`
+// wxClientData* entries, and the control takes ownership of each object
+// (wxItemContainer::Append(items, wxClientData**)).
+int wxItemContainer_AppendItemsWithClientObject(TClass(wxItemContainer) self, int count,
+                                                void* items, void* clientObjects);
 int wxItemContainer_Insert(TClass(wxItemContainer) self, TClass(wxString) item, unsigned int pos);
 int wxItemContainer_InsertItems(TClass(wxItemContainer) self, int count, void* items,
                                 unsigned int pos);
+// Explicit string-array entry points, declared with TArrayString so a backend can marshal
+// its native string array instead of a caller-built char** table.
+void wxItemContainer_InsertStrings(TClass(wxItemContainer) self, TArrayString(count, items),
+                                   unsigned int pos);
 void wxItemContainer_Set(TClass(wxItemContainer) self, int count, void* items);
+void wxItemContainer_SetStrings(TClass(wxItemContainer) self, TArrayString(count, items));
 void wxItemContainer_Clear(TClass(wxItemContainer) self);
 void wxItemContainer_Delete(TClass(wxItemContainer) self, unsigned int pos);
 TBool wxItemContainer_IsSorted(TClass(wxItemContainer) self);
@@ -4220,6 +4268,13 @@ void wxListBox_EnsureVisible(TSelf(wxListBox) pObject, int index);
 int wxListBox_HitTest(TSelf(wxListBox) pObject, TPoint(x, y));
 int wxListBox_GetTopItem(TSelf(wxListBox) pObject);
 int wxListBox_GetCountPerPage(TSelf(wxListBox) pObject);
+
+// wxWidgets gives wxListBox neither Sort() nor SetStrings(), yet a port that toggles sorting
+// or replaces the whole list at runtime needs both.  Sort reorders the live control; Set and
+// SetStrings replace every item (wxLB_SORT is a creation-time style only).
+void wxListBox_Sort(TSelf(wxListBox) pObject);
+void wxListBox_SetStrings(TSelf(wxListBox) pObject, TClass(wxArrayString) strings);
+void wxListBox_Set(TSelf(wxListBox) pObject, TClass(wxArrayString) items);
 
 TClassDefExtend(wxListCtrl, wxControl) TBool
     wxListCtrl_Arrange(TSelf(wxListCtrl) pObject, int flag);
@@ -5690,6 +5745,10 @@ TBool wxRadioBox_IsItemEnabled(TSelf(wxRadioBox) pObject, int item);
 TBool wxRadioBox_IsItemShown(TSelf(wxRadioBox) pObject, int item);
 int wxRadioBox_GetCount(TSelf(wxRadioBox) pObject);
 
+// wxRadioBox's own name for SetItemLabel() is SetString() (wx/radiobox.h).  The bound export
+// is wxRadioBox_SetItemLabel, so this companion makes the documented name reachable.
+void wxRadioBox_SetString(TSelf(wxRadioBox) pObject, int item, TClass(wxString) label);
+
 TClassDefExtend(wxRadioButton, wxControl) TClass(wxRadioButton)
     wxRadioButton_Create(TClass(wxWindow) parent, int id, TClass(wxString) text,
                          TRect(left, top, width, height), int style);
@@ -6755,6 +6814,11 @@ TClassDef(wxStreamBuffer)
     TClassDef(wxStreamToTextRedirector) TClass(wxStreamToTextRedirector)
         wxStreamToTextRedirector_Create(TClass(wxTextCtrl) textctrl);
 void wxStreamToTextRedirector_Delete(TSelf(wxStreamToTextRedirector) pObject);
+// The redirector keeps the ostream it redirected private and exposes no accessor, so this
+// export writes through the stream the redirector installed.  It is a no-op once the
+// redirector has been deleted, so a stale handle cannot reach the console.
+void wxStreamToTextRedirector_WriteString(TSelf(wxStreamToTextRedirector) pObject, TString buffer,
+                                          int len);
 
 // wxString_Create and wxString_CreateLen interpret their bytes in the current locale.
 // wxString_CreateUTF8 treats them as UTF-8; the Julia binding uses it.  wxString_GetString
@@ -7068,6 +7132,12 @@ TBool wxTextEntry_AutoCompleteDirectories(TClass(wxTextEntry) self);
 // Pass a null completer to disable auto-completion.
 TBool wxTextEntry_AutoCompleteCompleter(TClass(wxTextEntry) self,
                                         TClass(wxTextCompleterSimple) completer);
+// SetCompleter is the name callers use for installing a completer.  wxWidgets
+// spells the same operation AutoComplete(wxTextCompleter*), so this export
+// forwards to it and discards the "auto-completion supported" result; use
+// wxTextEntry_AutoCompleteCompleter when that result is needed.  As with
+// AutoComplete, the control takes ownership of the completer and deletes it.
+void wxTextEntry_SetCompleter(TClass(wxTextEntry) self, TClass(wxTextCompleterSimple) completer);
 
 TClassDefExtend(wxTextEntryDialog, wxDialog) TClass(wxTextEntryDialog)
     wxTextEntryDialog_Create(TClass(wxWindow) parent, TClass(wxString) message,
@@ -7086,7 +7156,10 @@ TClassDefExtend(wxPasswordEntryDialog, wxTextEntryDialog) TClass(wxPasswordEntry
                                  int x, int y);
 
 TClassDefExtend(wxTextValidator, wxValidator) TClass(wxTextValidator)
-    wxTextValidator_Create(int style, void* val);
+    // wxTextValidator RETAINS the wxString* passed as `val` and reads and writes it from
+    // TransferToWindow/TransferFromWindow, so the caller must keep it alive for the
+    // validator's whole life.  A null val is legal and disables the transfer.
+    wxTextValidator_Create(int style, void* val);  // wxString*
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void wxTextValidator_AddCharIncludes(TSelf(wxTextValidator) pObject, TClass(wxString) chars);
 TClass(wxString) wxTextValidator_GetCharExcludes(TSelf(wxTextValidator) pObject);
@@ -7152,19 +7225,31 @@ TBool wxToggleButton_GetValue(TSelf(wxToggleButton) pObject);
 void wxToggleButton_SetLabel(TSelf(wxToggleButton) pObject, TClass(wxString) label);
 void wxToggleButton_SetValue(TSelf(wxToggleButton) pObject, TBool state);
 
-TClassDefExtend(wxToolBar, wxToolBarBase) TBool
-    wxToolBar_AddControl(TSelf(wxToolBar) pObject, TClass(wxControl) ctrl);
+// Signature change: wxToolBar_AddControl now returns the created tool and takes the control's
+// toolbar label, so both reach the binding. Pass an empty label for none.
+TClassDefExtend(wxToolBar, wxToolBarBase) TClass(wxToolBarToolBase)
+    wxToolBar_AddControl(TSelf(wxToolBar) pObject, TClass(wxControl) ctrl, TClass(wxString) label);
 TClass(wxToolBarToolBase) wxToolBar_AddSeparator(TSelf(wxToolBar) pObject);
-// void       wxToolBar_AddTool( TSelf(wxToolBar) pObject, int id, TClass(wxBitmap)
-// bmp, TClass(wxString) shelp, TClass(wxString) lhelp );
+// wxToolBar::AddTool(const wxBitmap&). `kind` is forwarded unchanged, so a dropdown, check or
+// radio tool keeps the kind it was given instead of becoming a normal tool.
 TClass(wxToolBarToolBase)
     wxToolBar_AddTool(TSelf(wxToolBar) pObject, int toolid, TClass(wxString) label,
                       TClass(wxBitmap) bitmap, TClass(wxBitmap) bmpDisabled, int kind,
                       TClass(wxString) shortHelp, TClass(wxString) longHelp, TClass(wxObject) data);
+// wxToolBar::AddTool(const wxBitmapBundle&): the bundle picks the 1x/2x variant for the current
+// bitmap size and DPI. `kind` is forwarded unchanged.
+TClass(wxToolBarToolBase)
+    wxToolBar_AddToolBundle(TSelf(wxToolBar) pObject, int toolid, TClass(wxString) label,
+                            TClass(wxBitmapBundle) bitmap, TClass(wxBitmapBundle) bmpDisabled,
+                            int kind, TClass(wxString) shortHelp, TClass(wxString) longHelp,
+                            TClass(wxObject) data);
 TClass(wxToolBar)
     wxToolBar_Create(TClass(wxWindow) parent, int id, TRect(left, top, width, height), int style);
 void wxToolBar_Delete(TSelf(wxToolBar) pObject);
 TBool wxToolBar_DeleteTool(TSelf(wxToolBar) pObject, int id);
+// Frees a tool detached by wxToolBar_RemoveTool. A tool still attached to a toolbar is owned by
+// that toolbar, so this is a no-op for it.
+void wxToolBar_DeleteDetachedTool(TSelf(wxToolBar) pObject, TClass(wxToolBarToolBase) tool);
 TBool wxToolBar_DeleteToolByPos(TSelf(wxToolBar) pObject, int pos);
 void wxToolBar_EnableTool(TSelf(wxToolBar) pObject, int id, TBool enable);
 TClassOwned(wxSize) wxToolBar_GetMargins(TSelf(wxToolBar) pObject);
@@ -7180,6 +7265,9 @@ void wxToolBar_InsertControl(TSelf(wxToolBar) pObject, int pos, TClass(wxControl
 void wxToolBar_InsertSeparator(TSelf(wxToolBar) pObject, int pos);
 TBool wxToolBar_Realize(TSelf(wxToolBar) pObject);
 TClass(wxToolBarToolBase) wxToolBar_RemoveTool(TSelf(wxToolBar) pObject, int id);
+// Re-attaches a tool detached by wxToolBar_RemoveTool.
+TClass(wxToolBarToolBase)
+    wxToolBar_AddDetachedTool(TSelf(wxToolBar) pObject, TClass(wxToolBarToolBase) tool);
 void wxToolBar_SetMargins(TSelf(wxToolBar) pObject, TPoint(x, y));
 void wxToolBar_SetToolBitmapSize(TSelf(wxToolBar) pObject, TSize(x, y));
 void wxToolBar_SetToolClientData(TSelf(wxToolBar) pObject, int id, TClass(wxObject) data);
@@ -7231,7 +7319,11 @@ TClass(wxToolBarToolBase)
                                TClass(wxBitmapBundle) bitmap, TClass(wxBitmapBundle) bmpDisabled,
                                TClass(wxString) shortHelp, TClass(wxString) longHelp,
                                void* clientData);
-void* wxToolBarBase_AddControl(TSelf(wxToolBarBase) pObject, void* control, TClass(wxString) label);
+// Matches wx/tbarbase.h:370 and the derived wxToolBar_AddControl: returns the created tool and
+// takes the control's toolbar label, so the base and the override share one signature.
+TClass(wxToolBarToolBase)
+    wxToolBarBase_AddControl(TSelf(wxToolBarBase) pObject, TClass(wxControl) control,
+                             TClass(wxString) label);
 TClass(wxToolBarToolBase)
     wxToolBarBase_AddRadioTool(TSelf(wxToolBarBase) pObject, int toolid, TClass(wxString) label,
                                TClass(wxBitmapBundle) bitmap, TClass(wxBitmapBundle) bmpDisabled,
@@ -7824,6 +7916,10 @@ TClassOwned(wxPoint) wxWindow_ScreenToClient(TSelf(wxWindow) pObject, TPoint(x, 
 void wxWindow_ScrollWindow(TSelf(wxWindow) pObject, TVector(dx, dy));
 void wxWindow_ScrollWindowRect(TSelf(wxWindow) pObject, TVector(dx, dy),
                                TRect(x, y, width, height));
+// The <Base>_SetOn spelling of the kwxWindow hook; the kwxWindow_* helpers are
+// declared in the kwxWindow block of include/kwx_hook_exports.h.  Valid only on an
+// object created by kwxWindow_Create -- a plain wxWindow has no hook storage.
+EXPORT void wxWindow_SetOnDoGetBestClientSize(TSelf(wxWindow) pObject, void* pFunction);
 void wxWindow_SetAcceleratorTable(TSelf(wxWindow) pObject, TClass(wxAcceleratorTable) accel);
 void wxWindow_SetAutoLayout(TSelf(wxWindow) pObject, TBool autoLayout);
 TBool wxWindow_SetBackgroundColour(TSelf(wxWindow) pObject, TClass(wxColour) colour);

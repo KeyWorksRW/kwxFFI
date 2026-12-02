@@ -64,6 +64,10 @@ private:
     // Emits kwxApp.ts — the runtime's application lifecycle layer.
     static void GenerateAppFile(const std::filesystem::path& app_dir);
 
+    // Records kwxApp.ts in the --wx_surface manifest, from exactly the text GenerateAppFile
+    // emits.  Called at the end of Generate(); does nothing when no recorder is installed.
+    void RecordSurfaceAppLayer() const;
+
     // Emits the body of a single TypeScript class wrapper file.
     static void EmitClassFile(std::ostream& output, const ClassInfo& cls, const ParsedFFI& ffi,
                               const std::unordered_map<std::string, const ClassInfo*>& class_index,
@@ -71,7 +75,8 @@ private:
                               SurfaceRecorder* recorder);
 
     // Emits kwx_helpers_gen.ts — wxString conversion utilities for generated code.
-    static void GenerateHelpers(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
+    static void GenerateHelpers(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
+                                SurfaceRecorder* recorder);
 
     // The generation sequence without the progress summary, so VerifyUiDescriptor can rebuild
     // the tree from the model the descriptor was built from.

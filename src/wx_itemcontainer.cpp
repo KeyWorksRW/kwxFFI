@@ -89,6 +89,29 @@ extern "C"
         return AsItemContainer(self)->Append(strings);
     }
 
+    EXPORT int wxItemContainer_AppendItemsWithData(void* self, int count, void* items, void* data)
+    {
+        wxArrayString strings;
+        for (int i = 0; i < count; i++)
+        {
+            strings.Add(static_cast<const char**>(items)[i]);
+        }
+        return AsItemContainer(self)->Append(strings, static_cast<void**>(data));
+    }
+
+    // `clientObjects` points to an array of wxClientData* (one per string), so the control
+    // takes ownership of every object handed to it here.
+    EXPORT int wxItemContainer_AppendItemsWithClientObject(void* self, int count, void* items,
+                                                           void* clientObjects)
+    {
+        wxArrayString strings;
+        for (int i = 0; i < count; i++)
+        {
+            strings.Add(static_cast<const char**>(items)[i]);
+        }
+        return AsItemContainer(self)->Append(strings, static_cast<wxClientData**>(clientObjects));
+    }
+
     EXPORT int wxItemContainer_Insert(void* self, wxString* item, unsigned int pos)
     {
         return AsItemContainer(self)->Insert(*item, pos);
@@ -102,11 +125,34 @@ extern "C"
         return AsItemContainer(self)->Insert(strings, pos);
     }
 
+    // TArrayString entry point: Go's []string and Fortran's string array marshal without a
+    // caller-built char** table.
+    EXPORT void wxItemContainer_InsertStrings(void* self, int count, char** items, unsigned int pos)
+    {
+        wxArrayString strings;
+        for (int i = 0; i < count; i++)
+        {
+            strings.Add(items[i]);
+        }
+        AsItemContainer(self)->Insert(strings, pos);
+    }
+
     EXPORT void wxItemContainer_Set(void* self, int count, void* items)
     {
         wxArrayString strings;
         for (int i = 0; i < count; i++)
             strings.Add(((const char**) items)[i]);
+        AsItemContainer(self)->Set(strings);
+    }
+
+    // TArrayString entry point: see wxItemContainer_InsertStrings above.
+    EXPORT void wxItemContainer_SetStrings(void* self, int count, char** items)
+    {
+        wxArrayString strings;
+        for (int i = 0; i < count; i++)
+        {
+            strings.Add(items[i]);
+        }
         AsItemContainer(self)->Set(strings);
     }
 

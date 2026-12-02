@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class ConditionalFileWriter : public std::ostringstream
 {
@@ -78,10 +79,24 @@ std::size_t RemoveStaleGeneratedFiles(const std::filesystem::path& dir,
                                       const std::set<std::string>& expected_files,
                                       std::string_view suffix);
 
+// Every regular file an app-surface run owns, as paths relative to `dir`.
+//
+// An app run writes into the directories that hold its `expected` entries; those directories
+// -- and only those -- are scanned, recursively.  A run whose output sits in a dedicated app
+// directory therefore scans that whole directory, exactly as before, while a run whose app
+// directory is a repository root (the `cpp` host backend writes include/ and src/ beside the
+// sources) never looks at the rest of the tree.  Without this, `generate-app` would delete any
+// app-bannered file anywhere below a root app directory, including scratch trees it never
+// wrote.
+[[nodiscard]] std::vector<std::filesystem::path>
+    CollectOwnedAppFiles(const std::filesystem::path& dir,
+                         const std::set<std::filesystem::path>& expected);
+
 // Delete stale app output below `dir`, recursing into subdirectories.  `expected` holds the
 // paths this run generated, relative to `dir`.  Only a regular file carrying the app-surface
 // banner (`APP_SURFACE_BANNER_MARKER`) is removed; a bannered file without that marker belongs
 // to the API tree and is never removed, and every unbannered file is left untouched, so a
-// hand-written file inside the app tree survives.  Returns the number of files deleted.
+// hand-written file inside the app tree survives.  The scan is limited to the directories
+// CollectOwnedAppFiles() returns.  Returns the number of files deleted.
 std::size_t RemoveStaleAppFiles(const std::filesystem::path& dir,
                                 const std::set<std::filesystem::path>& expected);

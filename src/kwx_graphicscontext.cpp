@@ -8,24 +8,53 @@
 
 extern "C"
 {
+    // A wxGCDC whose wxGraphicsContext could not be created has a null graphics context, and
+    // every drawing call then dereferences that null sub-object. The binding checks a factory's
+    // null result, so fail here instead of handing back a DC that cannot paint.
+    static wxGCDC* KwxGcdcOrNull(wxGCDC* gcdc)
+    {
+        if (gcdc && !gcdc->GetGraphicsContext())
+        {
+            delete gcdc;
+            return nullptr;
+        }
+
+        return gcdc;
+    }
+
     EXPORT wxGCDC* wxGCDC_Create(const wxWindowDC* dc)
     {
-        return new wxGCDC(*dc);
+        if (!dc)
+        {
+            return nullptr;
+        }
+
+        return KwxGcdcOrNull(new wxGCDC(*dc));
     }
 
     EXPORT wxGCDC* wxGCDC_CreateFromMemory(const wxMemoryDC* dc)
     {
-        return new wxGCDC(*dc);
+        if (!dc)
+        {
+            return nullptr;
+        }
+
+        return KwxGcdcOrNull(new wxGCDC(*dc));
     }
 
     EXPORT wxGCDC* wxGCDC_CreateFromPrinter(const wxPrinterDC* dc)
     {
-        return new wxGCDC(*dc);
+        if (!dc)
+        {
+            return nullptr;
+        }
+
+        return KwxGcdcOrNull(new wxGCDC(*dc));
     }
 
     EXPORT wxGCDC* wxGCDC_CreateDefault()
     {
-        return new wxGCDC();
+        return KwxGcdcOrNull(new wxGCDC());
     }
 
     EXPORT wxGraphicsContext* wxGCDC_GetGraphicsContext(const wxGCDC* self)

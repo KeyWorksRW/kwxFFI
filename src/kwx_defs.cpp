@@ -567,6 +567,10 @@ extern "C"
     {
         return static_cast<int>(wxSL_VALUE_LABEL);
     }
+    EXPORT int expwxSL_TICKS()
+    {
+        return static_cast<int>(wxSL_TICKS);
+    }
     EXPORT int expwxBU_AUTODRAW()
     {
         return (int) wxBU_AUTODRAW;
@@ -10256,5 +10260,55 @@ extern "C"
     EXPORT const wxCursor* expwxCROSS_CURSOR()
     {
         return wxCROSS_CURSOR;
+    }
+    // wxLogLevelValues enumerators (wx/log.h:98-111), hand-written because wxLog is
+    // declared in include/kwx_classes.h rather than generated, so `surface-gen` never
+    // reads wx/log.h.  A DoLogRecord hook receives the record's level as an int and
+    // needs these to distinguish a trace record from a message.  The `exp` prefix
+    // matches the expTab_Stop convention; ParseDefs only harvests `expwx` symbols, so
+    // these arrive once, from the declaration in include/kwx_constants.h.
+    EXPORT int expLOG_FatalError()
+    {
+        return static_cast<int>(wxLOG_FatalError);
+    }
+    EXPORT int expLOG_Error()
+    {
+        return static_cast<int>(wxLOG_Error);
+    }
+    EXPORT int expLOG_Warning()
+    {
+        return static_cast<int>(wxLOG_Warning);
+    }
+    EXPORT int expLOG_Message()
+    {
+        return static_cast<int>(wxLOG_Message);
+    }
+    EXPORT int expLOG_Status()
+    {
+        return static_cast<int>(wxLOG_Status);
+    }
+    EXPORT int expLOG_Info()
+    {
+        return static_cast<int>(wxLOG_Info);
+    }
+    EXPORT int expLOG_Debug()
+    {
+        return static_cast<int>(wxLOG_Debug);
+    }
+    EXPORT int expLOG_Trace()
+    {
+        return static_cast<int>(wxLOG_Trace);
+    }
+    EXPORT int expLOG_Progress()
+    {
+        return static_cast<int>(wxLOG_Progress);
+    }
+    EXPORT int expLOG_User()
+    {
+        return static_cast<int>(wxLOG_User);
+    }
+    EXPORT int expLOG_Max()
+    {
+        return static_cast<int>(wxLOG_Max);
     }
 }

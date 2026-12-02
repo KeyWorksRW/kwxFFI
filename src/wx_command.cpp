@@ -6,26 +6,46 @@
 
 extern "C"
 {
-    typedef int (*TGetResp)(void* pObject, int canUndo);
+    // The runtime's callback thunk returns void, so the Do()/Undo() outcome is published
+    // back through kwxCommand_SetDoResult instead of being read from the thunk's return
+    // value (which the ABI leaves indeterminate).
+    typedef void (*TKwxCommandResponse)(void* pObject, int undo);
 }
 
 class kwxCommand : public wxCommand
 {
 private:
-    TGetResp func;
-    void* kwxObject;
+    TKwxCommandResponse m_callback = nullptr;
+    void* m_object = nullptr;
+    // Reset to success before each invocation: a callback that publishes nothing must not
+    // look like a failure, or Submit() would delete a command that already ran.
+    bool m_result = true;
+
+    bool Invoke(int undo)
+    {
+        if (!m_callback)
+        {
+            return false;
+        }
+
+        m_result = true;
+        m_callback(m_object, undo);
+        return m_result;
+    }
 
 public:
     kwxCommand(bool canUndo, const wxString& name, void* pObject, void* callback) :
         wxCommand(canUndo, name)
     {
-        func = (TGetResp) callback;
-        kwxObject = pObject;
+        m_callback = (TKwxCommandResponse) callback;
+        m_object = pObject;
     }
 
-    bool Do() { return func(kwxObject, 0) != 0; }
+    void SetDoResult(bool result) { m_result = result; }
 
-    bool Undo() { return func(kwxObject, 1) != 0; }
+    bool Do() override { return Invoke(0); }
+
+    bool Undo() override { return Invoke(1); }
 };
 
 extern "C"
@@ -48,6 +68,15 @@ extern "C"
     EXPORT int kwxCommand_CanUndo(kwxCommand* self)
     {
         return self->CanUndo();
+    }
+
+    EXPORT void kwxCommand_SetDoResult(kwxCommand* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetDoResult(result != 0);
     }
 
     EXPORT void* wxCommandProcessor_wxCommandProcessor(int maxCommands)

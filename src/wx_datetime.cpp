@@ -467,22 +467,30 @@ extern "C"
             return nullptr;
     }
 
-    EXPORT void* wxDateTime_ParseDate(wxDateTime* self, void* date)
+    // `date` is the caller's read-only UTF-8 buffer: it is copied here and never freed.  The
+    // remainder handed back is a caller-owned dup released with wxCFree (see kwx_classes.h).
+    EXPORT char* wxDateTime_ParseDate(wxDateTime* self, char* date)
     {
-        wxString dateStr((const char*) date);
-        wxString::const_iterator parseOut;
-        wxString remainStr;
-
-        if (self->ParseDate(dateStr, &parseOut))
+        if (!self || !date)
         {
-            for (; parseOut != dateStr.end(); ++parseOut)
-                remainStr += *parseOut;
-
-            delete ((const char*) date);
-            return (void*) strdup(remainStr.utf8_string().data());
-        }
-        else
             return nullptr;
+        }
+
+        const wxString date_str = wxString::FromUTF8(date);
+        wxString::const_iterator parse_out;
+
+        if (!self->ParseDate(date_str, &parse_out))
+        {
+            return nullptr;
+        }
+
+        wxString remainder;
+        for (; parse_out != date_str.end(); ++parse_out)
+        {
+            remainder += *parse_out;
+        }
+
+        return wxStrdup(remainder.utf8_str());
     }
 
     EXPORT void* wxDateTime_ParseTime(wxDateTime* self, void* time)

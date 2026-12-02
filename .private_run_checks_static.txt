@@ -1,0 +1,161 @@
+--- guard_lint
+    C:\bin_local\python\Python314\python.exe C:\rwCode\wxLanguages\kwxFFI\tests\checks\guard_lint.py --root C:\rwCode\wxLanguages\kwxFFI
+include/kwx_accessible.h:26: note: wxAccessible_Create inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:28: note: wxAccessible_Delete inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:29: note: wxAccessible_GetWindow inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:30: note: wxAccessible_SetWindow inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:31: note: wxAccessible_NotifyEvent inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:36: note: wxAccessible_SetOnHitTest inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:37: note: wxAccessible_SetOnGetLocation inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:38: note: wxAccessible_SetOnNavigate inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:39: note: wxAccessible_SetOnGetName inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:40: note: wxAccessible_SetOnGetChildCount inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:41: note: wxAccessible_SetOnGetChild inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:42: note: wxAccessible_SetOnGetParent inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:43: note: wxAccessible_SetOnDoDefaultAction inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:44: note: wxAccessible_SetOnGetDefaultAction inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:45: note: wxAccessible_SetOnGetDescription inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:46: note: wxAccessible_SetOnGetHelpText inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:47: note: wxAccessible_SetOnGetKeyboardShortcut inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:48: note: wxAccessible_SetOnGetRole inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:49: note: wxAccessible_SetOnGetState inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:50: note: wxAccessible_SetOnGetValue inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:51: note: wxAccessible_SetOnSelect inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:52: note: wxAccessible_SetOnGetFocus inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:53: note: wxAccessible_SetOnGetSelections inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:104: note: wxAccessible_SetOnHitTestWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:105: note: wxAccessible_SetOnGetLocationWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:107: note: wxAccessible_SetOnNavigateWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:108: note: wxAccessible_SetOnGetNameWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:109: note: wxAccessible_SetOnGetChildCountWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:111: note: wxAccessible_SetOnGetChildWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:112: note: wxAccessible_SetOnGetParentWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:113: note: wxAccessible_SetOnDoDefaultActionWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:115: note: wxAccessible_SetOnGetDefaultActionWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:117: note: wxAccessible_SetOnGetDescriptionWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:119: note: wxAccessible_SetOnGetHelpTextWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:121: note: wxAccessible_SetOnGetKeyboardShortcutWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:123: note: wxAccessible_SetOnGetRoleWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:124: note: wxAccessible_SetOnGetStateWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:125: note: wxAccessible_SetOnGetValueWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:126: note: wxAccessible_SetOnSelectWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:127: note: wxAccessible_SetOnGetFocusWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:128: note: wxAccessible_SetOnGetSelectionsWithData inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:130: note: wxAccessible_SetHookResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:131: note: wxAccessible_SetHitTestResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:132: note: wxAccessible_SetGetLocationResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:134: note: wxAccessible_SetNavigateResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:135: note: wxAccessible_SetGetChildCountResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:136: note: wxAccessible_SetGetChildResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:137: note: wxAccessible_SetGetParentResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:138: note: wxAccessible_SetGetRoleResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:139: note: wxAccessible_SetGetStateResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:140: note: wxAccessible_SetGetFocusResult inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:154: note: kwxAccString_SetValue inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:168: note: wxWindow inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:170: note: wxWindow_SetAccessible inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:171: note: wxWindow_GetAccessible inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:172: note: wxWindow_GetOrCreateAccessible inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:173: note: wxWindow_CreateAccessible inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_accessible.h:174: note: wxWindow_SetAccessibleName inside feature guard '!defined(__cplusplus) || wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:179: note: ResetHookResult inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:180: note: CallStringHook inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:337: note: SetGetChildCountResult inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:338: note: SetGetChildResult inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:339: note: SetGetParentResult inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:340: note: SetGetRoleResult inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:341: note: SetGetStateResult inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:348: note: HitTest inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:349: note: GetLocation inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:350: note: Navigate inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:351: note: GetName inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:352: note: GetChildCount inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:353: note: GetChild inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:354: note: GetParent inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:355: note: DoDefaultAction inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:356: note: GetDefaultAction inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:357: note: GetDescription inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:358: note: GetHelpText inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:359: note: GetKeyboardShortcut inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:360: note: GetRole inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:361: note: GetState inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:362: note: GetValue inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:363: note: Select inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:364: note: GetFocus inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_accessible.h:365: note: GetSelections inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_helper_hooks.h:2922: note: GetAccessibleDescription inside feature guard 'wxUSE_ACCESSIBILITY'
+include/kwx_platform_aliases.h:27: note: wxAnyButton_GetBitmap inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:29: note: wxAnyButton_GetBitmapLabel inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:30: note: wxAnyButton_GetBitmapPressed inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:31: note: wxAnyButton_GetBitmapDisabled inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:32: note: wxAnyButton_GetBitmapCurrent inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:33: note: wxAnyButton_GetBitmapFocus inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:34: note: wxAnyButton_GetBitmapSelected inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:35: note: wxAnyButton_GetBitmapHover inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:36: note: wxAnyButton_SetBitmap inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:37: note: wxAnyButton_SetBitmapLabel inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:38: note: wxAnyButton_SetBitmapPressed inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:39: note: wxAnyButton_SetBitmapDisabled inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:40: note: wxAnyButton_SetBitmapCurrent inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:41: note: wxAnyButton_SetBitmapFocus inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:42: note: wxAnyButton_SetBitmapSelected inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:43: note: wxAnyButton_SetBitmapHover inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:44: note: wxAnyButton_SetBitmapMargins inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:45: note: wxAnyButton_GetBitmapMargins inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:46: note: wxAnyButton_SetBitmapPosition inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:47: note: wxAnyButton_GetNormalState inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:48: note: wxAnyButton_DontShowLabel inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:49: note: wxAnyButton_ShowsLabel inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:55: note: wxNonOwnedWindow_SetShape inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:58: note: wxNonOwnedWindow_SetPathShape inside feature guard '!defined(__cplusplus) || wxUSE_GUI && !defined(__cplusplus) || wxUSE_GRAPHICS_CONTEXT'
+include/kwx_platform_aliases.h:65: note: wxGUIEventLoop_Create inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:66: note: wxGUIEventLoop_Delete inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:67: note: wxGUIEventLoop_GetActive inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:68: note: wxGUIEventLoop_IsOk inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:69: note: wxGUIEventLoop_IsMain inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:70: note: wxGUIEventLoop_Run inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:71: note: wxGUIEventLoop_IsRunning inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:72: note: wxGUIEventLoop_Exit inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:73: note: wxGUIEventLoop_ScheduleExit inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:74: note: wxGUIEventLoop_Pending inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:75: note: wxGUIEventLoop_Dispatch inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:76: note: wxGUIEventLoop_DispatchTimeout inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:77: note: wxGUIEventLoop_WakeUp inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:78: note: wxGUIEventLoop_WakeUpIdle inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:79: note: wxGUIEventLoop_ProcessIdle inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:80: note: wxGUIEventLoop_Yield inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:81: note: wxGUIEventLoop_YieldFor inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:82: note: wxGUIEventLoop_IsYielding inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+include/kwx_platform_aliases.h:83: note: wxGUIEventLoop_IsEventAllowedInsideYield inside feature guard '!defined(__cplusplus) || wxUSE_GUI'
+0 error(s), 127 note(s)
+--- guard_parity
+    C:\bin_local\python\Python314\python.exe C:\rwCode\wxLanguages\kwxFFI\tests\checks\guard_parity.py --root C:\rwCode\wxLanguages\kwxFFI
+severity  symbol  header  src  file:line  status
+
+checked 0 guard-relevant symbol(s) against 14937 header declaration(s) and 16377 definition(s)
+0 error(s), 0 note(s)
+--- checker_self_test
+    C:\bin_local\python\Python314\python.exe C:\rwCode\wxLanguages\kwxFFI\tests\checks\checker_self_test.py --root C:\rwCode\wxLanguages\kwxFFI
+PASS: guard_lint exits 1 on the fixture tree
+PASS: guard_lint reports wxFixtureGuardedFn as an error and wxFixtureGuiFn as a note
+PASS: guard_parity exits 1 on the fixture tree
+PASS: guard_parity reports the multi-line mismatch, the missing definition, and no finding for the matching pair
+--- c_includability
+    C:\bin_local\python\Python314\python.exe C:\rwCode\wxLanguages\kwxFFI\tests\checks\c_includability.py --root C:\rwCode\wxLanguages\kwxFFI
+PASS: include/*.h compile as C99 (clang)
+--- binding_coverage: not run (--static)
+--- export_snapshot: not run (--static)
+--- deno_check: not run (--static)
+--- member_inventory: not run (--static)
+--- sample_gate: not run (--static)
+--- mixin_report: not run (--static)
+--- surface_fidelity: not run (--static)
+--- surface_rules: not run (--static)
+--- surface_manifest: not run (--static)
+
+guard_lint         PASS
+guard_parity       PASS
+checker_self_test  PASS
+c_includability    PASS
+
+4 passed, 0 failed, 0 skipped

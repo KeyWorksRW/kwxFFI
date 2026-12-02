@@ -12,6 +12,7 @@
 #include "lang_common.h"
 #include "luajit_type_map.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -19,9 +20,11 @@
 #include <map>
 #include <print>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -481,6 +484,11 @@ void LuaJITEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& out_dir)
     const DiagnosticSinkScope sink_scope(*this);
     GenerateInto(ffi_data, out_dir, surface_recorder());
 
+    if (surface_recorder() != nullptr)
+    {
+        RecordSurfaceAppLayer();
+    }
+
     // Do not claim the tree was generated after an error: the run is about to fail.
     if (ErrorCount() == 0)
     {
@@ -506,10 +514,12 @@ void LuaJITEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
     GenerateAppFile(app_dir);
     const bool lua_app_written = ErrorCount() == 0;
 
-    // Byte-identical to the hand-written kwxLuaJIT lua/wx/events.lua apart from the
-    // app-surface banner above it, so the two can be diffed directly.
+    // The event bridge, emitted as app/runtime output so every generated language tree
+    // gets the shared-callback bind path (connect_shared/bind_shared) that keeps a page
+    // of many widgets affordable.  kwxLuaJIT's former hand-written lua/wx/events.lua is
+    // retired; this module is now that tree's only copy, written to wx/events.lua.
     static constexpr std::string_view kEventsBridge = R"EVENTS(--[[
-    lua/wx/events.lua — Event callback system for wxLuaJit
+    wx/events.lua — Event callback system for wxLuaJit
 
     Bridges LuaJIT FFI callbacks to wxWidgets events via the kwxFFI
     wxClosure/wxCallback mechanism.
@@ -521,6 +531,33 @@ void LuaJITEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
     Usage (called internally by wxEvtHandler:Connect / :Bind):
         local events = require("wx.events")
         events.connect(window_ptr, wx.EVT_BUTTON, function(evt) ... end)
+
+    Sharing one callback between widgets — connect_shared() / bind_shared():
+        An FFI callback is a scarce resource: connect() allocates one per connection and
+        the slot is only returned when that connection is released, so wiring one
+        notification onto 85 page instances costs 85 slots (425 for five event types).
+        connect_shared() allocates the FFI callback once per (handler, event type) pair
+        and reuses it for every further connection naming the same pair, so the same 85
+        pages cost one slot per event type.  What is shared is only the C-side entry
+        point: each connection keeps its own wxClosure, its own handler binding and its
+        own release, so the ordinary connect() path is unchanged.
+
+            local events = require("wx.events")
+            local function on_enter(raw) log_msg("entered") end
+            events.bind_shared(page_widget, wx.EVT_ENTER_WINDOW, on_enter)
+            events.bind_shared(other_widget, wx.EVT_ENTER_WINDOW, on_enter)
+
+        A shared handler hears the events of every connection it was bound with, so use
+        the event to tell them apart: wxevent_gen's GetEventObject() returns the window
+        that raised it.
+
+    Releasing a connection — none of this needs per-connection bookkeeping:
+        - a window that is destroyed emits the null-event destruction signal from
+          ~wxClosure, which drops that connection and returns its share of the callback;
+          the last connection to leave frees the shared slot;
+        - events.disconnect_all(obj_ptr) releases every connection of one window while
+          the window is still alive;
+        - events.disconnect(cb_id) releases a single connection.
 
     LuaJIT FFI callback notes:
         - LuaJIT has a hard limit on concurrent FFI callbacks (~1000)
@@ -540,14 +577,20 @@ local C = ffi.C
 
 local _M = {}
 
--- callback_id → { cb = ffi_callback, closure = wxClosure*, handlers = { handler_func, ... } }
+-- callback_id → connection record:
+--   cb_id, cb, closure, handler, obj_ptr, event_type, id, map_key, released,
+--   shared, pool_handler, handle
 local registry = {}
 local next_id = 1
 
--- Map: (evthandler_ptr_as_number, event_type) → callback_id
--- Allows reuse of a single FFI callback for all handlers of the same
--- (object, event_type) pair, and allows Disconnect to find the right entry.
+-- Map: (evthandler_ptr_as_number, event_type, id) → { callback_id, ... }
+-- Finds every connection of one (object, event type, id) triple.
 local handler_map = {}
+
+-- shared_pool[handler][event_type] = { cb = ffi_callback, refs = n, freed = bool }
+-- One FFI callback per (handler, event type) pair, shared by every connection that
+-- names the same pair.  The slot is freed when refs reaches zero.
+local shared_pool = {}
 
 -- Error handler for pcall — returns traceback
 local function error_handler(err)
@@ -560,6 +603,93 @@ end
 
 -- The FFI callback type matching ClosureFun: void(void*, void*, void*)
 local ClosureFun_ct = ffi.typeof("void(*)(void*, void*, void*)")
+
+local function connection_key(obj_ptr, event_type, id)
+    return tostring(tonumber(ffi.cast("uintptr_t", obj_ptr))) .. ":" .. event_type .. ":" .. id
+end
+
+-- Report an error raised by a Lua handler.  It never propagates: the caller is C.
+local function dispatch(entry, evt)
+    local ok, err = xpcall(entry.handler, error_handler, evt)
+    if not ok then
+        io.stderr:write("wxLuaJit event handler error:\n")
+        io.stderr:write(tostring(err) .. "\n")
+    end
+end
+
+-- Record a new connection in the registry and in handler_map.
+local function track(entry)
+    registry[entry.cb_id] = entry
+    local ids = handler_map[entry.map_key]
+    if ids == nil then
+        ids = {}
+        handler_map[entry.map_key] = ids
+    end
+    table.insert(ids, entry.cb_id)
+end
+
+-- Drop a connection's bookkeeping and give back its share of the callback slot.
+--
+-- Also called from the null-event destruction signal, which runs INSIDE the FFI
+-- callback, so it must never free the callback it is running on: a single
+-- connection's cdata simply loses its last reference and the garbage collector
+-- returns the slot; a shared slot is dropped by the last connection to leave.
+local function unlink(entry)
+    if entry == nil or entry.released then
+        return
+    end
+    entry.released = true
+    registry[entry.cb_id] = nil
+
+    local ids = handler_map[entry.map_key]
+    if ids then
+        for i, v in ipairs(ids) do
+            if v == entry.cb_id then
+                table.remove(ids, i)
+                break
+            end
+        end
+        if #ids == 0 then
+            handler_map[entry.map_key] = nil
+        end
+    end
+
+    local shared = entry.shared
+    if shared == nil then
+        return
+    end
+    shared.refs = shared.refs - 1
+    if shared.refs <= 0 then
+        local pool = shared_pool[entry.pool_handler]
+        if pool then
+            pool[entry.event_type] = nil
+            if next(pool) == nil then
+                shared_pool[entry.pool_handler] = nil
+            end
+        end
+    end
+end
+
+-- Free the FFI callback a released connection held.  Only ever called after
+-- wxEvtHandler_Disconnect has returned: Disconnect destroys the wxCallback, whose
+-- ~wxClosure runs the null-event signal, and a callback may not be freed from
+-- inside its own invocation.
+local function reclaim(entry)
+    local shared = entry.shared
+    if shared ~= nil then
+        if shared.refs > 0 or shared.freed then
+            return
+        end
+        shared.freed = true
+        shared.cb:free()
+        return
+    end
+    if entry.cb ~= nil then
+        local cb = entry.cb
+        entry.cb = nil
+        cb:free()
+    end
+end
 
 -- ============================================================================
 -- connect()
@@ -582,80 +712,144 @@ local ClosureFun_ct = ffi.typeof("void(*)(void*, void*, void*)")
 -- FromPtr() marks the wrapper borrowed, so Delete()/GC never free the event:
 -- wxWidgets owns it for the duration of the dispatch.
 --
+-- Each call allocates its own FFI callback.  Use connect_shared() when many
+-- connections need the same handler.
+--
 -- Returns: callback_id for later disconnection
 
 function _M.connect(obj_ptr, event_type, handler, id)
     id = id or -1
 
-    -- Allocate a new callback entry
     local cb_id = next_id
     next_id = next_id + 1
 
     -- Create the FFI callback.  This function is called FROM C on every event.
     local cb = ffi.cast(ClosureFun_ct, function(fun, data, evt)
-        -- evt == NULL means the closure is being destroyed by wxWidgets, so this is the last
-        -- chance to drop the registry entry before shutdown() runs.
-        if evt == nil then
-            -- wxWidgets is destroying the closure, so drop the registry entry and its
-            -- handler_map record now instead of leaving them anchored until shutdown().  The
-            -- handler is already gone, so no Disconnect call is needed; the FFI callback is
-            -- released once this entry stops referencing it.
-            local entry = registry[cb_id]
-            if entry then
-                local key = tostring(tonumber(ffi.cast("uintptr_t", entry.obj_ptr))) .. ":" ..
-                            entry.event_type .. ":" .. entry.id
-                local ids = handler_map[key]
-                if ids then
-                    for i, v in ipairs(ids) do
-                        if v == cb_id then
-                            table.remove(ids, i)
-                            break
-                        end
-                    end
-                    if #ids == 0 then
-                        handler_map[key] = nil
-                    end
-                end
-                registry[cb_id] = nil
-            end
+        local entry = registry[cb_id]
+        if entry == nil then
             return
         end
 
-        -- Dispatch to the Lua handler inside a protected call
-        local ok, err = xpcall(handler, error_handler, evt)
-        if not ok then
-            io.stderr:write("wxLuaJit event handler error:\n")
-            io.stderr:write(tostring(err) .. "\n")
+        -- evt == NULL means wxWidgets is destroying the closure, so this is the last
+        -- chance to drop the registry entry.  No Disconnect call is needed: the
+        -- handler is already gone.
+        if evt == nil then
+            unlink(entry)
+            return
         end
-    end)
 
-    -- Anchor the callback so it is not garbage-collected
-    registry[cb_id] = {
-        cb = cb,
-        handler = handler,
-        obj_ptr = obj_ptr,
-        event_type = event_type,
-        id = id,
-    }
+        dispatch(entry, evt)
+    end)
 
     -- Create kwxFFI closure wrapping our FFI callback
     local closure = C.wxClosure_Create(cb, nil)
 
-    -- Store the closure pointer for later disconnect
-    registry[cb_id].closure = closure
+    track({
+        cb_id = cb_id,
+        cb = cb,
+        closure = closure,
+        handler = handler,
+        obj_ptr = obj_ptr,
+        event_type = event_type,
+        id = id,
+        map_key = connection_key(obj_ptr, event_type, id),
+    })
 
     -- Connect via kwxFFI: wxEvtHandler_Connect(obj, first, last, type, closure)
     -- first = id, last = id  (single ID range; -1 means wxID_ANY)
     C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
 
-    -- Track in handler_map for lookup
-    local key = tostring(tonumber(ffi.cast("uintptr_t", obj_ptr))) .. ":" .. event_type .. ":" .. id
-    if not handler_map[key] then
-        handler_map[key] = {}
+    return cb_id
+end
+
+-- ============================================================================
+-- connect_shared()
+-- ============================================================================
+-- Connect a Lua function to an event type, reusing one FFI callback for every
+-- connection that names the same (handler, event type) pair.
+--
+-- Parameters and return value are those of connect().  The difference is the cost
+-- model: N widgets × M event types costs N×M callback slots through connect() but
+-- only M through connect_shared(), which is what makes a page of many widgets
+-- affordable.  The trade-off is that the handler is shared too — read the window
+-- from the event when the callback needs to know which one fired.
+--
+-- Returns: callback_id for later disconnection
+
+function _M.connect_shared(obj_ptr, event_type, handler, id)
+    id = id or -1
+
+    local pool = shared_pool[handler]
+    if pool == nil then
+        pool = {}
+        shared_pool[handler] = pool
     end
-    table.insert(handler_map[key], cb_id)
+
+    local shared = pool[event_type]
+    if shared == nil then
+        shared = { refs = 0, freed = false }
+        -- One callback for every connection using this handler and event type.  The
+        -- closure's data word carries the connection id, so one callback can dispatch
+        -- each event to the connection it belongs to, and release the right connection
+        -- when wxWidgets destroys its handler.
+        shared.cb = ffi.cast(ClosureFun_ct, function(fun, data, evt)
+            if data == nil then
+                return
+            end
+            local cb_id = tonumber(ffi.cast("intptr_t*", data)[0])
+            local entry = registry[cb_id]
+            if entry == nil then
+                return
+            end
+
+            if evt == nil then
+                unlink(entry)
+                return
+            end
+
+            dispatch(entry, evt)
+        end)
+        pool[event_type] = shared
+    end
+    shared.refs = shared.refs + 1
+
+    local cb_id = next_id
+    next_id = next_id + 1
+
+    -- The data word outlives the call: the closure stores its address, and the
+    -- record anchors the cdata so the garbage collector cannot reclaim it.
+    local handle = ffi.new("intptr_t[1]", cb_id)
+    local closure = C.wxClosure_Create(shared.cb, handle)
+
+    track({
+        cb_id = cb_id,
+        closure = closure,
+        handler = handler,
+        obj_ptr = obj_ptr,
+        event_type = event_type,
+        id = id,
+        map_key = connection_key(obj_ptr, event_type, id),
+        shared = shared,
+        pool_handler = handler,
+        handle = handle,
+    })
+
+    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
 
     return cb_id
+end
+
+-- bind_shared() — connect_shared() for the wrapper a sample holds (window,
+-- frame, ...), not its raw pointer.  Returns nil for a nil wrapper.
+
+function _M.bind_shared(obj, event_type, handler, id)
+    if obj == nil then
+        return nil
+    end
+    if type(obj) == "table" then
+        obj = obj._ptr
+    end
+    return _M.connect_shared(obj, event_type, handler, id)
 end
 
 -- ============================================================================
@@ -664,7 +858,7 @@ end
 -- Disconnect a previously connected handler by callback_id.
 --
 -- Parameters:
---   cb_id — the id returned by connect()
+--   cb_id — the id returned by connect() or connect_shared()
 --
 -- Returns: true if disconnected, false if not found
 
@@ -674,34 +868,13 @@ function _M.disconnect(cb_id)
         return false
     end
 
-    -- Disconnect from wxWidgets unless the entry was marked dead (wxWidgets destroyed the
-    -- handler first).
-    if not entry.dead then
-        C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type,
-                                  entry.closure)
-    end
+    -- Disconnect destroys the wxCallback, whose ~wxClosure emits the null-event
+    -- destruction signal: the entry may already be released when this call returns.
+    -- unlink() and reclaim() are idempotent, so both orders are safe.
+    C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type, 0)
 
-    -- Free the FFI callback (releases the LuaJIT callback slot)
-    if entry.cb then
-        entry.cb:free()
-    end
-
-    -- Remove from handler_map
-    local key = tostring(tonumber(ffi.cast("uintptr_t", entry.obj_ptr))) .. ":" .. entry.event_type .. ":" .. entry.id
-    local ids = handler_map[key]
-    if ids then
-        for i, v in ipairs(ids) do
-            if v == cb_id then
-                table.remove(ids, i)
-                break
-            end
-        end
-        if #ids == 0 then
-            handler_map[key] = nil
-        end
-    end
-
-    registry[cb_id] = nil
+    unlink(entry)
+    reclaim(entry)
     return true
 end
 
@@ -709,7 +882,8 @@ end
 -- disconnect_all()
 -- ============================================================================
 -- Disconnect ALL handlers for a given object pointer.
--- Call this when a window is being destroyed.
+-- Releases a window's connections while the window is still alive, with no need
+-- to remember the callback_id of each one.
 
 function _M.disconnect_all(obj_ptr)
     local prefix = tostring(tonumber(ffi.cast("uintptr_t", obj_ptr))) .. ":"
@@ -749,6 +923,7 @@ function _M.shutdown()
 
     -- Clear maps
     handler_map = {}
+    shared_pool = {}
 end
 
 -- ============================================================================
@@ -760,8 +935,15 @@ function _M.stats()
     for _ in pairs(registry) do
         count = count + 1
     end
+    local shared_count = 0
+    for _, pool in pairs(shared_pool) do
+        for _ in pairs(pool) do
+            shared_count = shared_count + 1
+        end
+    end
     return {
         active_callbacks = count,
+        shared_callbacks = shared_count,
         next_id = next_id,
     }
 end
@@ -787,20 +969,23 @@ return _M
 }
 
 // -------------------------------------------------------------------------
-// app.lua — the wx.App wrapper over the host's statically linked kwxApp_* functions
+// app.lua — the wx.App wrapper over the kwxFFI bridge's kwxApp_* functions
 // -------------------------------------------------------------------------
 
-void LuaJITEmitter::GenerateAppFile(const fs::path& app_dir)
-{
-    // The wxApp and the main event loop stay hand-written in the wxLuaJit executable
-    // (src/main.cpp) and are never generated: this module only wraps the statically linked
-    // kwxApp_* host functions, whose ffi.cdef declarations come from lua/wx/init.lua.  The
-    // emitted text is byte-identical to the hand-written lua/wx/app.lua after the banner.
-    static constexpr std::string_view kAppModule = R"APP(--[[
-    lua/wx/app.lua — Application class for wxLuaJit
+// The one declaration prefix both hand-written modules use; CheckLayerTable extracts each
+// candidate declaration by dropping it from the trimmed line.
+static constexpr std::array<std::string_view, 1> kLuaLayerPrefixes = { "function " };
+
+// The wxApp and the main event loop stay hand-written in the wxLuaJit executable
+// (src/main.cpp) and are never generated: this module only wraps the kwxApp_* functions of the
+// kwxFFI bridge (include/kwxapp_host.h), whose ffi.cdef declarations come from lua/wx/init.lua.
+// Hoisted to file scope so RecordSurfaceAppLayer rebuilds exactly the bytes GenerateAppFile
+// writes.
+static constexpr std::string_view kLuaAppModule = R"APP(--[[
+    wx/app.lua — Application class for wxLuaJit
 
     Provides the wx.App class for managing the application lifecycle.
-    kwxApp functions are statically linked into the wxLuaJit executable;
+    kwxApp functions come from the kwxFFI bridge (include/kwxapp_host.h);
     their ffi.cdef declarations are provided by lua/wx/init.lua.
 
     Usage:
@@ -911,6 +1096,89 @@ end
 return App
 )APP";
 
+// One row per app.lua function, in emission order (EndFile resolves the anchors with a forward
+// scan).  `params` excludes the colon-self of a method.  The anchor is the exact leading text of
+// the declaration in the emitted module.
+static const std::array<LayerFunctionSpec, 15> kLuaAppLayer = { {
+    { .name = "App.new",
+      .params = {},
+      .ret = "App",
+      .summary = "Create a new wxApp wrapper",
+      .anchor = "function App.new(" },
+    { .name = "App:MainLoop",
+      .params = {},
+      .ret = "number",
+      .summary = "Run the main event loop",
+      .anchor = "function App:MainLoop(" },
+    { .name = "App:ExitMainLoop",
+      .params = {},
+      .ret = "void",
+      .summary = "Request to exit the main loop",
+      .anchor = "function App:ExitMainLoop(" },
+    { .name = "App:Exit",
+      .params = {},
+      .ret = "void",
+      .summary = "Exit the application (alias for ExitMainLoop)",
+      .anchor = "function App:Exit(" },
+    { .name = "App:Yield",
+      .params = {},
+      .ret = "boolean",
+      .summary = "Process pending events without blocking",
+      .anchor = "function App:Yield(" },
+    { .name = "App:Pending",
+      .params = {},
+      .ret = "boolean",
+      .summary = "Check if there are pending events",
+      .anchor = "function App:Pending(" },
+    { .name = "App:Dispatch",
+      .params = {},
+      .ret = "void",
+      .summary = "Process a single event",
+      .anchor = "function App:Dispatch(" },
+    { .name = "App:GetAppName",
+      .params = {},
+      .ret = "string|nil",
+      .summary = "Get the application name",
+      .anchor = "function App:GetAppName(" },
+    { .name = "App:SetAppName",
+      .params = { "name" },
+      .ret = "void",
+      .summary = "Set the application name",
+      .anchor = "function App:SetAppName(" },
+    { .name = "App:GetTopWindow",
+      .params = {},
+      .ret = "cdata",
+      .summary = "Get the top window",
+      .anchor = "function App:GetTopWindow(" },
+    { .name = "App:SetTopWindow",
+      .params = { "window" },
+      .ret = "void",
+      .summary = "Set the top window",
+      .anchor = "function App:SetTopWindow(" },
+    { .name = "App:InitAllImageHandlers",
+      .params = {},
+      .ret = "void",
+      .summary = "Initialize all image handlers (called automatically by wxLuaJit main.cpp)",
+      .anchor = "function App:InitAllImageHandlers(" },
+    { .name = "App:Bell",
+      .params = {},
+      .ret = "void",
+      .summary = "Ring the system bell",
+      .anchor = "function App:Bell(" },
+    { .name = "App:MilliSleep",
+      .params = { "ms" },
+      .ret = "void",
+      .summary = "Sleep for specified milliseconds",
+      .anchor = "function App:MilliSleep(" },
+    { .name = "App:Sleep",
+      .params = { "seconds" },
+      .ret = "void",
+      .summary = "Sleep for specified seconds",
+      .anchor = "function App:Sleep(" },
+} };
+
+void LuaJITEmitter::GenerateAppFile(const fs::path& app_dir)
+{
     const fs::path path = app_dir / "app.lua";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
@@ -920,7 +1188,39 @@ return App
     }
 
     WriteGeneratedAppHeader(writer, "--");
-    writer << kAppModule;
+    writer << kLuaAppModule;
+}
+
+void LuaJITEmitter::RecordSurfaceAppLayer() const
+{
+    SurfaceRecorder* const recorder = surface_recorder();
+    if (recorder == nullptr)
+    {
+        return;
+    }
+
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer, "--");
+    buffer << kLuaAppModule;
+    const std::string text = buffer.str();
+
+    recorder->BeginFile("app.lua");
+    recorder->SetAppGroup("wx/app.lua",
+                          { "App output: written by generate-app, not by generate." });
+    std::ignore = CheckLayerTable(kLuaAppLayer, text, kLuaLayerPrefixes, "wx/app.lua");
+    for (const LayerFunctionSpec& row: kLuaAppLayer)
+    {
+        recorder->AddApp(SurfaceLayerItem { .name = std::string(row.name),
+                                            .params = row.params,
+                                            .ret = row.ret,
+                                            .summary = row.summary,
+                                            .anchor = std::string(row.anchor),
+                                            .owned = row.owned,
+                                            .dispose = row.dispose });
+    }
+    recorder->EndFile(text);
+    recorder->AddAppFile("wx/app.lua");
+    recorder->AddAppFile("wx/events.lua");
 }
 
 // The generation sequence without the closing summary line.  Generate() and
@@ -943,7 +1243,7 @@ void LuaJITEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out_
     GenerateInit(out_dir, ffi_data.lib_name);
 
     // Idiomatic layer
-    GenerateHelpers(out_dir);
+    GenerateHelpers(out_dir, recorder);
     GenerateIdiomaticClasses(ffi_data, out_dir, recorder);
     GenerateIdiomaticFreeFunctions(ffi_data, out_dir, recorder);
 }
@@ -1474,6 +1774,33 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
         }
     }
 
+    // Bind the stock-cursor names wxWidgets dropped but ported samples still write (see
+    // STOCK_CURSOR_ALIASES).  This is an emit-time alias: it adds no kwxFFI export, so
+    // `coverage --require-parity` is unchanged, and it is skipped when the target is unbound.
+    for (const StockCursorAlias& alias: STOCK_CURSOR_ALIASES)
+    {
+        const std::string alias_name(alias.name);
+        const std::string target_name(alias.target);
+        if (emitted_names.contains(alias_name) || !emitted_names.contains(target_name))
+        {
+            continue;
+        }
+        const std::vector<std::pair<std::string, std::string>>::const_iterator target =
+            std::ranges::find(entries, target_name, &std::pair<std::string, std::string>::first);
+        if (target == entries.end())
+        {
+            continue;
+        }
+        entries.emplace_back(alias_name, target->second);
+        emitted_names.insert(alias_name);
+    }
+    std::ranges::sort(entries,
+                      [](const std::pair<std::string, std::string>& left,
+                         const std::pair<std::string, std::string>& right)
+                      {
+                          return left.first < right.first;
+                      });
+
     EmitLazySymbolTable(writer, "Scalar, wxString and pointer constants exported as accessors",
                         entries, wstring_names, borrowed_wstring_names);
 
@@ -1641,7 +1968,69 @@ void LuaJITEmitter::GenerateInit(const fs::path& out_dir, const std::string& /* 
 // kwxffi_helpers_gen.lua -- utility functions for idiomatic wrappers
 // -------------------------------------------------------------------------
 
-void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
+// One row per function kwxffi_helpers_gen.lua declares, in emission order (EndFile resolves the
+// anchors with a forward scan).  The anchor is the exact leading text of the declaration in the
+// emitted module, which is what CheckLayerTable claims and what EndFile resolves to a line.
+static const std::array<LayerFunctionSpec, 11> kLuaHelpersLayer = { {
+    { .name = "wxs",
+      .params = { "str" },
+      .ret = "cdata",
+      .summary = "Create a wxString from a Lua string. nil is treated as empty string.",
+      .anchor = "function M.wxs(" },
+    { .name = "wxs_free",
+      .params = { "ws" },
+      .ret = "void",
+      .summary = "Free a wxString.",
+      .anchor = "function M.wxs_free(" },
+    { .name = "wxs_to_str",
+      .params = { "ws_ptr" },
+      .ret = "string",
+      .summary = "Convert a wxString pointer to a Lua string, then free the wxString.",
+      .anchor = "function M.wxs_to_str(" },
+    { .name = "borrow_wxs",
+      .params = { "ws_ptr" },
+      .ret = "string",
+      .summary = "Read a borrowed wxString pointer WITHOUT freeing it.",
+      .anchor = "function M.borrow_wxs(" },
+    { .name = "with_wxs",
+      .params = { "str", "fn" },
+      .ret = "any",
+      .summary = "Borrow a wxString for the duration of fn and free it on every exit path.",
+      .anchor = "function M.with_wxs(" },
+    { .name = "cstr_to_str",
+      .params = { "ptr" },
+      .ret = "string",
+      .summary = "Convert a strdup'ed UTF-8 C string to a Lua string, then free it with the "
+                 "library allocator.",
+      .anchor = "function M.cstr_to_str(" },
+    { .name = "borrow_cstr",
+      .params = { "ptr" },
+      .ret = "string",
+      .summary = "Read a borrowed UTF-8 C string without freeing it.",
+      .anchor = "function M.borrow_cstr(" },
+    { .name = "ptr",
+      .params = { "obj" },
+      .ret = "cdata",
+      .summary = "Extract the C pointer from a wrapper object (or pass through cdata/nil).",
+      .anchor = "function M.ptr(" },
+    { .name = "wrap",
+      .params = { "module_name", "ptr", "owned" },
+      .ret = "any",
+      .summary = "Wrap a raw C pointer returned by the FFI layer in its generated class module.",
+      .anchor = "function M.wrap(" },
+    { .name = "to_bool",
+      .params = { "val" },
+      .ret = "boolean",
+      .summary = "Convert a C int to a Lua boolean.",
+      .anchor = "function M.to_bool(" },
+    { .name = "from_bool",
+      .params = { "val" },
+      .ret = "number",
+      .summary = "Convert a Lua boolean to C int (1 or 0).",
+      .anchor = "function M.from_bool(" },
+} };
+
+void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir, SurfaceRecorder* recorder)
 {
     const fs::path path = out_dir / "kwxffi_helpers_gen.lua";
     ConditionalFileWriter writer(path);
@@ -1651,150 +2040,179 @@ void LuaJITEmitter::GenerateHelpers(const fs::path& out_dir)
         return;
     }
 
-    WriteGeneratedHeader(writer, "--", false);
-    writer << "-- Helper utilities for idiomatic LuaJIT wrappers.\n";
-    writer << "-- Required by all generated class modules.\n";
-    writer << "\n";
-    writer << "local ffi = require(\"ffi\")\n";
-    writer << "local C = require(\"kwxffi_gen\")\n";
-    writer << "\n";
-    writer << "local M = {}\n";
-    writer << "\n";
+    // Assembled in memory so the recorder resolves its anchors against exactly the bytes that
+    // are written to disk; the stream contents are unchanged.
+    std::ostringstream buffer;
+    WriteGeneratedHeader(buffer, "--", false);
+    buffer << "-- Helper utilities for idiomatic LuaJIT wrappers.\n";
+    buffer << "-- Required by all generated class modules.\n";
+    buffer << "\n";
+    buffer << "local ffi = require(\"ffi\")\n";
+    buffer << "local C = require(\"kwxffi_gen\")\n";
+    buffer << "\n";
+    buffer << "local M = {}\n";
+    buffer << "\n";
 
     // wxString bridge
-    writer << "--- Create a wxString from a Lua string. nil is treated as empty string.\n";
-    writer << "--- @param str string|nil\n";
-    writer << "--- @return cdata wxString pointer\n";
-    writer << "function M.wxs(str)\n";
-    writer << "    return C.wxString_CreateUTF8(str or \"\")\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- Create a wxString from a Lua string. nil is treated as empty string.\n";
+    buffer << "--- @param str string|nil\n";
+    buffer << "--- @return cdata wxString pointer\n";
+    buffer << "function M.wxs(str)\n";
+    buffer << "    return C.wxString_CreateUTF8(str or \"\")\n";
+    buffer << "end\n";
+    buffer << "\n";
 
-    writer << "--- Free a wxString.\n";
-    writer << "--- @param ws cdata|nil\n";
-    writer << "function M.wxs_free(ws)\n";
-    writer << "    if ws ~= nil then\n";
-    writer << "        C.wxString_Delete(ws)\n";
-    writer << "    end\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- Free a wxString.\n";
+    buffer << "--- @param ws cdata|nil\n";
+    buffer << "function M.wxs_free(ws)\n";
+    buffer << "    if ws ~= nil then\n";
+    buffer << "        C.wxString_Delete(ws)\n";
+    buffer << "    end\n";
+    buffer << "end\n";
+    buffer << "\n";
 
-    writer << "--- Convert a wxString pointer to a Lua string, then free the wxString.\n";
-    writer << "--- @param ws_ptr cdata wxString pointer returned by a C wrapper\n";
-    writer << "--- @return string\n";
-    writer << "function M.wxs_to_str(ws_ptr)\n";
-    writer << "    if ws_ptr == nil or tonumber(ws_ptr) == 0 then return \"\" end\n";
-    writer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
-    writer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
-    writer << "    C.kwxUtf8Buffer_Delete(buf)\n";
-    writer << "    C.wxString_Delete(ws_ptr)\n";
-    writer << "    return str\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- Convert a wxString pointer to a Lua string, then free the wxString.\n";
+    buffer << "--- @param ws_ptr cdata wxString pointer returned by a C wrapper\n";
+    buffer << "--- @return string\n";
+    buffer << "function M.wxs_to_str(ws_ptr)\n";
+    buffer << "    if ws_ptr == nil or tonumber(ws_ptr) == 0 then return \"\" end\n";
+    buffer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
+    buffer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
+    buffer << "    C.kwxUtf8Buffer_Delete(buf)\n";
+    buffer << "    C.wxString_Delete(ws_ptr)\n";
+    buffer << "    return str\n";
+    buffer << "end\n";
+    buffer << "\n";
 
     // A borrowed wxString: the pointer a hook callback receives as an argument, or any wxString
     // the callee owns.  It must be read without releasing it -- wxs_to_str() deletes its argument
     // and would free memory wxWidgets still owns.
-    writer
+    buffer
         << "--- Read a borrowed wxString pointer WITHOUT freeing it. A hook callback argument,\n";
-    writer << "--- or any wxString owned by another object, must be read this way:\n";
-    writer << "--- wxs_to_str() deletes its argument and would corrupt the heap here.\n";
-    writer << "--- @param ws_ptr cdata wxString pointer owned by the callee\n";
-    writer << "--- @return string\n";
-    writer << "function M.borrow_wxs(ws_ptr)\n";
-    writer << "    if ws_ptr == nil or tonumber(ws_ptr) == 0 then return \"\" end\n";
-    writer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
-    writer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
-    writer << "    C.kwxUtf8Buffer_Delete(buf)\n";
-    writer << "    return str\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- or any wxString owned by another object, must be read this way:\n";
+    buffer << "--- wxs_to_str() deletes its argument and would corrupt the heap here.\n";
+    buffer << "--- @param ws_ptr cdata wxString pointer owned by the callee\n";
+    buffer << "--- @return string\n";
+    buffer << "function M.borrow_wxs(ws_ptr)\n";
+    buffer << "    if ws_ptr == nil or tonumber(ws_ptr) == 0 then return \"\" end\n";
+    buffer << "    local buf = C.kwxUtf8Buffer_Create(ws_ptr)\n";
+    buffer << "    local str = ffi.string(C.kwxUtf8Buffer_Data(buf))\n";
+    buffer << "    C.kwxUtf8Buffer_Delete(buf)\n";
+    buffer << "    return str\n";
+    buffer << "end\n";
+    buffer << "\n";
 
-    writer << "--- Borrow a wxString for the duration of fn and free it on every exit path.\n";
-    writer << "--- The pointer is valid only inside fn; do not store it.\n";
-    writer << "--- @param str string\n";
-    writer << "--- @param fn fun(ws: cdata): any\n";
-    writer << "--- @return any\n";
-    writer << "function M.with_wxs(str, fn)\n";
-    writer << "    local ws = M.wxs(str)\n";
-    writer << "    local ok, result = pcall(fn, ws)\n";
-    writer << "    M.wxs_free(ws)\n";
-    writer << "    if not ok then\n";
-    writer << "        error(result, 0)\n";
-    writer << "    end\n";
-    writer << "    return result\n";
-    writer << "end\n";
-    writer << "\n";
-    writer << "--- Convert a strdup'ed UTF-8 C string to a Lua string, then free it with the\n";
-    writer << "--- library allocator.\n";
-    writer << "--- @param ptr cdata char pointer returned by a C wrapper\n";
-    writer << "--- @return string\n";
-    writer << "function M.cstr_to_str(ptr)\n";
-    writer << "    local s = (ptr ~= nil) and ffi.string(ptr) or \"\"\n";
-    writer << "    C.wxCFree(ptr)\n";
-    writer << "    return s\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- Borrow a wxString for the duration of fn and free it on every exit path.\n";
+    buffer << "--- The pointer is valid only inside fn; do not store it.\n";
+    buffer << "--- @param str string\n";
+    buffer << "--- @param fn fun(ws: cdata): any\n";
+    buffer << "--- @return any\n";
+    buffer << "function M.with_wxs(str, fn)\n";
+    buffer << "    local ws = M.wxs(str)\n";
+    buffer << "    local ok, result = pcall(fn, ws)\n";
+    buffer << "    M.wxs_free(ws)\n";
+    buffer << "    if not ok then\n";
+    buffer << "        error(result, 0)\n";
+    buffer << "    end\n";
+    buffer << "    return result\n";
+    buffer << "end\n";
+    buffer << "\n";
+    buffer << "--- Convert a strdup'ed UTF-8 C string to a Lua string, then free it with the\n";
+    buffer << "--- library allocator.\n";
+    buffer << "--- @param ptr cdata char pointer returned by a C wrapper\n";
+    buffer << "--- @return string\n";
+    buffer << "function M.cstr_to_str(ptr)\n";
+    buffer << "    local s = (ptr ~= nil) and ffi.string(ptr) or \"\"\n";
+    buffer << "    C.wxCFree(ptr)\n";
+    buffer << "    return s\n";
+    buffer << "end\n";
+    buffer << "\n";
 
-    writer << "--- Read a borrowed UTF-8 C string without freeing it. The buffer belongs to\n";
-    writer << "--- another object (or is one of the call's own arguments), so wxCFree must not\n";
-    writer << "--- touch it.\n";
-    writer << "--- @param ptr cdata char pointer returned by a C wrapper\n";
-    writer << "--- @return string\n";
-    writer << "function M.borrow_cstr(ptr)\n";
-    writer << "    return (ptr ~= nil) and ffi.string(ptr) or \"\"\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- Read a borrowed UTF-8 C string without freeing it. The buffer belongs to\n";
+    buffer << "--- another object (or is one of the call's own arguments), so wxCFree must not\n";
+    buffer << "--- touch it.\n";
+    buffer << "--- @param ptr cdata char pointer returned by a C wrapper\n";
+    buffer << "--- @return string\n";
+    buffer << "function M.borrow_cstr(ptr)\n";
+    buffer << "    return (ptr ~= nil) and ffi.string(ptr) or \"\"\n";
+    buffer << "end\n";
+    buffer << "\n";
 
     // Pointer extraction
-    writer << "--- Extract the C pointer from a wrapper object (or pass through cdata/nil).\n";
-    writer << "--- @param obj table|cdata|nil\n";
-    writer << "--- @return cdata pointer (or nil)\n";
-    writer << "function M.ptr(obj)\n";
-    writer << "    if obj == nil then return nil end\n";
-    writer << "    if type(obj) == \"cdata\" then return obj end\n";
-    writer << "    return obj._ptr\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- Extract the C pointer from a wrapper object (or pass through cdata/nil).\n";
+    buffer << "--- @param obj table|cdata|nil\n";
+    buffer << "--- @return cdata pointer (or nil)\n";
+    buffer << "function M.ptr(obj)\n";
+    buffer << "    if obj == nil then return nil end\n";
+    buffer << "    if type(obj) == \"cdata\" then return obj end\n";
+    buffer << "    return obj._ptr\n";
+    buffer << "end\n";
+    buffer << "\n";
 
     // Wrapper construction.  The cache holds the lazily required class module, which is what
     // keeps the generated module graph cycle-free while still allowing a class module to wrap
     // a return whose type is defined in another module.
-    writer << "M._wrap_cache = {}\n";
-    writer << "\n";
-    writer << "--- Wrap a raw C pointer returned by the FFI layer in its generated class module.\n";
-    writer << "--- A table is returned unchanged, so a consumer may call this on an "
+    buffer << "M._wrap_cache = {}\n";
+    buffer << "\n";
+    buffer << "--- Wrap a raw C pointer returned by the FFI layer in its generated class module.\n";
+    buffer << "--- A table is returned unchanged, so a consumer may call this on an "
               "already-wrapped value.\n";
-    writer << "--- @param module_name string generated class module, e.g. \"wxsize_gen\"\n";
-    writer << "--- @param ptr cdata|table|nil raw pointer or existing wrapper\n";
-    writer << "--- @param owned boolean|nil true when the caller owns the native allocation\n";
-    writer << "function M.wrap(module_name, ptr, owned)\n";
-    writer << "    if ptr == nil then return nil end\n";
-    writer << "    if type(ptr) == \"table\" then return ptr end\n";
-    writer << "    if tonumber(ptr) == 0 then return nil end\n";
-    writer << "    local mod = M._wrap_cache[module_name]\n";
-    writer << "    if mod == nil then\n";
-    writer << "        mod = require(module_name)\n";
-    writer << "        M._wrap_cache[module_name] = mod\n";
-    writer << "    end\n";
-    writer << "    return mod.FromPtr(ptr, owned)\n";
-    writer << "end\n";
-    writer << "\n";
+    buffer << "--- @param module_name string generated class module, e.g. \"wxsize_gen\"\n";
+    buffer << "--- @param ptr cdata|table|nil raw pointer or existing wrapper\n";
+    buffer << "--- @param owned boolean|nil true when the caller owns the native allocation\n";
+    buffer << "function M.wrap(module_name, ptr, owned)\n";
+    buffer << "    if ptr == nil then return nil end\n";
+    buffer << "    if type(ptr) == \"table\" then return ptr end\n";
+    buffer << "    if tonumber(ptr) == 0 then return nil end\n";
+    buffer << "    local mod = M._wrap_cache[module_name]\n";
+    buffer << "    if mod == nil then\n";
+    buffer << "        mod = require(module_name)\n";
+    buffer << "        M._wrap_cache[module_name] = mod\n";
+    buffer << "    end\n";
+    buffer << "    return mod.FromPtr(ptr, owned)\n";
+    buffer << "end\n";
+    buffer << "\n";
 
     // Boolean conversion
-    writer << "--- Convert a C int to a Lua boolean.\n";
-    writer << "--- @param val number\n";
-    writer << "--- @return boolean\n";
-    writer << "function M.to_bool(val) return val ~= 0 end\n";
-    writer << "\n";
+    buffer << "--- Convert a C int to a Lua boolean.\n";
+    buffer << "--- @param val number\n";
+    buffer << "--- @return boolean\n";
+    buffer << "function M.to_bool(val) return val ~= 0 end\n";
+    buffer << "\n";
 
-    writer << "--- Convert a Lua boolean to C int (1 or 0).\n";
-    writer << "--- @param val boolean\n";
-    writer << "--- @return number\n";
-    writer << "function M.from_bool(val) return val and 1 or 0 end\n";
-    writer << "\n";
+    buffer << "--- Convert a Lua boolean to C int (1 or 0).\n";
+    buffer << "--- @param val boolean\n";
+    buffer << "--- @return number\n";
+    buffer << "function M.from_bool(val) return val and 1 or 0 end\n";
+    buffer << "\n";
 
-    writer << "return M\n";
+    buffer << "return M\n";
+
+    const std::string text = buffer.str();
+    writer << text;
+    std::ignore = writer.Flush();
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwxffi_helpers_gen.lua");
+        recorder->SetHelperGroup(
+            "wx/kwxffi_helpers_gen.lua",
+            { "lua/wx/init.lua is the hand-written host runtime (ffi.cdef for the statically "
+              "linked kwxApp_* functions and the C surface); it is not kwxgen output." });
+        std::ignore =
+            CheckLayerTable(kLuaHelpersLayer, text, kLuaLayerPrefixes, "wx/kwxffi_helpers_gen.lua");
+        for (const LayerFunctionSpec& row: kLuaHelpersLayer)
+        {
+            recorder->AddHelper(SurfaceLayerItem { .name = std::string(row.name),
+                                                   .params = row.params,
+                                                   .ret = row.ret,
+                                                   .summary = row.summary,
+                                                   .anchor = std::string(row.anchor),
+                                                   .owned = row.owned,
+                                                   .dispose = row.dispose });
+        }
+        recorder->EndFile(text);
+    }
 
     std::println(stderr, "  kwxffi_helpers_gen.lua:      helper utilities");
 }
@@ -1986,6 +2404,11 @@ void LuaJITEmitter::GenerateIdiomaticFreeFunctions(const ParsedFFI& ffi_data,
                 }
             }
             record.ret = LuaSurfaceReturnType(func, wrapped_classes);
+            record.owned = IsWrappedClassReturn(func, wrapped_classes) && func.returns_owned;
+            if (record.owned)
+            {
+                record.dispose = ":Delete()";
+            }
             record.anchor = "function M." + CFuncName(func) + "(";
             recorder->AddFree(std::move(record));
         }
@@ -2050,6 +2473,16 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
 
     // Inject mixin methods (e.g., wxTextEntry methods into wxTextCtrl).
     // mixin_map: consumer class → list of mixin class names.
+    //
+    // A consumer normally also inherits a same-named member from its parent module, so the
+    // precedence must be own members > mixin members > inherited members.  The copy test is
+    // therefore `rawget(M, _k)` and not `M[_k]`: indexing follows the metatable's __index into
+    // the parent module, so `M[_k] == nil` reports the *inherited* overload as present and
+    // silently drops the mixin's — that is how wxWindow's 1-argument SetClientObject shadowed
+    // wxItemContainer's 2-argument one on wxChoice/wxComboBox/wxBitmapComboBox/wxListBox, and
+    // how wxTextEntry members go missing on a consumer whose ancestor declares the same name.
+    // Own members are emitted after this block and assign M[_k], so they still win; rawget
+    // also keeps the first declared mixin authoritative when two mixins define one name.
     const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixin_it =
         ffi_data.mixin_map.find(class_info.name);
     if (mixin_it != ffi_data.mixin_map.end())
@@ -2063,8 +2496,11 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
                 const std::string mixin_module = mixin_file.substr(0, mixin_file.size() - 4);
                 const std::string local_var = "_mixin_" + mixin_name;
                 output << "local " << local_var << " = require(\"" << mixin_module << "\")\n";
+                output
+                    << "-- rawget, not M[_k]: a mixin member outranks one reachable only through\n";
+                output << "-- the parent chain.  Members defined below still outrank the mixin.\n";
                 output << "for _k, _v in pairs(" << local_var
-                       << ") do if M[_k] == nil then M[_k] = _v end end\n";
+                       << ") do if rawget(M, _k) == nil then M[_k] = _v end end\n";
             }
         }
         output << "\n";
@@ -2182,6 +2618,25 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
         }
         const bool has_post_calls = HasLuaPostCalls(param_groups);
 
+        // A `<Base>_SetOn<Hook>` alias writes the hook-carrying helper subclass's members, so it
+        // must never run against an object this module's Create() built as the plain base.  The
+        // capability lives on the helper module instead; publish a documented error below.
+        const std::string hook_helper = HookHelperClassNameFor(ffi_data, class_info, func);
+        if (!hook_helper.empty())
+        {
+            const std::string helper_module = LuaClassModuleName(hook_helper);
+            output << "--- " << func.method_name << " is a hook setter of the " << hook_helper
+                   << " subclass, not of the plain " << class_info.name
+                   << " this module creates.\n";
+            output << "--- The C " << CFuncName(func) << " export casts its receiver to "
+                   << hook_helper << "\n";
+            output << "--- and writes members past the end of a plain " << class_info.name
+                   << " allocation, so calling it here corrupts the heap.\n";
+            output << "--- Create the hook-carrying object and set the callback on that:\n";
+            output << "---     local obj = require(\"" << helper_module << "\").Create(nil)\n";
+            output << "---     obj:" << func.method_name << "(fn)\n";
+        }
+
         output << (is_static ? "function M." : "function M:") << func.method_name << "(";
         EmitLuaParamNames(output, param_groups);
         output << ")\n";
@@ -2201,6 +2656,17 @@ void LuaJITEmitter::EmitIdiomaticClassFile(std::ostream& output, const ClassInfo
             record.anchor =
                 std::string(is_static ? "function M." : "function M:") + func.method_name + "(";
             recorder->AddMethod(class_info.name, std::move(record));
+        }
+
+        if (!hook_helper.empty())
+        {
+            const std::string helper_module = LuaClassModuleName(hook_helper);
+            output << "    error(\"" << func.method_name
+                   << " is only available on the hook-carrying " << hook_helper
+                   << "; create it with require(\\\"" << helper_module << "\\\").Create(nil)\")\n";
+            output << "end\n";
+            output << "\n";
+            continue;
         }
 
         EmitLuaPreCalls(output, param_groups);

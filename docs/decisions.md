@@ -568,17 +568,20 @@ The sample gate composes `GenerateApp` output: `kwxgen/src/sample_gate.cpp` call
 | `go` | `app.go` | `Run` (`func Run(onInit func() bool)`) | true | `SetTopWindow` | `../kwxGO/wx/app.go` minus `Yield`/`SafeYield`/`InitAllImageHandlers`/`Bell`, which are now generated free functions from `wxYield`/`wxSafeYield`/`wxInitAllImageHandlers`/`wxBell` (a breaking change — see below) |
 | `typescript` | `kwxApp.ts` | `run` (`run(): number`) | true | `setTopWindow` | `../kwxTypeScript/src/kwxApp.ts`, byte-identical after the banner (its `dlopen("kwxFFI", …)` table is part of the emitted text by design) |
 | `julia` | `wx_app_gen.jl` | `run_app` (`run_app(setup::Function; app_name::String="wxApp")`) | true | `kwxapp_settopwindow` | the lifecycle half of `../kwxJulia/src/core/kwxapp.jl` (bytes 0-2987); `wx_connect!`/`wx_disconnect!` stay in `wx_events_gen.jl` because a second definition of the same method breaks module precompilation |
-| `fortran` | `wx_app.f90` | `wx_main_loop` (`function wx_main_loop() result(exit_code)`) | true | `wx_set_top_window` | `../kwxFortran/src/wx_app.f90` byte-identical after the banner; `module wx_app` and every public procedure name are frozen because `use kwxffi` consumer code binds them |
-| `lua` | `app.lua` | `kwxffi_idiomatic_gen` (unchanged) | false | `SetTopWindow` | `../kwxLuaJIT/lua/wx/app.lua` byte-identical after the banner; the host-provided `src/main.cpp` loop stays hand-written by decision, so no entry is emitted |
-| `rust` | `src/app_host.rs` (relative to the crate root, which is `--out`) | `main` (unchanged) | false | `app_host::set_top_window` | the canonical 1254-byte `samples/*/src/app_host.rs` shape plus `init_all_image_handlers`, with `use crate::traits::WxObject;` and no `#[link]` (the crate's hand-written `build.rs` owns the link directive) |
+| `fortran` | `wx/wx_app.f90` | `wx_main_loop` (`function wx_main_loop() result(exit_code)`) | true | `wx_set_top_window` | `../kwxFortran/wx/wx_app.f90`. The emitter was proved against the hand-written module that used to live in the Fortran repository's `src/` tree (byte-identical after the banner); that hand copy is deleted, so the generated path is the only one left. `module wx_app` and every public procedure name are frozen because `use kwxffi` consumer code binds them |
+| `lua` | `wx/app.lua` | `App.new` / `App:MainLoop` (unchanged) | false | `App:SetTopWindow` | `../kwxLuaJIT/wx/app.lua`, alongside `wx/events.lua`; the emitter was proved against the hand copies in `../kwxLuaJIT/lua/wx/` and both were then deleted. The host-provided `src/main.cpp` loop is not generated, so no entry is emitted |
+| `rust` | `wx/src/app_host.rs` (relative to the crate root, which is `--out`) | `initialize` / `main_loop` / `shutdown` (the crate is a library; the sample's own `main` drives them) | false | `set_top_window` | the canonical 1254-byte `samples/*/src/app_host.rs` shape plus `init_all_image_handlers`, with `use crate::traits::WxObject;` and no `#[link]` (a sample's own `build.rs` owns the link directive; the generated crate has no build script) |
 
-`emit_entry` is `true` exactly where the generator owns the process entry point; `lua` and `rust` keep a hand-written host (`src/main.cpp`, `main` in `app_host.rs`). No `app.*` callable uses the `hand_maintained` reason any more — that code stays in the vocabulary for other roles.
+`emit_entry` is `true` exactly where the generator owns the process entry point; `lua` keeps its
+host loop in `src/main.cpp` and the Rust crate is a library whose sample `main` drives the generated
+`app_host` module. No `app.*` callable uses the `hand_maintained` reason any more — that code stays
+in the vocabulary for other roles.
 
 **Breaking change (Go, downstream API)**: `SafeYield` moves from `SafeYield(win unsafe.Pointer) bool` to the generated `SafeYield(window unsafe.Pointer, only_if_needed bool) bool`. `Bell`, `Yield` and `InitAllImageHandlers` keep their signatures but are now generated from the `wx*` free functions instead of the `kwxApp_*` host calls. `kHandMaintainedFreeFunctions` no longer lists them, so they appear in `functions_gen.go`. `tests/sample_gate/go.json` `consumer_files` is now empty.
 
 **Verification measured this session**:
 
-- The six `generate-app` runs differ from the hand files by the banner only (`typescript`, `fortran`, `lua`), the banner plus the removed event glue (`julia`), the banner plus the four removed Go functions and their four externs (`go`), and the banner plus the two documented adaptations and the added `init_all_image_handlers` (`rust`).
+- The six `generate-app` runs differed from the hand files by the banner only (`typescript`, `fortran`, `lua`), the banner plus the removed event glue (`julia`), the banner plus the four removed Go functions and their four externs (`go`), and the banner plus the two documented adaptations and the added `init_all_image_handlers` (`rust`). The `fortran` and `lua` hand files were deleted in the same cutover; the Go and TypeScript ones are still the emitter's source text.
 - A second `generate-app` run leaves every mtime unchanged (11 files), which is what `ConditionalFileWriter` is for.
 - `coverage --require-parity` prints OK (fortran 1063 wrapped, go 1041, julia 1043, lua 1043, typescript 1044, rust 1062; 347 free functions each).
 - `emit-ui --lang <lang> --classes form --verify` exits 0 for all six backends.
@@ -607,14 +610,14 @@ The sample gate composes `GenerateApp` output: `kwxgen/src/sample_gate.cpp` call
 
 **Context**: The Phase 6 plan line says "emit `wx/src/app.rs`". That file already exists and is the generated `wxApp` class wrapper (`pub struct App(pub(crate) EvtHandler)`), so writing an app-lifecycle module there would collide with the API tree. The app lifecycle the Rust sample hosts hand-write lives in `samples/*/src/app_host.rs` instead.
 
-**Decision**: The Rust backend emits `src/app_host.rs` relative to the crate root, which is the command's `--out`. The shape is the canonical 1254-byte `samples/*/src/app_host.rs` plus `init_all_image_handlers`, with `use crate::traits::WxObject;` and without a `#[link]` attribute — the crate's hand-written `build.rs` owns the link directive. The generated `lib.rs` declares `pub mod app_host;` unconditionally.
+**Decision**: The Rust backend emits `src/app_host.rs` relative to the crate root, which is the command's `--out`. The shape is the canonical 1254-byte `samples/*/src/app_host.rs` plus `init_all_image_handlers`, with `use crate::traits::WxObject;` and without a `#[link]` attribute — each sample's own `build.rs` owns the link directive, and the generated crate has no build script. The generated `lib.rs` declares `pub mod app_host;` unconditionally.
 
 Because the module declaration is unconditional, a Rust crate must run `generate-app` before `cargo build`; the file itself is created and pruned only by `generate-app` (`generate` neither writes nor deletes it). This supersedes the Phase 13 wording "Emit wx/src/app.rs": the cutover replaces the `samples/*/src/app_host.rs` copies with the crate module rather than adding a second app file to the API tree.
 
 **Rationale**:
 
 1. **The plan's path was already taken.** `wx/src/app.rs` is generated API output; an app-lifecycle emitter writing there would overwrite a class wrapper on the next `generate`.
-2. **The hand file is the contract.** One 1254-byte file is duplicated across the sample hosts, so it is the only defensible template, and `build.rs` staying hand-written is the recorded decision, not an omission.
+2. **The hand file is the contract.** One 1254-byte file is duplicated across the sample hosts, so it is the only defensible template, and the link directive staying in each sample's `build.rs` is the recorded decision, not an omission.
 3. **An unconditional `pub mod` makes the build order explicit.** A missing `app_host.rs` is a compile error that names the module, which is a better failure than a silently empty app surface.
 
 **Implications**:
@@ -670,6 +673,123 @@ Because the module declaration is unconditional, a Rust crate must run `generate
 - A consumer treats `digest` as its cache key and refuses a manifest whose `errors` is non-zero or whose `profile` is not the one it asked for.
 - `--wx_surface` must not resolve inside `--out`: stale-file removal would fight the manifest directory and a surface describing its own tree is a trap, so the run is rejected.
 - The manifest format is additive within `schema: 1`; a consumer ignores unknown fields.
+
+**Status**: Accepted
+
+---
+
+## Decision: `generate` emits the Go runtime-support files its class files call
+
+**Date**: 2026-11-29
+
+**Context**: `kwxGO`'s `go build -gcflags=-e ./wx` failed with 78 `undefined: releaseEventBindings` errors. The Go emitter had been changed to write `releaseEventBindings(o.Ptr())` into every EvtHandler-derived `Delete()`, and to define that helper (with the `eventBindMu` handle registry) in `event.go` — but `event.go` was produced only by `generate-app`, so `generate` regenerated the class files against a `event.go` it never rewrote. `kwxgen verify --dir wx/` passed anyway, because the Go suffix list compared only `_gen.go` files.
+
+**Decision**: `GoEmitter::Generate` also emits `event.go` and `types.go`, through the same `GenerateEventFile`/`GenerateTypesFile` text `generate-app` writes (one constant per file, so both commands produce identical bytes and running them into one directory is idempotent). `types.go` is included because the class files of `wxPoint`/`wxSize`/`wxRect` are suppressed in favour of it, and every other class file that takes or returns one needs it. The Go `verify` suffix list widens from `_gen.go` to every non-`_gen.go` file `generate` writes: `_gen.go`, `modalhook.go`, `event.go`, `types.go`. App entry (`app.go`) and `xpm.go` stay `generate-app`-only.
+
+**Rationale**: A class file and the helper it calls must never land apart, and the API tree must compile on its own (`go build ./...` with `generate` output alone). `verify` is the gate that catches drift between the two halves, so it has to compare the files the pairing depends on.
+
+**Implications**:
+
+- `generate --check` now reports a stale `event.go`/`types.go` as `DIFF` instead of silently passing; a consumer tree cut over before this change reports those two files until it regenerates.
+- `generate-app` still emits `types.go` and `event.go`; the two commands are byte-identical there, so a tree that runs both is stable.
+- A new non-`_gen.go` file the Go emitter writes must be added to the `verify` suffix list, or it is invisible to the drift gate.
+
+**Status**: Accepted
+
+---
+
+## Decision: the hand-written helper and app layer is recorded at emission, like the class layer
+
+**Date**: 2026-11-30
+
+**Context**: `key_wx_surface` answers binding questions from `<lang>_surface.json`, but two things a port needs were missing, and the manifest was *self-consistently* silent about them. First, `files` deliberately skips every app-surface-banner file (`surface_json.cpp`: `if (!HasGeneratedBanner(...) || HasAppSurfaceBanner(...)) continue;`), and there was no group for a backend's helper module or app module, so `wx/kwx_helpers_gen.ts` and `src/kwxApp.ts` appeared nowhere and nothing said why — a `missing:` claim for `withWxString` had no evidence to rest on. One `minimal` port spent twelve-plus tool calls (a `key_grep` over `wx/`, three module reads, then `*wxFFI*` and `*.cpp` sweeps across twenty-one sibling checkouts) to establish one boolean. Second, a free function recorded no ownership: `SurfaceMethod` carried `owned`, `SurfaceFreeFunction` did not, so `wxVersionString` showed `ret: "Pointer"` with no way to distinguish "free with `readAndDeleteWxString`" from "borrowed, do not free", even though the TypeScript emitter had already computed that fact in `IsOwningWrappedReturn()`.
+
+**Decision**: The manifest records both, at emission, under the same hard rule as the class layer (a by-product of writing the binding, never a second pass), and stays `schema: 1` — every field is additive and a consumer ignores what it does not know.
+
+1. **Free-function ownership.** `SurfaceFreeFunction` gains `owned` and `dispose`, set in each backend's own free-function record site from that backend's own predicate. `dispose` is the exact call form the language writes (`readAndDeleteWxString`/`delete` for TypeScript, `Delete` for Go, `:Delete()` for Lua, `Base.delete!` for Julia, `drop`/`delete` for Rust, `wx_<class>_delete` for Fortran). Both are omitted when false/empty, so a borrowed return is byte-identical to before.
+2. **The wrapper's decision, not the C header's macro.** A `TClass(wxString)` return is a heap copy despite the borrowed `TClass` marker (`IsOwnedWxStringReturn`), so the emitter's predicate is the truth and the manifest carries it. Otherwise `wxVersionString` would read as borrowed and every port would leak it.
+3. **`helpers` and `app` groups.** A new optional top-level group, same shape as `free` (a `file` plus `items`), with an `origin` discriminator (`helper`/`app`), an optional `notes` line naming the repo-side modules the generator does not own (`src/kwx_platform.ts`, `lua/wx/init.lua`, Julia `src/core/kwxapp.jl`), and one leaf record per function: `name`, `params`, `ret`, `line`, optional `owned`/`dispose`, and `summary` — the doc comment the emitter writes above the declaration, which is what tells a port *which* string helper to reach for.
+4. **A static table next to the emitted text, never a parse of it.** Each backend declares `(name, params, ret, summary, anchor, owned, dispose)` next to its module blob, feeds `AddHelper`/`AddApp`, and `EndFile` resolves the anchor to a line exactly as for a method. `CheckLayerTable` (`surface_json.cpp`) makes the table self-enforcing: every table row's anchor must appear in the emitted text, and every declaration in the text that begins with the language's own declaration prefix must be claimed by a table row. A helper added to the text without a table row therefore fails the run, which is the one failure mode the design exists to prevent. The prefix is matched against the raw line *including indentation*, so Fortran's 8-space `interface` declarations and Julia's 8-space inner constructors are not candidates while the 4-space module procedures are.
+5. **`appFiles` keeps the two file sets apart.** `files` keeps excluding app-surface files (the app prune keys on that banner split — `file_writer.h:62-87`), and a parallel `appFiles` array holds the app files this run wrote, so a consumer can say "this file exists and is generated, it is just not a class surface" instead of "absent". `kwx_helpers_gen.ts` stays in `files` because it is API-tree output; `src/kwxApp.ts` appears only in `appFiles`. `counts` gains `helpers`/`app`, because `describeSearchedSurface()` quotes counts verbatim.
+6. **App paths are repo-relative, not `--out`-relative.** An API-tree file is recorded with its `--out` prefix (`wx/kwx_helpers_gen.ts`), and an app file with the path its own repository uses (`src/kwxApp.ts`, `wx/app.lua`, `wx/wx_app.f90`, `wx/src/app_host.rs`), because the consumer renders `@<file>:<line>` against the binding repository root. Rust has no helper module at all: its `app` group carries a note saying so, and no per-sample emitter is invented. The LuaJIT and Fortran rows name the post-cutover paths: the hand-written originals lived under `lua/wx/` and the Fortran repository's `src/` tree, and no longer exist.
+
+**Rationale**:
+
+1. **Recording is the only way the manifest cannot drift.** Re-deriving names in a second pass would re-implement naming (rename resolution, mixin merging, overload suffixing) and silently diverge. The table is data; the anchors are checked against the emitted text.
+2. **A wrapper's ownership decision must travel with the wrapper.** The C declaration misdescribes a `TClass(wxString)` return, so the manifest records what the emitted body does, not what the header says.
+3. **Silence is the defect.** `files` omitting an app-surface file is correct and must stay (the prune depends on it), but the reason has to be in the artifact — hence `appFiles` and the group `notes`, rather than a consumer concluding a module is missing.
+
+**Verification measured this session**:
+
+- `tests/checks/surface_manifest.py` (registered in `tests/CMakeLists.txt` and `run_checks.py`) runs `generate --lang all --wx_surface` twice and proves: six manifests at `schema: 1` with `errors: 0`; `wxVersionString`/`wxGetOsDescription` owned with `readAndDeleteWxString`; 223 TypeScript free functions owned, and `dispose` present exactly when `owned` in every backend; a borrowed `Pointer` return carrying neither field; the per-backend helper/app file, `origin` and item counts (6/15, 14/12, 7/12, 11/15, 5/34, –/5); every recorded line holding its name in the emitted module (43 helper lines and 95 app lines, the app ones checked against a fresh `generate-app` tree where a checkout still holds its pre-generation hand file); `appFiles` accounting; the additive key allow-lists; `typescript_surface.json` ≈2.1 MB with all six ≈14.0 MB; and byte-identical output across the two runs.
+- `generate --lang <lang> --out <repo>/wx --check` reports `Check: OK` for all six, so the emitted binding bytes did not move when no recorder is installed.
+- In `rwKeyCode`, `key_wx_surface` resolves `withWxString`, `readAndDeleteWxString`, `initialize`, `run`, `shutdown`, `setTopWindow` and `wxVersionString` as `C` blocks with `@<file>:<line>`, and `npx tsc --noEmit` is clean against both an old manifest (no `helpers`/`app`) and the new shape.
+
+**Implications**:
+
+- A backend that emits a new helper or app function must add a table row; `CheckLayerTable` fails the run otherwise.
+- The consumer half (`src/tools/wxSurface.ts` and the `key_wx_surface` schema in `package.json`) gained `helper`/`app` search kinds and the two counts; an older manifest keeps working because every new field is read through an optional access.
+
+**Status**: Accepted
+
+---
+
+## Decision: the `cpp` host backend owns the `kwxApp_` application bridge
+
+**Date**: 2026-12-01
+
+**Context**: Every language binding needs the same four things from wxWidgets — start the library,
+create the one `wxApp` subclass, drive the event loop, shut down — and each repository used to
+compile its own C++ copy of that bridge. Six copies of one `wxApp` subclass meant six chances to
+drift, and a process that linked two bindings could get two app objects. The bridge also has to be
+reachable from plain C, so it cannot live in a generated per-language binding tree.
+
+**Decision**: The bridge is `kwxgen generate-app --lang cpp` output. `include/kwxapp_host.h` and
+`src/kwxapp_host.cpp` are generated by `CppHostEmitter` and compiled into the kwxFFI library, so a
+process has exactly one definition of each `kwxApp_*` symbol no matter how many bindings it links.
+The backend is not a consumer language: `IsConsumerBackend()` is `false`, `generate --lang cpp` is
+rejected, and it is invisible to `--lang all`, `langs`, `coverage --require-parity` and
+`--wx_surface`. `kwxFFI/kwxgen.config.json` declares `"lang": "cpp"` with `app_out_path: "."`, so
+`generate-app --check` is this repository's drift gate for the bridge.
+
+`kwxApp_Initialize` is the **only** place a `wxApp` subclass is registered in the process: it is
+created by `wxIMPLEMENT_APP_NO_MAIN(kwxAppImpl)`, so `wxTheApp` is this bridge's application object
+for the lifetime of the process. The console lifecycle (`kwxConsoleInitialize` in
+`src/kwx_console.cpp`) installs a `wxAppConsole` instead, and the two paths are mutually exclusive —
+a program starts wxWidgets through exactly one of them.
+
+The `kwxApp_` prefix is **shared with the override-hook family by decision**. `include/kwx_hook_exports.h`
+declares `kwxApp_Create`, `kwxApp_Delete` and the `kwxApp_SetOn*` hooks; those act on a `wxApp`
+instance a binding creates and hands back, while the bridge functions are the process-wide entry
+points. The two families are different APIs that happen to name the same type, so neither may be
+renamed or re-signed to disambiguate them.
+
+The bridge is transcribed as a fixed text blob rather than derived from the parsed headers: it
+wraps wxWidgets API that is not part of the wrapper surface (`wxEntryStart`, `wxIMPLEMENT_APP_NO_MAIN`,
+`wxTimer`), and its 37 exported symbols are appended to the export set from `CppHostBridgeSymbols()`
+so the emitted header/source and the library's exports cannot drift apart.
+
+**Rationale**:
+
+1. **One implementation, six callers.** The bridge is the layer every binding shares; generating it
+   once and compiling it into kwxFFI removes six hand-maintained copies.
+2. **Generated means prunable and diffable.** `--check` byte-compares the bridge like any other app
+   output, so a hand edit is a gate failure instead of a slow divergence.
+3. **One `wxApp` subclass is a correctness requirement, not a preference.** Two registered
+   subclasses in one process is undefined behaviour, and the console path proves that the
+   exclusivity has to be stated rather than implied.
+4. **The prefix overlap is deliberate.** Renaming either family would break every published binding
+   and every hook declaration; the overlap is documented in `include/kwxapp_host.h:18-21` and in
+   [app_bootstrap.md](app_bootstrap.md).
+
+**Implications**:
+
+- Editing `include/kwxapp_host.h` or `src/kwxapp_host.cpp` by hand fails `generate-app --check`; the
+  change belongs in `kwxgen/src/lang/lang_cpphost.cpp`.
+- A new `kwxApp_*` symbol must be added to `CppHostBridgeSymbols()`, or it is missing from
+  `kwxffi_exports.def` and invisible to the export digest.
+- The `cpp` backend must stay a non-consumer: making it a consumer language would put it into
+  `--lang all` and the coverage parity run, which require an API tree it does not emit.
 
 **Status**: Accepted
 

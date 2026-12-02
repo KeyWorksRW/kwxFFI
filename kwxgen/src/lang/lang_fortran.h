@@ -63,6 +63,10 @@ private:
     // the counts and messages describe exactly one run.
     std::vector<FortranDiagnostic> diagnostics_;
 
+    // Records the app layer GenerateApp writes into the --wx_surface manifest.  Generate()
+    // never writes wx_app.f90, so the recorder rebuilds the same bytes from FORTRAN_APP_MODULE.
+    void RecordSurfaceAppLayer() const;
+
     // Raw C interface declarations, one module per area (kwxffi_core.f90, kwxffi_gdi.f90, …).
     static void GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output,
                                SurfaceRecorder* recorder, const std::string& file);
@@ -92,7 +96,8 @@ private:
                                  std::set<std::string>& generated_files);
     static void GenerateStringModule(const FortranModulePlan& plan,
                                      const std::filesystem::path& outDir,
-                                     std::set<std::string>& generated_files);
+                                     std::set<std::string>& generated_files,
+                                     SurfaceRecorder* recorder);
     static void GenerateEventsModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
                                      const std::filesystem::path& outDir,
                                      std::set<std::string>& generated_files);

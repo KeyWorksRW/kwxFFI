@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,9 +77,50 @@ struct SurfaceFreeFunction
     std::vector<std::string> params;
     std::string ret;
     std::string anchor;
+    bool owned = false;   // true when the caller must release the result
+    std::string dispose;  // exact call form this language writes to release it
     std::string failure;
     std::vector<std::string> notes;
     int line = 0;
+};
+
+// One function of a backend's hand-written layer (the per-backend helper module or the
+// application lifecycle module).  Recorded from an explicit table next to the emitted text,
+// never by parsing that text.
+struct SurfaceLayerItem
+{
+    std::string name;
+    std::vector<std::string> params;  // parameter strings exactly as the module declares them
+    std::string ret;
+    std::string summary;  // doc comment the emitter writes above the declaration
+    std::string anchor;   // leading text of the emitted declaration
+    bool owned = false;
+    std::string dispose;
+    int line = 0;
+};
+
+// A `helpers` or `app` group: one module file, its origin discriminator, optional notes naming
+// the repo-side modules this generator does not own, and one record per function.
+struct SurfaceLayerGroup
+{
+    std::string file;
+    std::string origin;  // "helper" | "app"
+    std::vector<std::string> notes;
+    std::vector<SurfaceLayerItem> items;
+};
+
+// One row of a backend's static table describing its own hand-written layer.  `anchor` is the
+// leading text of the declaration in the emitted module, and is what CheckLayerTable uses to
+// claim the declaration it describes.
+struct LayerFunctionSpec
+{
+    std::string_view name;
+    std::vector<std::string> params;
+    std::string ret;
+    std::string summary;
+    std::string_view anchor;
+    bool owned = false;
+    std::string dispose;
 };
 
 struct SurfaceSkip
@@ -96,6 +138,8 @@ struct SurfaceCounts
     std::size_t events = 0;
     std::size_t keys = 0;
     std::size_t free = 0;
+    std::size_t helpers = 0;
+    std::size_t app = 0;
     std::size_t skipped = 0;
 };
 
@@ -146,6 +190,16 @@ public:
     void SetFreeFile(std::string file) { m_free_file = std::move(file); }
     void AddFree(SurfaceFreeFunction item);
 
+    void SetHelperGroup(std::string file, std::vector<std::string> notes = {});
+    void AddHelper(SurfaceLayerItem item);
+    void SetAppGroup(std::string file, std::vector<std::string> notes = {});
+    void AddApp(SurfaceLayerItem item);
+    // A generated app-surface file this run wrote (banner APP_SURFACE_BANNER_MARKER), relative
+    // to the binding repository root (the consumer resolves @<file>:<line> against that root,
+    // which is what helpers.file / app.file also record).  `files` deliberately excludes these;
+    // appFiles lists them.
+    void AddAppFile(std::string relative_path);
+
     void AddSkip(SurfaceSkip skip);
 
     // ---------------------------------------------------------------------
@@ -170,7 +224,9 @@ private:
         constant,
         event,
         key,
-        free_item
+        free_item,
+        helper,
+        app
     };
 
     struct PendingAnchor
@@ -209,6 +265,10 @@ private:
     std::vector<SurfaceItem> m_keys;
     std::vector<SurfaceFreeFunction> m_free;
 
+    SurfaceLayerGroup m_helpers;
+    SurfaceLayerGroup m_app;
+    std::vector<std::string> m_app_files;
+
     std::vector<SurfaceSkip> m_skipped;
 
     // Canonical text of each record, appended in emission order.  Feeds the input digest.
@@ -217,3 +277,17 @@ private:
     bool m_failed = false;
     bool m_inherit_dispose = false;
 };
+
+// Assert a backend's static table of its hand-written layer agrees with the text it emitted.
+//
+// Every table row must be found in `file_text` (as `anchor`), and every top-level declaration
+// in `file_text` that begins with one of `decl_prefixes` must have a table row.  A mismatch is
+// an error diagnostic naming the missing/extra function and `file_label`, and returns false, so
+// the run fails instead of writing a manifest that has silently gone stale.
+//
+// A declaration whose identifier is immediately followed by '(' is a method receiver
+// (`func (o *BaseObject) Ptr()`) and is not a top-level function; it is skipped.
+[[nodiscard]] bool CheckLayerTable(std::span<const LayerFunctionSpec> functions,
+                                   std::string_view file_text,
+                                   std::span<const std::string_view> decl_prefixes,
+                                   std::string_view file_label);

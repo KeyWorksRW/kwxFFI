@@ -37,6 +37,21 @@ typedef void (*ComboDrawItemFunc)(void* pObject, void* dc, void* rect, int item,
 // Returns the item height/width; return -1 for the wxWidgets default.
 typedef int (*ComboMeasureItemFunc)(void* pObject, size_t item);
 
+// The pointer-only hook shape a generated host can actually install: its callback
+// trampoline forwards exactly three pointers and discards the return value, so neither
+// an int argument nor a return value can cross it.
+//
+//   draw hooks     a = wxDC*, b = wxRect*; the item index and flags are readable with
+//                  GetPendingItem()/GetPendingFlags() while the callback runs.
+//   measure hooks  a = the row index as (void*)(intptr_t), b = nullptr; the answer is
+//                  published with SetMeasureItemResult()/SetMeasureItemWidthResult()
+//                  before returning.
+//
+// The pending values are valid only for the duration of the call, and the published
+// result is cleared before each call, so a callback that answers nothing falls back to
+// the wxWidgets default.
+typedef void (*ComboItemHookFunc)(void* data, void* a, void* b);
+
 class kwxComboCtrl : public wxComboCtrl
 {
 private:
@@ -80,6 +95,19 @@ private:
     ComboDrawItemFunc m_draw_background_func;
     ComboMeasureItemFunc m_measure_item_func;
     ComboMeasureItemFunc m_measure_item_width_func;
+    ComboItemHookFunc m_draw_item_data_func;
+    ComboItemHookFunc m_draw_background_data_func;
+    ComboItemHookFunc m_measure_item_data_func;
+    ComboItemHookFunc m_measure_item_width_data_func;
+    void* m_draw_item_data;
+    void* m_draw_background_data;
+    void* m_measure_item_data;
+    void* m_measure_item_width_data;
+    // Written by the const overrides, read by the getters the callback calls.
+    mutable int m_pending_item;
+    mutable int m_pending_flags;
+    mutable int m_measure_item_result;
+    mutable int m_measure_item_width_result;
 
 public:
     kwxOwnerDrawnComboBox(void* pObject);
@@ -100,9 +128,135 @@ public:
         m_measure_item_width_func = (ComboMeasureItemFunc) pFunction;
     }
 
+    // Takes precedence over the typed hook of the same name.
+    void SetOnDrawItemWithData(void* pFunction, void* data)
+    {
+        m_draw_item_data_func = (ComboItemHookFunc) pFunction;
+        m_draw_item_data = data;
+    }
+    void SetOnDrawBackgroundWithData(void* pFunction, void* data)
+    {
+        m_draw_background_data_func = (ComboItemHookFunc) pFunction;
+        m_draw_background_data = data;
+    }
+    void SetOnMeasureItemWithData(void* pFunction, void* data)
+    {
+        m_measure_item_data_func = (ComboItemHookFunc) pFunction;
+        m_measure_item_data = data;
+    }
+    void SetOnMeasureItemWidthWithData(void* pFunction, void* data)
+    {
+        m_measure_item_width_data_func = (ComboItemHookFunc) pFunction;
+        m_measure_item_width_data = data;
+    }
+
+    void SetMeasureItemResult(int result) { m_measure_item_result = result; }
+    void SetMeasureItemWidthResult(int result) { m_measure_item_width_result = result; }
+    int GetPendingItem() const { return m_pending_item; }
+    int GetPendingFlags() const { return m_pending_flags; }
+
+    // The background hook replaces wxOwnerDrawnComboBox::OnDrawBackground wholesale.  A
+    // callback that customises only some rows calls this for the rest: it paints the
+    // standard row (selection highlight, border, control chrome) for the item and flags the
+    // accessors above report, without re-entering the hook.
+    void CallBaseOnDrawBackground(wxDC& dc_target, const wxRect& rect) const
+    {
+        wxOwnerDrawnComboBox::OnDrawBackground(dc_target, rect, m_pending_item, m_pending_flags);
+    }
+
 protected:
     void OnDrawItem(wxDC& dc, const wxRect& rect, int item, int flags) const override;
     void OnDrawBackground(wxDC& dc, const wxRect& rect, int item, int flags) const override;
+    wxCoord OnMeasureItem(size_t item) const override;
+    wxCoord OnMeasureItemWidth(size_t item) const override;
+};
+
+// ---------------------------------------------------------------------------
+// kwxVListBoxComboPopup — wxOwnerDrawnComboBox's own popup with foreign item hooks.
+//
+// wxVListBoxComboPopup paints and measures its rows through four protected virtuals
+// (OnDrawItem(), OnDrawBg(), OnMeasureItem(), OnMeasureItemWidth();
+// wx/odcombo.h:147-157), which is what the C++ sample's DemoODComboBox overrides.
+// A foreign port cannot derive from a C++ class, so this subclass forwards them to
+// the same two callback shapes as kwxOwnerDrawnComboBox above.  OnDrawBg() is the
+// per-item background hook; the SetOnDrawBackground* setters name it for symmetry
+// with kwxOwnerDrawnComboBox (wxVListBoxComboPopup has no OnDrawBackground(int) to
+// override — that name belongs to the size_t virtual it implements itself).
+//
+// Hand the object to wxOwnerDrawnComboBox_SetPopupControl().
+// ---------------------------------------------------------------------------
+
+class kwxVListBoxComboPopup : public wxVListBoxComboPopup
+{
+private:
+    void* m_object;
+    ComboDrawItemFunc m_draw_item_func;
+    ComboDrawItemFunc m_draw_background_func;
+    ComboMeasureItemFunc m_measure_item_func;
+    ComboMeasureItemFunc m_measure_item_width_func;
+    ComboItemHookFunc m_draw_item_data_func;
+    ComboItemHookFunc m_draw_background_data_func;
+    ComboItemHookFunc m_measure_item_data_func;
+    ComboItemHookFunc m_measure_item_width_data_func;
+    void* m_draw_item_data;
+    void* m_draw_background_data;
+    void* m_measure_item_data;
+    void* m_measure_item_width_data;
+    mutable int m_pending_item;
+    mutable int m_pending_flags;
+    mutable int m_measure_item_result;
+    mutable int m_measure_item_width_result;
+
+public:
+    explicit kwxVListBoxComboPopup(void* pObject);
+
+    void SetOnDrawItem(void* pFunction) { m_draw_item_func = (ComboDrawItemFunc) pFunction; }
+    void SetOnDrawBackground(void* pFunction)
+    {
+        m_draw_background_func = (ComboDrawItemFunc) pFunction;
+    }
+    void SetOnMeasureItem(void* pFunction)
+    {
+        m_measure_item_func = (ComboMeasureItemFunc) pFunction;
+    }
+    void SetOnMeasureItemWidth(void* pFunction)
+    {
+        m_measure_item_width_func = (ComboMeasureItemFunc) pFunction;
+    }
+
+    void SetOnDrawItemWithData(void* pFunction, void* data)
+    {
+        m_draw_item_data_func = (ComboItemHookFunc) pFunction;
+        m_draw_item_data = data;
+    }
+    void SetOnDrawBackgroundWithData(void* pFunction, void* data)
+    {
+        m_draw_background_data_func = (ComboItemHookFunc) pFunction;
+        m_draw_background_data = data;
+    }
+    void SetOnMeasureItemWithData(void* pFunction, void* data)
+    {
+        m_measure_item_data_func = (ComboItemHookFunc) pFunction;
+        m_measure_item_data = data;
+    }
+    void SetOnMeasureItemWidthWithData(void* pFunction, void* data)
+    {
+        m_measure_item_width_data_func = (ComboItemHookFunc) pFunction;
+        m_measure_item_width_data = data;
+    }
+
+    void SetMeasureItemResult(int result) { m_measure_item_result = result; }
+    void SetMeasureItemWidthResult(int result) { m_measure_item_width_result = result; }
+    int GetPendingItem() const { return m_pending_item; }
+    int GetPendingFlags() const { return m_pending_flags; }
+
+protected:
+    // wxVListBox calls the size_t overload; wxVListBoxComboPopup implements it and
+    // forwards to the (int item, int flags) form below.  Keeping the base overload
+    // visible is what lets the row index still reach a SizeT caller.
+    using wxVListBoxComboPopup::OnDrawItem;
+    void OnDrawItem(wxDC& dc, const wxRect& rect, int item, int flags) const override;
+    void OnDrawBg(wxDC& dc, const wxRect& rect, int item, int flags) const override;
     wxCoord OnMeasureItem(size_t item) const override;
     wxCoord OnMeasureItemWidth(size_t item) const override;
 };
@@ -127,8 +281,8 @@ protected:
     void OnMouseLeftDown(wxMouseEvent& event);
 
     wxListView* m_listView;
-    int m_value;    // selected item
-    int m_itemHere; // hot item
+    int m_value;     // selected item
+    int m_itemHere;  // hot item
 };
 
 class kwxTreeCtrlComboPopup : public wxComboPopup
@@ -155,6 +309,6 @@ protected:
     void OnMouseLeftDown(wxMouseEvent& event);
 
     wxTreeCtrl* m_treeCtrl;
-    wxTreeItemId m_value;    // selected item
-    wxTreeItemId m_itemHere; // hot item
+    wxTreeItemId m_value;     // selected item
+    wxTreeItemId m_itemHere;  // hot item
 };

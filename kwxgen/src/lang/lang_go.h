@@ -28,12 +28,17 @@ public:
 
 private:
     static void GenerateGlueFile(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir);
-    static void GenerateHelpers(const std::filesystem::path& out_dir);
+    static void GenerateHelpers(const std::filesystem::path& out_dir,
+                                SurfaceRecorder* recorder = nullptr);
     static void GenerateAppFile(const std::filesystem::path& out_dir);
     static void GenerateXpmFile(const std::filesystem::path& out_dir);
     static void GenerateTypesFile(const std::filesystem::path& out_dir);
     static void GenerateEventFile(const std::filesystem::path& out_dir);
     static void GenerateModalHookFile(const std::filesystem::path& out_dir);
+
+    // Record app.go's layer into the surface manifest; called at the end of Generate when a
+    // recorder is installed.
+    void RecordSurfaceAppLayer() const;
     static void GenerateConstants(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,
                                   SurfaceRecorder* recorder);
     static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& out_dir,

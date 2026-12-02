@@ -12,10 +12,22 @@
 // every configuration.
 #include <wx/dvrenderers.h>
 
+// NMHDR, RECT and BCN_DROPDOWN for the kwxNativeWindow WM_NOTIFY decoders below.
+// The widgets sample includes the same header for the same reason
+// (wxSamples/src/widgets/native.cpp:61).
+#ifdef __WXMSW__
+    #include "wx/msw/wrapcctl.h"
+#endif
+
 #include <cstdint>
 #include <istream>
+#include <memory>
 #include <ostream>
 #include <unordered_set>
+
+// wxThread, wxMutex, wxMutexLocker and wxSemaphore: wxTextCompleterSimple has
+// to hand its callback over to the main thread (see GetCompletions() below).
+#include <wx/thread.h>
 
 // The class definitions live in include/kwx_helper_hooks.h; that header now
 // carries no export declarations, so it needs no suppression macro.  The
@@ -434,6 +446,30 @@ bool kwxEvtHandler::ProcessEvent(wxEvent& event)
         return wxEvtHandler::ProcessEvent(event);
     }
     return m_process_event_func(m_object, &event) != 0;
+}
+
+// ---------------------------------------------------------------------------
+// wxWindow
+// ---------------------------------------------------------------------------
+
+kwxWindow::kwxWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                     const wxSize& size, long style) : wxWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_do_get_best_client_size_func = nullptr;
+}
+
+wxSize kwxWindow::DoGetBestClientSize() const
+{
+    if (!m_do_get_best_client_size_func)
+    {
+        return wxWindow::DoGetBestClientSize();
+    }
+
+    int width = 0;
+    int height = 0;
+    m_do_get_best_client_size_func(m_object, &width, &height);
+    return wxSize(width, height);
 }
 
 // ---------------------------------------------------------------------------
@@ -1343,6 +1379,77 @@ void kwxAddRemoveAdaptor::OnRemove()
 // wxTextCompleterSimple
 // ---------------------------------------------------------------------------
 
+// wxWidgets asks for completions from IAutoComplete's own thread, not from the
+// main thread: wxTextAutoCompleteData::DoRefresh() (main thread) only resets the
+// enumerator, and wxIEnumString::Next() calls Start()/GetNext() from the thread
+// IAutoComplete runs on (wxWidgets src/msw/textentry.cpp: "Notice that Next()
+// method of this class is called by IAutoComplete background thread").  A
+// foreign runtime may only be entered from the thread that created it - QuickJS
+// rejects any other thread at JS entry, because its stack guard compares the
+// calling thread's stack address against a limit measured on the main thread,
+// so the callback aborted with "Maximum call stack size exceeded" before its
+// first statement and produced no completions.  The dispatch is therefore moved
+// to the main thread and this thread waits for it, so GetCompletions() still
+// returns a complete array.
+namespace
+{
+    // Bound on the wait for the main thread.  A running GUI application serves
+    // the dispatch within one event-loop iteration; the bound only keeps a
+    // blocked or already-finished main loop from hanging the completion thread.
+    constexpr unsigned long KWX_COMPLETION_DISPATCH_TIMEOUT_MS = 5000UL;
+
+    class kwxCompletionDispatch
+    {
+    public:
+        kwxCompletionDispatch(kwxTextCompleterFunc callback, void* object, const wxString& prefix,
+                              wxArrayString& completions) :
+            m_callback(callback), m_object(object), m_prefix(&prefix), m_completions(&completions)
+        {
+        }
+
+        // Main thread: run the foreign callback.  m_prefix and m_completions
+        // belong to the waiting GetCompletions() frame and stay valid until
+        // Wait() returns.
+        void Run()
+        {
+            {
+                wxMutexLocker lock(m_guard);
+                if (m_abandoned)
+                {
+                    return;
+                }
+                m_callback(m_object, const_cast<wxString*>(m_prefix), m_completions);
+            }
+            m_done.Post();
+        }
+
+        // Worker thread: true when the main thread ran the callback.
+        bool Wait()
+        {
+            if (m_done.WaitTimeout(KWX_COMPLETION_DISPATCH_TIMEOUT_MS) == wxSEMA_NO_ERROR)
+            {
+                return true;
+            }
+
+            // The main thread never got to it: take the guard so a dispatch that
+            // starts now finishes before the caller's prefix and array are gone.
+            wxMutexLocker lock(m_guard);
+            m_abandoned = true;
+            return false;
+        }
+
+    private:
+        kwxTextCompleterFunc m_callback;
+        void* m_object;
+        const wxString* m_prefix;
+        wxArrayString* m_completions;
+
+        wxMutex m_guard;
+        wxSemaphore m_done;  // initial count 0: the first Wait() blocks
+        bool m_abandoned = false;
+    };
+}  // namespace
+
 kwxTextCompleterSimple::kwxTextCompleterSimple(void* pObject) : wxTextCompleterSimple()
 {
     m_object = pObject;
@@ -1355,7 +1462,46 @@ void kwxTextCompleterSimple::GetCompletions(const wxString& prefix, wxArrayStrin
     {
         return;
     }
-    m_get_completions_func(m_object, (void*) &prefix, &result);
+
+    // Already on the main thread, or no event loop to defer to (console host):
+    // dispatch in place, which is what a main-thread caller expects.
+    if (wxThread::IsMain() || wxTheApp == nullptr || !wxTheApp->IsMainLoopRunning())
+    {
+        m_get_completions_func(m_object, const_cast<wxString*>(&prefix), &result);
+        return;
+    }
+
+    std::shared_ptr<kwxCompletionDispatch> dispatch =
+        std::make_shared<kwxCompletionDispatch>(m_get_completions_func, m_object, prefix, result);
+    wxTheApp->CallAfter(
+        [dispatch]()
+        {
+            dispatch->Run();
+        });
+
+    if (!dispatch->Wait())
+    {
+        wxLogDebug("kwxTextCompleterSimple: the main thread did not run GetCompletions()");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// wxClientData
+// ---------------------------------------------------------------------------
+
+kwxClientData::kwxClientData(void* pObject) : wxClientData()
+{
+    m_object = pObject;
+    m_on_delete_func = nullptr;
+}
+
+kwxClientData::~kwxClientData()
+{
+    if (!m_on_delete_func)
+    {
+        return;
+    }
+    m_on_delete_func(m_object);
 }
 
 // ---------------------------------------------------------------------------
@@ -1373,6 +1519,21 @@ kwxNativeWindow::kwxNativeWindow(void* pObject, wxWindow* parent, wxWindowID id,
 #ifdef __WXMSW__
 namespace
 {
+    // BS_SPLITBUTTON comes from commctrl.h, which not every SDK header set defines;
+    // wxSamples/src/widgets/native.cpp carries the same fallback for its split button.
+    #ifndef BS_SPLITBUTTON
+        #define BS_SPLITBUTTON 0x000CU
+    #endif
+
+    // Some MinGW-w64 headers define BCN_DROPDOWN but not NMBCDROPDOWN (the
+    // widgets sample works around the same gap, wxSamples/src/widgets/native.cpp:71),
+    // so the decoders below use this local copy of the structure.
+    struct kwxNMBCDROPDOWN
+    {
+        NMHDR hdr;
+        RECT rcButton;
+    };
+
     // MSWOnNotify() takes WXLPARAM, which exists only on MSW, so the override
     // cannot be declared in the public header.  kwxNativeWindow_Create below
     // instantiates this subclass; the bindings only ever see kwxNativeWindow*.
@@ -3246,6 +3407,31 @@ extern "C"
         self->SetOnProcessEvent(pFunction);
     }
 
+    // kwxWindow ---------------------------------------------------------------
+
+    EXPORT void* kwxWindow_Create(void* pObject, wxWindow* parent, int id, int x, int y, int width,
+                                  int height, long style)
+    {
+        return (void*) new kwxWindow(pObject, parent, id, wxPoint(x, y), wxSize(width, height),
+                                     style);
+    }
+
+    EXPORT void kwxWindow_Delete(kwxWindow* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxWindow_SetOnDoGetBestClientSize(kwxWindow* self, void* pFunction)
+    {
+        self->SetOnDoGetBestClientSize(pFunction);
+    }
+
+    // The <Base>_SetOn alias the portability matrix also resolves ovh rows to.
+    EXPORT void wxWindow_SetOnDoGetBestClientSize(wxWindow* self, void* pFunction)
+    {
+        static_cast<kwxWindow*>(self)->SetOnDoGetBestClientSize(pFunction);
+    }
+
     // kwxPanel ----------------------------------------------------------------
 
     EXPORT void* kwxPanel_Create(void* pObject, wxWindow* parent, int id, int x, int y, int width,
@@ -4780,6 +4966,32 @@ extern "C"
         static_cast<kwxTextCompleterSimple*>(self)->SetOnGetCompletions(pFunction);
     }
 
+    // kwxClientData ----------------------------------------------------------
+
+    EXPORT void* kwxClientData_CreateTracked(void* pObject)
+    {
+        return (void*) new kwxClientData(pObject);
+    }
+
+    EXPORT void kwxClientData_SetOnDelete(kwxClientData* self, void* pFunction)
+    {
+        self->SetOnDelete(pFunction);
+    }
+
+    // Only for tracked data that was never handed to wxWidgets: once attached, the
+    // container owns the object and deletes it, which runs the destruction hook.
+    EXPORT void kwxClientData_DeleteTracked(kwxClientData* self)
+    {
+        delete self;
+    }
+
+    // Base-typed spelling of kwxClientData_SetOnDelete; valid only for a receiver
+    // created by kwxClientData_CreateTracked.
+    EXPORT void wxClientData_SetOnDelete(wxClientData* self, void* pFunction)
+    {
+        static_cast<kwxClientData*>(self)->SetOnDelete(pFunction);
+    }
+
     // kwxNativeWindow --------------------------------------------------------
 
     EXPORT void* kwxNativeWindow_Create(void* pObject, wxWindow* parent, int id, void* handle)
@@ -4791,6 +5003,112 @@ extern "C"
 #endif
     }
 
+    // Creates the platform control itself instead of wrapping one the caller had to make:
+    // kwxNativeWindow_Create() is unusable from a binding, because no language surface
+    // exposes ::CreateWindowEx() and nothing else produces the handle it needs.
+    EXPORT void* kwxNativeWindow_CreateWithSplitButton(void* pObject, wxWindow* parent, int id,
+                                                       wxString* text, int width, int height)
+    {
+        if (!parent || !text)
+        {
+            return nullptr;
+        }
+
+#ifdef __WXMSW__
+        const wxSize size = parent->FromDIP(wxSize(width, height));
+
+        // wc_str() converts to wchar_t in this UTF-8 build; the buffer it returns lives to
+        // the end of the statement, which is all CreateWindowExW() reads it for.
+        const HWND handle = ::CreateWindowExW(
+            0, L"BUTTON", text->wc_str().data(), WS_CHILD | WS_VISIBLE | BS_SPLITBUTTON, 0, 0,
+            size.x, size.y, static_cast<HWND>(parent->GetHandle()), nullptr, nullptr, nullptr);
+        if (!handle)
+        {
+            return nullptr;
+        }
+
+        // wxNativeWindow::Create() asserts that the handle's control id equals the wx id it
+        // is given, and CreateWindowExW() takes that id as an HMENU the int cannot be cast to,
+        // so set it on the handle before wrapping it.
+        if (id != wxID_ANY)
+        {
+            ::SetWindowLongPtrW(handle, GWLP_ID, static_cast<LONG_PTR>(id));
+        }
+
+        kwxNativeWindowMSW* native_window = new kwxNativeWindowMSW(pObject, parent, id, handle);
+        if (!native_window->GetHandle())
+        {
+            ::DestroyWindow(handle);
+            delete native_window;
+            return nullptr;
+        }
+
+        // Hand the control to the wrapper: otherwise the only way to destroy it would be
+        // ::DestroyWindow(), which no binding exposes.  A port must not call Disown() again.
+        native_window->Disown();
+        return native_window;
+#else
+        // No portable equivalent of a native split button exists.
+        return nullptr;
+#endif
+    }
+
+    // The platform call no binding can express: ::CreateWindowEx with a caller-chosen window
+    // class, caption, style and rectangle.  _CreateWithSplitButton above hard-wires one widget;
+    // this returns the bare handle so a port can build any native child control and wrap it.
+    EXPORT void*
+        kwxNativeWindow_MakeNativeHandle(wxWindow* parent, wxString* class_name, wxString* caption,
+                                         [[maybe_unused]] int x, [[maybe_unused]] int y,
+                                         [[maybe_unused]] int width, [[maybe_unused]] int height,
+                                         [[maybe_unused]] int style, [[maybe_unused]] int id)
+    {
+        if (!parent || !class_name || !caption)
+        {
+            return nullptr;
+        }
+
+#ifdef __WXMSW__
+        const wxPoint position = parent->FromDIP(wxPoint(x, y));
+        const wxSize size = parent->FromDIP(wxSize(width, height));
+
+        // wc_str() converts to wchar_t in this UTF-8 build; the buffers live to the end of the
+        // statement, which is all CreateWindowExW() reads them for.
+        const HWND handle =
+            ::CreateWindowExW(0, class_name->wc_str(), caption->wc_str(), static_cast<DWORD>(style),
+                              position.x, position.y, size.x, size.y,
+                              static_cast<HWND>(parent->GetHandle()), nullptr, nullptr, nullptr);
+        if (!handle)
+        {
+            return nullptr;
+        }
+
+        // wxNativeWindow::Create() asserts that the handle's control id equals the wx id it is
+        // given, and CreateWindowExW() takes that id as an HMENU the int cannot be cast to, so set
+        // it on the handle before it is wrapped.
+        if (id != wxID_ANY)
+        {
+            ::SetWindowLongPtrW(handle, GWLP_ID, static_cast<LONG_PTR>(id));
+        }
+
+        return static_cast<void*>(handle);
+#else
+        // No portable equivalent of a native child window exists.
+        return nullptr;
+#endif
+    }
+
+    // Only for a handle no wrapper adopted, or one that was disowned: wxNativeWindow destroys the
+    // handle itself on destruction unless Disown() was called.
+    EXPORT void kwxNativeWindow_DestroyNativeHandle([[maybe_unused]] void* handle)
+    {
+#ifdef __WXMSW__
+        if (handle != nullptr)
+        {
+            ::DestroyWindow(static_cast<HWND>(handle));
+        }
+#endif
+    }
+
     EXPORT void kwxNativeWindow_Delete(kwxNativeWindow* self)
     {
         delete self;
@@ -4799,6 +5117,65 @@ extern "C"
     EXPORT void kwxNativeWindow_SetOnMSWNotify(kwxNativeWindow* self, void* pFunction)
     {
         self->SetOnMSWNotify(pFunction);
+    }
+
+    // lParam is the NMHDR* wxWidgets handed to MSWOnNotify; off MSW there is no
+    // notification, hence the unused-parameter marker and the inert result.
+    EXPORT int kwxNativeWindow_GetNotifyCode(kwxNativeWindow* self, [[maybe_unused]] void* lParam)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+#ifdef __WXMSW__
+        if (lParam != nullptr)
+        {
+            return static_cast<int>(static_cast<NMHDR*>(lParam)->code);
+        }
+#endif
+        return 0;
+    }
+
+    // The RECT is converted to the (x, y, width, height) shape the rest of the
+    // surface uses for rectangles; both are int, so the width and height are
+    // computed here rather than by the caller.
+    EXPORT void kwxNativeWindow_GetNotifyButtonRect(kwxNativeWindow* self,
+                                                    [[maybe_unused]] void* lParam, int* x, int* y,
+                                                    int* width, int* height)
+    {
+        if (!self || !x || !y || !width || !height)
+        {
+            return;
+        }
+#ifdef __WXMSW__
+        if (lParam != nullptr)
+        {
+            const RECT& button = static_cast<kwxNMBCDROPDOWN*>(lParam)->rcButton;
+            *x = static_cast<int>(button.left);
+            *y = static_cast<int>(button.top);
+            *width = static_cast<int>(button.right - button.left);
+            *height = static_cast<int>(button.bottom - button.top);
+        }
+#endif
+    }
+
+    // result is the WXLPARAM* MSWOnNotify received, which aliases the LRESULT
+    // wxWidgets reports to Windows; it is pointer-sized, so uintptr_t carries the
+    // value unchanged.
+    EXPORT void kwxNativeWindow_SetNotifyResult(kwxNativeWindow* self,
+                                                [[maybe_unused]] void* result,
+                                                [[maybe_unused]] uintptr_t value)
+    {
+        if (!self)
+        {
+            return;
+        }
+#ifdef __WXMSW__
+        if (result != nullptr)
+        {
+            *static_cast<WXLPARAM*>(result) = static_cast<WXLPARAM>(value);
+        }
+#endif
     }
 
     // kwxHtmlTagsModule ------------------------------------------------------

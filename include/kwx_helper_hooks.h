@@ -38,6 +38,7 @@
 #include <wx/app.h>
 #include <wx/apptrait.h>
 #include <wx/aui/tabmdi.h>
+#include <wx/clntdata.h>
 #include <wx/cmdline.h>
 #include <wx/dataview.h>
 #include <wx/debugrpt.h>
@@ -348,6 +349,37 @@ public:
     void SetOnProcessEvent(void* pFunction) { m_process_event_func = (kwxAppEventFunc) pFunction; }
 
     bool ProcessEvent(wxEvent& event) override;
+};
+
+// ---------------------------------------------------------------------------
+// wxWindow callbacks
+// ---------------------------------------------------------------------------
+
+// Return the best client size in pixels; the same two int* outputs the panel hook
+// uses, so no wxSize crosses the boundary.
+typedef void (*kwxWindowBestSizeFunc)(void* pObject, int* width, int* height);
+
+// A plain wxWindow that answers DoGetBestClientSize() from a hook (the font sample
+// subclasses wxWindow for that one virtual only: font.cpp:154-156).  As with every
+// kwx* helper the setter is valid only on an object built by kwxWindow_Create --
+// wxWindow_SetOnDoGetBestClientSize is just the <Base>_SetOn spelling and only
+// static_casts, so a window made by wxWindow_Create carries no hook storage.
+class kwxWindow : public wxWindow
+{
+private:
+    void* m_object;
+    kwxWindowBestSizeFunc m_do_get_best_client_size_func;
+
+public:
+    kwxWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+              const wxSize& size, long style = 0);
+
+    void SetOnDoGetBestClientSize(void* pFunction)
+    {
+        m_do_get_best_client_size_func = (kwxWindowBestSizeFunc) pFunction;
+    }
+
+    wxSize DoGetBestClientSize() const override;
 };
 
 // ---------------------------------------------------------------------------
@@ -1040,8 +1072,12 @@ protected:
 // ---------------------------------------------------------------------------
 
 // MSWOnNotify is MSW-only.  The callback returns non-zero when it handled the
-// native notification; otherwise the base class runs.  lParam and result are
-// the WXLPARAM values passed straight through to the native handler.
+// native notification; otherwise the base class runs.  lParam is the native
+// NMHDR* and result the LRESULT*, passed straight through to the native handler.
+// The callback decodes them with kwxNativeWindow_GetNotifyCode /
+// ..._GetNotifyButtonRect and publishes its LRESULT with ..._SetNotifyResult
+// (include/kwx_hook_exports.h): neither the native struct nor its fields can
+// cross the boundary as a value.
 typedef int (*kwxNativeWindowNotifyFunc)(void* pObject, int idCtrl, void* lParam, void* result);
 
 // handle is the platform-native child window (HWND / GtkWidget* / NSView*);
@@ -1076,6 +1112,10 @@ public:
 
 // prefix is a const wxString* and result a wxArrayString* the callback appends
 // its completions to.  Both are valid only for the duration of the call.
+// The callback always runs on the main thread: wxWidgets asks for completions
+// from IAutoComplete's own thread, so GetCompletions() marshals the dispatch
+// (see the wxCompletionDispatch comment in src/kwx_hooks.cpp) and the foreign
+// runtime is never entered from a thread it does not own.
 typedef void (*kwxTextCompleterFunc)(void* pObject, void* prefix, void* result);
 
 // Only GetCompletions() is pure virtual; Start() and GetNext() are implemented
@@ -1105,6 +1145,37 @@ public:
 // DoLogRecord()/DoLogTextAtLevel() callbacks were added to that class rather than
 // introducing a second helper for the same base.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// wxClientData destruction callbacks
+// ---------------------------------------------------------------------------
+
+// pObject is the language object handed to kwxClientData_CreateTracked(); it is
+// passed back unchanged when wxWidgets deletes the tracked data.
+typedef void (*kwxClientDataDeleteFunc)(void* pObject);
+
+// wxClientData's own interface is just its virtual destructor (wx/clntdata.h:91),
+// so that destructor is the only virtual a language can observe.  Attach the object
+// to an item container (wxItemContainer_SetClientObject, wxChoice_AppendWithClientObject,
+// ...) and wxWidgets owns it from then on: the hook runs when the container drops or
+// destroys that item, which is exactly what an item-container lifetime test asserts.
+class kwxClientData : public wxClientData
+{
+private:
+    void* m_object;
+    kwxClientDataDeleteFunc m_on_delete_func;
+
+public:
+    explicit kwxClientData(void* pObject);
+    // Runs from the destructor, i.e. while wxWidgets destroys the object, so the hook
+    // must not use or delete the object it was installed on.
+    ~kwxClientData() override;
+
+    void SetOnDelete(void* pFunction)
+    {
+        m_on_delete_func = std::bit_cast<kwxClientDataDeleteFunc>(pFunction);
+    }
+};
 
 // ---------------------------------------------------------------------------
 // wxHtmlTagsModule callbacks

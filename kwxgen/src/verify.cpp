@@ -6,6 +6,7 @@
 /////////////////////////////////////////////////////////////////////////////
 
 #include "verify.h"
+#include "file_writer.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -64,6 +65,8 @@ VerifyResult VerifyGeneratedFiles(const fs::path& gen_dir, const fs::path& ref_d
     // Collect generated filenames in each directory (non-recursive).
     std::set<std::string> gen_files;
     std::set<std::string> ref_files;
+    // Reference files owned by the `generate-app` command rather than by the API-tree emitter.
+    std::set<std::string> ref_app_files;
 
     for (const auto& entry: fs::directory_iterator(gen_dir))
     {
@@ -75,9 +78,18 @@ VerifyResult VerifyGeneratedFiles(const fs::path& gen_dir, const fs::path& ref_d
 
     for (const auto& entry: fs::directory_iterator(ref_dir))
     {
-        if (entry.is_regular_file() && HasGeneratedSuffix(entry.path(), suffixes))
+        if (!entry.is_regular_file() || !HasGeneratedSuffix(entry.path(), suffixes))
         {
-            ref_files.insert(entry.path().filename().string());
+            continue;
+        }
+        const std::string file_name = entry.path().filename().string();
+        ref_files.insert(file_name);
+        // The app tree (app entry points, app event bindings) is owned by `generate-app` and
+        // has its own gate; it is never produced by the API-tree emitter, so it must not be
+        // expected in the generated output. The banner, not the language, decides ownership.
+        if (HasAppSurfaceBanner(entry.path()))
+        {
+            ref_app_files.insert(file_name);
         }
     }
 
@@ -93,7 +105,7 @@ VerifyResult VerifyGeneratedFiles(const fs::path& gen_dir, const fs::path& ref_d
     // Files in refDir but not in genDir
     for (const auto& file_name: ref_files)
     {
-        if (!gen_files.contains(file_name))
+        if (!gen_files.contains(file_name) && !ref_app_files.contains(file_name))
         {
             result.missing_files.push_back(file_name);
         }

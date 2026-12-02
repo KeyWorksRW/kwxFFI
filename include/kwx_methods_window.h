@@ -810,6 +810,14 @@ void wxSpinCtrlDouble_SetSnapToTicks(TSelf(wxSpinCtrlDouble) pObject, TBool snap
  * GetMinPointSize / SetMinPointSize are its public API (wx/fontpicker.h:137-151). */
 TClassDefExtend(wxColourPickerCtrl, wxPickerBase) void wxColourPickerCtrl_SetFocusIgnoringChildren(
     TSelf(wxColourPickerCtrl) pObject);
+/* The allocating factory.  wxColourPickerCtrl exposes only the member
+ * wxColourPickerCtrl_Create, which needs an instance to exist first (and needs a
+ * validator and name to pass to it), so no binding could construct the picker at all.
+ * This allocates one; the validator and name stay on their wxDefaultValidator /
+ * wxColourPickerCtrlNameStr defaults, the same way wxTextCtrl_Create drops them. */
+TClassDefExtend(wxColourPickerCtrl, wxPickerBase) TClass(wxColourPickerCtrl)
+    wxColourPickerCtrl_New(TClass(wxWindow) parent, int id, TClass(wxColour) col, TPoint(x, y),
+                           TSize(width, height), long style);
 TClassDefExtend(wxFilePickerCtrl,
                 wxPickerBase) void wxFilePickerCtrl_SetFocusIgnoringChildren(TSelf(wxFilePickerCtrl)
                                                                                  pObject);

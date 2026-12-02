@@ -37,6 +37,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -2297,7 +2298,7 @@ void TypeScriptEmitter::GenerateInto(const ParsedFFI& ffi, const fs::path& out_d
     GenerateFfi(ffi, out_dir);
     GenerateConstants(ffi, out_dir, nullptr);
     GenerateConstantsTableC(ffi, out_dir);
-    GenerateHelpers(ffi, out_dir);
+    GenerateHelpers(ffi, out_dir, nullptr);
     GenerateFreeFunctions(ffi, out_dir, nullptr);
     GenerateClassRegistry(out_dir);
     GenerateClassFiles(ffi, out_dir, nullptr);
@@ -2321,11 +2322,16 @@ void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
     GenerateFfi(ffi, out_dir);
     GenerateConstants(ffi, out_dir, surface_recorder());
     GenerateConstantsTableC(ffi, out_dir);
-    GenerateHelpers(ffi, out_dir);
+    GenerateHelpers(ffi, out_dir, surface_recorder());
     GenerateFreeFunctions(ffi, out_dir, surface_recorder());
     GenerateClassRegistry(out_dir);
     GenerateClassFiles(ffi, out_dir, surface_recorder());
     GenerateIndex(ffi, out_dir);
+
+    if (surface_recorder() != nullptr)
+    {
+        RecordSurfaceAppLayer();
+    }
 
     std::ranges::sort(s_rename_records,
                       [](const RenameRecord& lhs, const RenameRecord& rhs)
@@ -2377,18 +2383,21 @@ void TypeScriptEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi
 // kwxApp.ts — the runtime's application lifecycle layer
 // -------------------------------------------------------------------------
 
-void TypeScriptEmitter::GenerateAppFile(const fs::path& app_dir)
-{
-    // kwxApp is the runtime's app layer rather than generated API: its dlopen("kwxFFI", {...})
-    // symbol table names the hand-written kwxApp_* C entry points that are linked into the
-    // runtime library itself, so that table is deliberately part of the emitted text.  The body
-    // below is byte-identical to the formerly hand-maintained src/kwxApp.ts after the
-    // generation banner, so the two can be diffed directly.
-    static constexpr std::string_view kAppRuntime =
-        R"TS(// kwxApp TypeScript FFI bindings — hand-written application lifecycle layer.
+// The one declaration prefix both hand-written modules use; CheckLayerTable extracts each
+// candidate declaration by dropping this prefix from the trimmed line.
+static constexpr std::array<std::string_view, 1> kLayerPrefixes = { "export function " };
+
+// kwxApp is the runtime's app layer rather than generated API: its dlopen("kwxFFI", {...})
+// symbol table names the hand-written kwxApp_* C entry points that are linked into the
+// runtime library itself, so that table is deliberately part of the emitted text.  The body
+// below is byte-identical to the formerly hand-maintained src/kwxApp.ts after the
+// generation banner, so the two can be diffed directly.
+static constexpr std::string_view kTypeScriptAppRuntime =
+    R"TS(// kwxApp TypeScript FFI bindings — hand-written application lifecycle layer.
 //
-// kwxApp is NOT part of the standard kwxFFI headers — it's built from
-// kwxFFI's examples/CApp/ and linked into the same static library.
+// kwxApp is NOT part of the standard kwxFFI headers — it's the application bridge that
+// kwxFFI emits with `generate-app --lang cpp` (include/kwxapp_host.h) and links into the
+// same library.
 //
 // The symbol names below live in the same statically linked surface as the
 // generated corpus, so dlopen() treats the library name as informational.
@@ -2531,6 +2540,89 @@ export function bell(): void {
 }
 )TS";
 
+// One row per function kTypeScriptAppRuntime declares.  The anchor is the exact leading text
+// of the declaration in the emitted module: CheckLayerTable claims declarations with it and
+// EndFile resolves the same text to a 1-based line, so the table cannot drift from the text.
+static const std::array<LayerFunctionSpec, 15> kAppLayer = { {
+    { .name = "initialize",
+      .params = { "argc = 0", "argv: Pointer = null" },
+      .ret = "boolean",
+      .summary = "Initialize wxWidgets. Call once before any other wx functions.",
+      .anchor = "export function initialize(" },
+    { .name = "run",
+      .params = {},
+      .ret = "number",
+      .summary = "Run the main event loop. Blocks until the application exits.",
+      .anchor = "export function run(" },
+    { .name = "exitMainLoop",
+      .params = {},
+      .ret = "void",
+      .summary = "Exit the main event loop. Call from an event handler to quit.",
+      .anchor = "export function exitMainLoop(" },
+    { .name = "shutdown",
+      .params = {},
+      .ret = "void",
+      .summary = "Shutdown wxWidgets and clean up. Optional — called automatically on exit.",
+      .anchor = "export function shutdown(" },
+    { .name = "isTerminating",
+      .params = {},
+      .ret = "boolean",
+      .summary = "Returns true if the application is terminating.",
+      .anchor = "export function isTerminating(" },
+    { .name = "getAppName",
+      .params = {},
+      .ret = "string",
+      .summary = {},
+      .anchor = "export function getAppName(" },
+    { .name = "setAppName",
+      .params = { "name: string" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setAppName(" },
+    { .name = "getVendorName",
+      .params = {},
+      .ret = "string",
+      .summary = {},
+      .anchor = "export function getVendorName(" },
+    { .name = "setVendorName",
+      .params = { "name: string" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setVendorName(" },
+    { .name = "getTopWindow",
+      .params = {},
+      .ret = "Pointer",
+      .summary = {},
+      .anchor = "export function getTopWindow(" },
+    { .name = "setTopWindow",
+      .params = { "window: Pointer" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setTopWindow(" },
+    { .name = "setExitOnFrameDelete",
+      .params = { "flag: boolean" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setExitOnFrameDelete(" },
+    { .name = "getDisplaySize",
+      .params = {},
+      .ret = "{ width: number; height: number }",
+      .summary = {},
+      .anchor = "export function getDisplaySize(" },
+    { .name = "initAllImageHandlers",
+      .params = {},
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function initAllImageHandlers(" },
+    { .name = "bell",
+      .params = {},
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function bell(" },
+} };
+
+void TypeScriptEmitter::GenerateAppFile(const fs::path& app_dir)
+{
     const fs::path path = app_dir / "kwxApp.ts";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
@@ -2540,7 +2632,39 @@ export function bell(): void {
     }
 
     WriteGeneratedAppHeader(writer);
-    writer << kAppRuntime;
+    writer << kTypeScriptAppRuntime;
+}
+
+void TypeScriptEmitter::RecordSurfaceAppLayer() const
+{
+    SurfaceRecorder* const recorder = surface_recorder();
+    if (recorder == nullptr)
+    {
+        return;
+    }
+
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer);
+    buffer << kTypeScriptAppRuntime;
+    const std::string text = buffer.str();
+
+    recorder->BeginFile("src/kwxApp.ts");
+    recorder->SetAppGroup("src/kwxApp.ts",
+                          { "App output, not a class surface: `generate` writes the API tree, "
+                            "`generate-app` writes this lifecycle module." });
+    std::ignore = CheckLayerTable(kAppLayer, text, kLayerPrefixes, "src/kwxApp.ts");
+    for (const LayerFunctionSpec& row: kAppLayer)
+    {
+        recorder->AddApp(SurfaceLayerItem { .name = std::string(row.name),
+                                            .params = row.params,
+                                            .ret = row.ret,
+                                            .summary = row.summary,
+                                            .anchor = std::string(row.anchor),
+                                            .owned = row.owned,
+                                            .dispose = row.dispose });
+    }
+    recorder->EndFile(text);
+    recorder->AddAppFile("src/kwxApp.ts");
 }
 
 VerifyResult TypeScriptEmitter::Verify(const ParsedFFI& /* ffi */, const fs::path& /* out_dir */)
@@ -3973,7 +4097,44 @@ void TypeScriptEmitter::GenerateFfi(const ParsedFFI& ffi, const fs::path& out_di
     return has_factory && has_destructor && has_array_count && has_array_item;
 }
 
-void TypeScriptEmitter::GenerateHelpers(const ParsedFFI& ffi, const fs::path& out_dir)
+// One row per function kwx_helpers_gen.ts declares.  The anchor is the exact leading text of
+// the declaration in the emitted module, which is what CheckLayerTable claims and what
+// EndFile resolves to a 1-based line.
+static const std::array<LayerFunctionSpec, 6> kHelpersLayer = { {
+    { .name = "createWxString",
+      .params = { "s: string" },
+      .ret = "wxString",
+      .summary = "create a wxString from a JS string",
+      .anchor = "export function createWxString(" },
+    { .name = "readWxString",
+      .params = { "wxStrPtr: Pointer" },
+      .ret = "string",
+      .summary = "read a JS string from a wxString*; borrowed, do not free",
+      .anchor = "export function readWxString(" },
+    { .name = "readAndDeleteWxString",
+      .params = { "wxStrPtr: Pointer" },
+      .ret = "string",
+      .summary = "read and delete a wxString* returned from a getter; consumes the pointer",
+      .anchor = "export function readAndDeleteWxString(" },
+    { .name = "withWxString",
+      .params = { "text: string", "fn: (ptr: Pointer) => T" },
+      .ret = "T",
+      .summary = "borrow a wxString for one call; released on every exit path",
+      .anchor = "export function withWxString<T>(" },
+    { .name = "withWxStrings",
+      .params = { "texts: readonly string[]", "fn: (ptrs: Pointer[]) => T" },
+      .ret = "T",
+      .summary = "borrow several wxStrings for one call; released in reverse order",
+      .anchor = "export function withWxStrings<T>(" },
+    { .name = "readWxStringArray",
+      .params = { "ptr: Pointer" },
+      .ret = "string[]",
+      .summary = "read a wxArrayString* into a JS string array; every element is consumed",
+      .anchor = "export function readWxStringArray(" },
+} };
+
+void TypeScriptEmitter::GenerateHelpers(const ParsedFFI& ffi, const fs::path& out_dir,
+                                        SurfaceRecorder* recorder)
 {
     if (!HasWxStringHelpers(ffi))
     {
@@ -3989,8 +4150,6 @@ void TypeScriptEmitter::GenerateHelpers(const ParsedFFI& ffi, const fs::path& ou
         ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
         return;
     }
-
-    WriteGeneratedHeader(output, "//");
 
     const std::string module = R"TS(import { lib } from "./kwx_ffi_gen.ts";
 import { pointerOf, readCString, Pointer } from "kwx/platform";
@@ -4115,7 +4274,35 @@ export function readWxStringArray(ptr: Pointer): string[]
     {
         escaped_module.replace(pos, placeholder.size(), factory_name);
     }
-    output << escaped_module;
+    // Assemble the finished bytes in memory so the recorder resolves anchors against exactly
+    // what is written to disk; the stream contents are unchanged.
+    std::ostringstream buffer;
+    WriteGeneratedHeader(buffer, "//");
+    buffer << escaped_module;
+    const std::string full_text = buffer.str();
+    output << full_text;
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwx_helpers_gen.ts");
+        recorder->SetHelperGroup(
+            "wx/kwx_helpers_gen.ts",
+            { "src/kwx_platform.ts is the hand-written host runtime (Pointer, dlopen, pointerOf, "
+              "readCString, Callback, exit, platform); it is not kwxgen output." });
+        std::ignore =
+            CheckLayerTable(kHelpersLayer, full_text, kLayerPrefixes, "wx/kwx_helpers_gen.ts");
+        for (const LayerFunctionSpec& row: kHelpersLayer)
+        {
+            recorder->AddHelper(SurfaceLayerItem { .name = std::string(row.name),
+                                                   .params = row.params,
+                                                   .ret = row.ret,
+                                                   .summary = row.summary,
+                                                   .anchor = std::string(row.anchor),
+                                                   .owned = row.owned,
+                                                   .dispose = row.dispose });
+        }
+        recorder->EndFile(full_text);
+    }
 
     std::println(stderr, "  kwx_helpers_gen.ts:       wxString conversion helpers");
 }
@@ -4548,6 +4735,11 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
                 record.params.push_back(wpar.name + ": " + wpar.ts_type);
             }
             record.ret = ret_type;
+            record.owned = IsOwningWrappedReturn(func);
+            if (record.owned)
+            {
+                record.dispose = IsOwnedWxStringReturn(func) ? "readAndDeleteWxString" : "delete";
+            }
             record.anchor = "export function " + record.name + "(";
             if (ret_type.find("| null") != std::string::npos)
             {
@@ -4629,6 +4821,12 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
                     record.params.push_back(wpar.name + ": " + wpar.ts_type);
                 }
                 record.ret = ret_type;
+                record.owned = IsOwningWrappedReturn(func);
+                if (record.owned)
+                {
+                    record.dispose =
+                        IsOwnedWxStringReturn(func) ? "readAndDeleteWxString" : "delete";
+                }
                 record.anchor = "export function " + export_name + "(";
                 if (ret_type.find("| null") != std::string::npos)
                 {

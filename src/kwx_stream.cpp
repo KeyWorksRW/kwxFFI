@@ -6,6 +6,20 @@
 #include <wx/stream.h>
 #include <wx/wfstream.h>
 
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+
+#if wxUSE_STD_IOSTREAM
+// wxStreamToTextRedirector redirects the streambuf of a std::ostream but keeps that stream
+// private and offers no accessor.  Create() records the stream it redirected, WriteString()
+// forwards bytes to it, and Delete() drops the entry so a stale handle cannot write to the
+// console once the redirection has ended.
+static std::mutex redirector_mutex;
+static std::unordered_map<const wxStreamToTextRedirector*, std::ostream*> redirected_streams;
+#endif
+
 extern "C"
 {
     EXPORT wxMemoryInputStream* wxMemoryInputStream_Create(void* data, int len)
@@ -86,18 +100,59 @@ extern "C"
 
     // wxStreamToTextRedirector only exists when wxUSE_STD_IOSTREAM is on. The C
     // exports stay in the surface regardless so bindings compile on every build:
-    // Create reports failure with nullptr and Delete is a no-op when unavailable.
+    // Create reports failure with nullptr, and Delete and WriteString are no-ops when
+    // the class is unavailable.
 #if wxUSE_STD_IOSTREAM
     EXPORT wxStreamToTextRedirector* wxStreamToTextRedirector_Create(wxTextCtrl* textctrl)
     {
         if (!textctrl)
+        {
             return nullptr;
-        return new wxStreamToTextRedirector(textctrl);
+        }
+
+        std::unique_ptr<wxStreamToTextRedirector> redirector =
+            std::make_unique<wxStreamToTextRedirector>(textctrl);
+        {
+            const std::scoped_lock lock(redirector_mutex);
+            redirected_streams[redirector.get()] = &std::cout;
+        }
+        return redirector.release();
     }
 
     EXPORT void wxStreamToTextRedirector_Delete(wxStreamToTextRedirector* pObject)
     {
+        if (pObject)
+        {
+            const std::scoped_lock lock(redirector_mutex);
+            redirected_streams.erase(pObject);
+        }
         delete pObject;
+    }
+
+    EXPORT void wxStreamToTextRedirector_WriteString(wxStreamToTextRedirector* pObject,
+                                                     const char* buffer, int len)
+    {
+        if (!pObject || !buffer || len <= 0)
+        {
+            return;
+        }
+
+        std::ostream* redirect_stream = nullptr;
+        {
+            const std::scoped_lock lock(redirector_mutex);
+            const std::unordered_map<const wxStreamToTextRedirector*, std::ostream*>::const_iterator
+                iter = redirected_streams.find(pObject);
+            if (iter == redirected_streams.end())
+            {
+                return;
+            }
+            redirect_stream = iter->second;
+        }
+
+        // Flush explicitly: the redirecting streambuf only hands the bytes to the text control
+        // when the stream is flushed.
+        redirect_stream->write(buffer, len);
+        redirect_stream->flush();
     }
 #else
     EXPORT void* wxStreamToTextRedirector_Create([[maybe_unused]] wxTextCtrl* textctrl)
@@ -106,5 +161,11 @@ extern "C"
     }
 
     EXPORT void wxStreamToTextRedirector_Delete([[maybe_unused]] void* pObject) {}
+
+    EXPORT void wxStreamToTextRedirector_WriteString([[maybe_unused]] void* pObject,
+                                                     [[maybe_unused]] const char* buffer,
+                                                     [[maybe_unused]] int len)
+    {
+    }
 #endif
 }

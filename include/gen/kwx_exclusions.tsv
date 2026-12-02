@@ -30,7 +30,7 @@
 -	wxINT32_SWAP_ON_LE	non-portable	Function-like byte-swap macro; a computation, not a value.
 -	wxMETAFILE_IS_ENH	non-portable	Empty build-configuration selector used only in defined() tests (enhanced metafiles on MSW).
 -	wxMSW	non-portable	Platform selector defined by the build; identifies the toolkit, it is not a value.
--	wxNMBCDROPDOWN	non-portable	Win32 NMBCDROPDOWN notification structure, declared locally by the widgets sample; a native platform type, not a wx value.
+-	wxNMBCDROPDOWN	non-portable	Win32 NMBCDROPDOWN notification structure, declared locally by the widgets sample; a native platform type, not a wx value. Its payload is read with kwxNativeWindow_GetNotifyCode / kwxNativeWindow_GetNotifyButtonRect.
 -	wxOSX	non-portable	Platform selector defined by the build; identifies the toolkit, it is not a value.
 -	wxPG_IMPLEMENT_PROPERTY_CLASS	non-portable	Function-like macro that defines a property class; generated-code machinery, not a value.
 -	wxPLURAL	non-portable	Function-like wrapper around wxGetTranslationPlural, which the surface exports directly.

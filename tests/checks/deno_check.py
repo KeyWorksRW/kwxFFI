@@ -76,6 +76,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: kwxgen executable not found at {kwxgen}", file=sys.stderr)
         return 1
 
+    # kwxFFI/kwxgen.config.json sets `lang: cpp` for `generate-app`, and kwxgen loads
+    # that config from the current directory before parsing argv. `check` only supports
+    # the TypeScript backend, so name it explicitly instead of inheriting `cpp`.
     command = [
         str(kwxgen),
         "check",
@@ -85,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         str(root / "src" / "kwx_defs.cpp"),
         "--deno",
         deno,
+        "--lang",
+        "typescript",
     ]
     print(f"--- {' '.join(command)}")
     completed = subprocess.run(command, cwd=str(root), check=False)

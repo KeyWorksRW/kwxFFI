@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -64,27 +65,37 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: required input not found at {required_path}", file=sys.stderr)
             return 1
 
-    command = [
-        str(kwxgen),
-        "coverage",
-        "--headers",
-        str(headers_dir),
-        "--defs",
-        str(defs_file),
-        "--profile",
-        "full",
-        "--require-parity",
-    ]
-    print(f"running {' '.join(command)}")
-    try:
-        completed = subprocess.run(command, cwd=str(root), check=False)
-    except OSError as launch_error:
-        print(f"error: cannot run {kwxgen}: {launch_error}", file=sys.stderr)
-        return 1
+    # kwxFFI/kwxgen.config.json sets `lang: cpp` for `generate-app`, and kwxgen loads
+    # that config from the CURRENT DIRECTORY before parsing argv. `cpp` is a host backend
+    # with no binding surface, so `coverage` rejects it. Naming a single consumer backend
+    # would be worse: `coverage --lang <x> --require-parity` imports the TypeScript
+    # reference only when `--lang` is NOT typescript (kwxgen/src/main.cpp:2250), so
+    # `--lang typescript` would compare TypeScript against itself and pass vacuously.
+    # Run from a directory that has no kwxgen.config.json and pass no --lang, which is
+    # the only invocation that parses the six-backend model and compares them all.
+    with tempfile.TemporaryDirectory(prefix="kwxffi_binding_coverage_") as work_dir:
+        command = [
+            str(kwxgen),
+            "coverage",
+            "--headers",
+            str(headers_dir),
+            "--defs",
+            str(defs_file),
+            "--profile",
+            "full",
+            "--require-parity",
+        ]
+        print(f"running {' '.join(command)}  (cwd: {work_dir})")
+        try:
+            completed = subprocess.run(command, cwd=work_dir, check=False)
+        except OSError as launch_error:
+            print(f"error: cannot run {kwxgen}: {launch_error}", file=sys.stderr)
+            return 1
+        returncode = completed.returncode
 
-    if completed.returncode != 0:
+    if returncode != 0:
         print(
-            f"error: binding coverage parity failed (kwxgen exit {completed.returncode})",
+            f"error: binding coverage parity failed (kwxgen exit {returncode})",
             file=sys.stderr,
         )
         return 1

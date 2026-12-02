@@ -50,6 +50,11 @@ build-Release.ninja`.
   reported as notes, not errors.
 - `guard_parity` — compares the guard state of each header declaration against
   its definition in `src/*.cpp` and reports declarations with no definition.
+- `app_config` — reads each sibling consumer checkout's `kwxgen.config.json` and
+  fails when `app_out_path` is missing, non-string or empty. That key is where a
+  bare `kwxgen generate-app` writes its app module, so a config without it cannot
+  regenerate the app tree at all. Skips (exit 77) when no sibling checkout is
+  present.
 - `binding_coverage` — runs `kwxgen coverage --profile full --require-parity` and
   compares every backend against the TypeScript reference. The check fails when a
   backend misses a TypeScript-wrapped class (unless the class is a documented

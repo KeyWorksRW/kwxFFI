@@ -256,6 +256,16 @@ extern "C"
         return AsTextEntry(self)->AutoComplete(static_cast<wxTextCompleter*>(completer));
     }
 
+    // Binding-surface name for installing a completer.  wxWidgets exposes this
+    // operation only as AutoComplete(wxTextCompleter*), so forward to it.  The
+    // control takes ownership of the completer and deletes it; the
+    // "auto-completion supported" result is dropped here (the lua surface keeps
+    // it available through wxTextEntry_AutoCompleteCompleter).
+    EXPORT void wxTextEntry_SetCompleter(void* self, wxTextCompleterSimple* completer)
+    {
+        AsTextEntry(self)->AutoComplete(static_cast<wxTextCompleter*>(completer));
+    }
+
     // Fixed-list auto-completion from a wxArrayString; equivalent to
     // wxTextEntry_AutoComplete but avoids a hand-built const char** array.
     EXPORT int wxTextEntry_AutoCompleteStrings(void* self, wxArrayString* items)

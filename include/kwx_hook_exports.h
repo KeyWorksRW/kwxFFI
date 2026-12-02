@@ -115,6 +115,20 @@ TClassDefExtend(kwxObject, wxObject) EXPORT void* kwxObject_Create(void* pObject
 EXPORT void kwxObject_Delete(TSelf(kwxObject) pObject);
 EXPORT void kwxObject_SetOnGetClassInfo(TSelf(kwxObject) pObject, void* pFunction);
 
+// kwxWindow -- a plain wxWindow whose DoGetBestClientSize() override is a hook, for
+// the samples that subclass wxWindow only to size themselves (font.cpp:154-156).
+// Like every kwx* helper it must be CREATED through this factory: the setter is
+// valid on a kwxWindow, never on a window made by wxWindow_Create.  The
+// wxWindow_SetOnDoGetBestClientSize spelling below is the <Base>_SetOn twin the
+// portability matrix also resolves the override row to.
+TClassDefExtend(kwxWindow, wxWindow) EXPORT TClass(kwxWindow)
+    kwxWindow_Create(void* pObject, TClass(wxWindow) parent, int id, TRect(x, y, width, height),
+                     long style);
+EXPORT void kwxWindow_Delete(TSelf(kwxWindow) pObject);
+// The best-size callback receives two int* outputs (width, height) so no wxSize
+// crosses the boundary; an unset hook keeps the wxWindow answer.
+EXPORT void kwxWindow_SetOnDoGetBestClientSize(TSelf(kwxWindow) pObject, void* pFunction);
+
 TClassDefExtend(kwxPanel, wxPanel) EXPORT TClass(kwxPanel)
     kwxPanel_Create(void* pObject, TClass(wxWindow) parent, int id, TRect(x, y, width, height),
                     long style);
@@ -187,10 +201,56 @@ EXPORT TBool kwxDialogOnTransferDataToWindowBase(TClass(kwxDialog) pObject);
 // handle is the platform-native child window (HWND / GtkWidget* / NSView*);
 // kwxNativeWindow neither creates nor destroys it.  The notify callback is
 // MSW-only but is accepted and stored on every platform.
+//
+// The lParam that callback receives is the native NMHDR of a WM_NOTIFY
+// notification, which no port can read: no wx value type carries it and the
+// NMBCDROPDOWN beside it is a native struct (include/gen/kwx_exclusions.tsv).
+// The three calls below decode it instead of making a port parse raw memory.
+// GetNotifyCode is the notification code -- BCN_DROPDOWN (-1248, the arrow of a
+// split button) for the widgets sample, NM_*/LVN_*/... for other controls.
+// GetNotifyButtonRect is NMBCDROPDOWN::rcButton in the window's client
+// coordinates, as (x, y, width, height).  SetNotifyResult publishes the LRESULT
+// through the callback's result argument; wxWidgets starts that LRESULT at 0, so
+// a handler that only suppresses the notification may skip it.  Off MSW all
+// three are inert (code 0, rect outputs untouched, no result written), so a port
+// may call them unconditionally.
 TClassDefExtend(kwxNativeWindow, wxNativeWindow) EXPORT TClass(kwxNativeWindow)
     kwxNativeWindow_Create(void* pObject, TClass(wxWindow) parent, int id, void* handle);
+// Creates the platform control as well as wrapping it: _Create above can only wrap a handle
+// the caller already has, and no binding surface exposes the platform call that creates one.
+// Under MSW this is the split button of wxSamples/src/widgets/native.cpp, whose drop-down is
+// what the native-notify hook replays; width/height are DIPs.  The wrapper OWNS the control
+// (Disown() has already been applied), so wxWindow_Destroy destroys it and Disown() must not
+// be called again.  Null means the platform has no native child support, which is how a port
+// detects that the page cannot be built.
+EXPORT TClass(kwxNativeWindow)
+    kwxNativeWindow_CreateWithSplitButton(void* pObject, TClass(wxWindow) parent, int id,
+                                          TClass(wxString) text, TSize(width, height));
+// Builds the platform control on its own and returns its handle for _Create /
+// _CreateWithSplitButton style callers that want to decide the widget class, caption and style
+// themselves ("BUTTON" with WS_CHILD | WS_VISIBLE | BS_SPLITBUTTON is
+// wxSamples/src/widgets/native.cpp:92).  class_name and style are platform identifiers no language
+// surface can spell, which is why they are parameters here rather than a second hard-wired factory.
+// x, y, width and height are DIPs.  When id is not wxID_ANY the handle's GWLP_ID is set here,
+// because wxNativeWindow::Create asserts the handle's control id equals the wx id it is given.  The
+// handle is unowned: wxNativeWindow::Create makes the wrapper destroy it on destruction unless
+// Disown() was called, so DestroyNativeHandle is for a handle no wrapper adopted (or one that was
+// disowned).  Null means the platform has no native child window support or creation failed, which
+// is how a port detects that the page cannot be built.
+//
+// Not named CreateNativeHandle: kwxgen treats any member name starting with "Create" as an
+// allocating constructor and would wrap the returned HWND in the kwxNativeWindow it is not.
+EXPORT void* kwxNativeWindow_MakeNativeHandle(TClass(wxWindow) parent, TClass(wxString) class_name,
+                                              TClass(wxString) caption, TRect(x, y, width, height),
+                                              int style, int id);
+EXPORT void kwxNativeWindow_DestroyNativeHandle(void* handle);
 EXPORT void kwxNativeWindow_Delete(TSelf(kwxNativeWindow) pObject);
 EXPORT void kwxNativeWindow_SetOnMSWNotify(TSelf(kwxNativeWindow) pObject, void* pFunction);
+EXPORT int kwxNativeWindow_GetNotifyCode(TSelf(kwxNativeWindow) pObject, void* lParam);
+EXPORT void kwxNativeWindow_GetNotifyButtonRect(TSelf(kwxNativeWindow) pObject, void* lParam,
+                                                TRectOut(x, y, width, height));
+EXPORT void kwxNativeWindow_SetNotifyResult(TSelf(kwxNativeWindow) pObject, void* result,
+                                            uintptr_t value);
 
 TClassDefExtend(kwxEvtHandler, wxEvtHandler) EXPORT void* kwxEvtHandler_Create(void* pObject);
 EXPORT void kwxEvtHandler_Delete(TSelf(kwxEvtHandler) pObject);
@@ -515,6 +575,21 @@ EXPORT void kwxTextCompleterSimple_SetOnGetCompletions(TSelf(kwxTextCompleterSim
 TClassDef(wxTextCompleterSimple) EXPORT
     void wxTextCompleterSimple_SetOnGetCompletions(TSelf(wxTextCompleterSimple) pObject,
                                                    void* pFunction);
+
+// wxClientData's own block (include/kwx_classes.h) publishes only Create/Delete, so the
+// tracked subclass and its exports form its block here.  A language installs the hook on
+// the object kwxClientData_CreateTracked returns, then hands it to any wxClientData-taking
+// API; from that point wxWidgets owns it and deleting it runs the hook.
+// kwxClientData_DeleteTracked is only for data that was never attached.  The
+// wxClientData_SetOnDelete alias reaches the same hook from a base-typed pointer, the
+// same way the wxTextCompleterSimple alias above does.
+TClassDefExtend(kwxClientData, wxClientData) EXPORT TClass(wxClientData)
+    kwxClientData_CreateTracked(void* pObject);
+EXPORT void kwxClientData_SetOnDelete(TSelf(kwxClientData) pObject, void* pFunction);
+EXPORT void kwxClientData_DeleteTracked(TSelf(kwxClientData) pObject);
+
+TClassDef(wxClientData) EXPORT
+    void wxClientData_SetOnDelete(TSelf(wxClientData) pObject, void* pFunction);
 
 TClassDefExtend(kwxHtmlTagsModule, wxHtmlTagsModule) EXPORT
     void* kwxHtmlTagsModule_Create(void* pObject);

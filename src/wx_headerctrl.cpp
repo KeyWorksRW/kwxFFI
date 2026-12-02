@@ -11,7 +11,71 @@
 
 extern "C"
 {
-    // wxHeaderColumn - abstract base, typically accessed through wxHeaderCtrl
+    // wxHeaderColumn - abstract base, typically accessed through wxHeaderCtrl.
+    //
+    // Getters only: wxWidgets puts the mutators on wxSettableHeaderColumn
+    // (wx/headercol.h:167), and the ones a port needs are exported on
+    // wxHeaderColumnSimple.  No Delete either: the control that appended the column owns
+    // it (docs/non_goals.md).
+    EXPORT int wxHeaderColumn_GetAlignment(wxHeaderColumn* self)
+    {
+        return static_cast<int>(self->GetAlignment());
+    }
+
+    EXPORT int wxHeaderColumn_GetFlags(wxHeaderColumn* self)
+    {
+        return self->GetFlags();
+    }
+
+    EXPORT int wxHeaderColumn_GetMinWidth(wxHeaderColumn* self)
+    {
+        return self->GetMinWidth();
+    }
+
+    EXPORT wxString* wxHeaderColumn_GetTitle(wxHeaderColumn* self)
+    {
+        return new wxString(self->GetTitle());
+    }
+
+    EXPORT int wxHeaderColumn_GetWidth(wxHeaderColumn* self)
+    {
+        return self->GetWidth();
+    }
+
+    EXPORT int wxHeaderColumn_IsHidden(wxHeaderColumn* self)
+    {
+        return self->IsHidden();
+    }
+
+    EXPORT int wxHeaderColumn_IsReorderable(wxHeaderColumn* self)
+    {
+        return self->IsReorderable();
+    }
+
+    EXPORT int wxHeaderColumn_IsResizeable(wxHeaderColumn* self)
+    {
+        return self->IsResizeable();
+    }
+
+    EXPORT int wxHeaderColumn_IsShown(wxHeaderColumn* self)
+    {
+        return self->IsShown();
+    }
+
+    EXPORT int wxHeaderColumn_IsSortable(wxHeaderColumn* self)
+    {
+        return self->IsSortable();
+    }
+
+    EXPORT int wxHeaderColumn_IsSortKey(wxHeaderColumn* self)
+    {
+        return self->IsSortKey();
+    }
+
+    EXPORT int wxHeaderColumn_IsSortOrderAscending(wxHeaderColumn* self)
+    {
+        return self->IsSortOrderAscending();
+    }
 
     // wxHeaderColumnSimple
 
@@ -149,6 +213,33 @@ extern "C"
     EXPORT void wxHeaderCtrlSimple_RemoveSortIndicator(wxHeaderCtrlSimple* self)
     {
         self->RemoveSortIndicator();
+    }
+
+    EXPORT void wxHeaderCtrlSimple_AddColumn(wxHeaderCtrlSimple* self, wxHeaderColumnSimple* col)
+    {
+        if (self == nullptr || col == nullptr)
+        {
+            return;
+        }
+        self->AppendColumn(*col);
+    }
+
+    // wxHeaderCtrlSimple keeps its columns private and offers no public SetColumn(), so
+    // replacing one means deleting the slot and inserting the new column at the same index.
+    EXPORT void wxHeaderCtrlSimple_SetColumn(wxHeaderCtrlSimple* self, unsigned int idx,
+                                             wxHeaderColumnSimple* col)
+    {
+        if (self == nullptr || col == nullptr)
+        {
+            return;
+        }
+        if (idx >= self->GetColumnCount())
+        {
+            self->AppendColumn(*col);
+            return;
+        }
+        self->DeleteColumn(idx);
+        self->InsertColumn(*col, idx);
     }
 
     // General wxHeaderCtrl base methods (work on both)

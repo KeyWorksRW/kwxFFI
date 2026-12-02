@@ -50,8 +50,12 @@ private:
                                    SurfaceRecorder* recorder);
     static void GenerateLib(const ParsedFFI& ffi, const std::filesystem::path& srcDir,
                             const std::vector<std::string>& classModules);
-    // Writes the app-surface app_host.rs (wxApp entry calls) into appDir.
-    static void GenerateAppHostFile(const std::filesystem::path& appDir);
+    // Writes the app-surface app_host.rs (wxApp entry calls) into appDir, recording it when a
+    // surface recorder is installed.
+    void GenerateAppHostFile(const std::filesystem::path& appDir);
+    // Records src/app_host.rs from kRustAppLayer, rebuilding exactly the bytes
+    // GenerateAppHostFile writes.
+    void RecordSurfaceAppLayer() const;
 
     // Emit a single class safe wrapper file.
     static void EmitClassFile(std::ostream& out, const ClassInfo& cls, const ParsedFFI& ffi,

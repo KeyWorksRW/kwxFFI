@@ -1,0 +1,7 @@
+{
+    "command":       "generate-app",
+    "lang":          "cpp",
+    "headers_dir":   "./include",
+    "defs_file":     "./src/kwx_defs.cpp",
+    "app_out_path":  "."
+}

@@ -129,6 +129,10 @@ int exp_wxEVT_DROP_FILES();
 int exp_wxEVT_INIT_DIALOG();
 int exp_wxEVT_IDLE();
 int exp_wxEVT_UPDATE_UI();
+// EVT_UPDATE_UI_RANGE(id1, id2, func) is an event-table macro, not an event type of its
+// own: it registers wxEVT_UPDATE_UI for an id range.  A range bind is
+// Bind(id1, id2, EVT_UPDATE_UI_RANGE, ...), so this accessor answers that event id.
+int exp_wxEVT_UPDATE_UI_RANGE();
 int exp_wxEVT_SIZING();
 int exp_wxEVT_MOVING();
 int exp_wxEVT_MOVE_START();

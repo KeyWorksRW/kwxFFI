@@ -21,13 +21,16 @@
 namespace
 {
     // The wxApp override hooks live in kwxApp: wxApp itself has no storage for them.  The
-    // host executable that starts wxWidgets (the copied examples/CApp/kwxApp.cpp) creates a
-    // plain wxApp subclass, so the object wxApp_GetApp() returns is usually NOT a kwxApp.
-    // Casting it to kwxApp* would be undefined behaviour and writing the callback through it
-    // would corrupt the application object, so install only when it really is a kwxApp.  An
-    // application that must pre-process events from a plain wxApp uses wxEventFilter with
-    // wxEvtHandler_AddFilter (include/kwx_core_extra.h, include/kwx_helper_eventfilter.h),
-    // which is the route wxWidgets itself uses in 3.3.
+    // application object is created by the kwxFFI bridge itself (src/kwxapp_host.cpp, generated
+    // by `kwxgen generate-app --lang cpp`), which subclasses wxApp as kwxAppImpl and owns
+    // wxTheApp from kwxApp_Initialize() until kwxApp_Shutdown().  A process that starts
+    // wxWidgets through the console path instead gets a wxAppConsole, and a host that installs a
+    // plain wxApp of its own gets neither, so the object wxApp_GetApp() returns is usually NOT a
+    // kwxApp.  Casting it to kwxApp* would be undefined behaviour and writing the callback
+    // through it would corrupt the application object, so install only when it really is a
+    // kwxApp.  An application that must pre-process events from a plain wxApp uses wxEventFilter
+    // with wxEvtHandler_AddFilter (include/kwx_core_extra.h,
+    // include/kwx_helper_eventfilter.h), which is the route wxWidgets itself uses in 3.3.
     kwxApp* AsKwxApp(wxApp* self)
     {
         return dynamic_cast<kwxApp*>(self);
@@ -76,6 +79,25 @@ extern "C"
     EXPORT void wxApp_ExitMainLoop(wxApp* self)
     {
         self->ExitMainLoop();
+    }
+
+    // Command-line accessors.  wxAppConsoleBase stores the process argc/argv for the
+    // lifetime of the application; each accessor copies what it returns so the caller
+    // owns it (GetCommandLine -> new wxString, GetArgvArray -> new wxArrayString).
+    EXPORT int wxApp_GetArgc(wxApp* self)
+    {
+        return self->argc;
+    }
+
+    EXPORT wxString* wxApp_GetCommandLine(wxApp* self)
+    {
+        const wxString command_line = self->argc > 0 ? self->argv[0] : wxString();
+        return new wxString(command_line);
+    }
+
+    EXPORT wxArrayString* wxApp_GetArgvArray(wxApp* self)
+    {
+        return new wxArrayString(self->argv.GetArguments());
     }
 
     // ---- Phase 5: wxApp override hooks (include/kwx_helper_hooks.h) ----

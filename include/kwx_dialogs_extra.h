@@ -188,6 +188,35 @@ void wxNumValidator_SetValue(TSelf(wxNumValidator) pObject, long value);
 void wxNumValidator_SetValueDouble(TSelf(wxNumValidator) pObject, double value);
 void wxNumValidator_Delete(TSelf(wxNumValidator) pObject);
 
+// wxIntegerValidator<unsigned long> — the concrete integer validator for an unsigned
+// field (wxIntegerValidator<T> itself is a template, wx/valnum.h:359). The range is
+// inclusive; pass 0 and the type maximum for "no range".
+TClassDefExtend(wxIntegerValidator, wxValidator) TClass(wxIntegerValidator)
+    wxIntegerValidator_Create(TUInt min_value, TUInt max_value, int style);
+// wxIntegerValidator<T>(T* value, T min, T max, int style) (wx/valnum.h:384) — binds the
+// validator to the CALLER's storage instead of a value it owns: TransferToWindow() reads
+// *value and TransferFromWindow() writes it, so the pointer is retained and the storage must
+// outlive the validator. Pass null for the owned-value behaviour of wxIntegerValidator_Create.
+TClass(wxIntegerValidator)
+    wxIntegerValidator_CreateWithValue(TUIntOut value, TUInt min_value, TUInt max_value, int style);
+// wxIntegerValidator<int> — the signed 32-bit instantiation, same caller-storage contract as
+// CreateWithValue. The accessors above travel as TUInt, so a negative value is read back as its
+// 32-bit pattern rather than as a negative number.
+TClass(wxIntegerValidator)
+    wxIntegerValidator_CreateWithInt(TIntInOut value, int min_value, int max_value, int style);
+// wxIntegerValidator<unsigned short> — the 16-bit instantiation. Its range is the unsigned
+// short range, so min_value/max_value above 65535 are truncated when the validator is built.
+TClass(wxIntegerValidator)
+    wxIntegerValidator_CreateWithUShort(unsigned short* value, unsigned short min_value,
+                                        unsigned short max_value, int style);
+void wxIntegerValidator_Delete(TSelf(wxIntegerValidator) pObject);
+int wxIntegerValidator_GetStyle(TSelf(wxIntegerValidator) pObject);
+TUInt wxIntegerValidator_GetValue(TSelf(wxIntegerValidator) pObject);
+void wxIntegerValidator_SetRange(TSelf(wxIntegerValidator) pObject, TUInt min_value,
+                                 TUInt max_value);
+void wxIntegerValidator_SetStyle(TSelf(wxIntegerValidator) pObject, int style);
+void wxIntegerValidator_SetValue(TSelf(wxIntegerValidator) pObject, TUInt value);
+
 TClassDef(wxRichToolTip) TClass(wxRichToolTip)
     wxRichToolTip_Create(TClass(wxString) title, TClass(wxString) message);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----

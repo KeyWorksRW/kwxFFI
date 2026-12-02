@@ -29,6 +29,10 @@ private:
     // wx_app_gen.jl: the kwxApp lifecycle half of the former hand-written core/kwxapp.jl.
     static void GenerateAppFile(const std::filesystem::path& app_dir);
 
+    // Records the app layer generate-app writes into the --wx_surface manifest.  generate never
+    // writes wx_app_gen.jl, so the recorder rebuilds the same bytes from kJuliaAppLifecycle.
+    void RecordSurfaceAppLayer() const;
+
     static void GenerateEvents(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir,
                                SurfaceRecorder* recorder);
     static void GenerateKeys(const ParsedFFI& parsed_ffi, const std::filesystem::path& outDir,
@@ -49,7 +53,8 @@ private:
     // (wxString lifecycle, _wx_take_cstring, _wx_take_wxstring).
     static void GenerateTypePreamble(const ParsedFFI& parsed_ffi,
                                      const std::filesystem::path& outDir);
-    static void GenerateStringRuntime(const std::filesystem::path& outDir);
+    static void GenerateStringRuntime(const std::filesystem::path& outDir,
+                                      SurfaceRecorder* recorder);
 
     // Idiomatic per-class Julia wrappers (structs + constructors + methods)
     static void GenerateIdiomaticStructs(const ParsedFFI& parsed_ffi,

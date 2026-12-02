@@ -45,8 +45,13 @@ private:
     // App-surface output: app.lua, the wx.App wrapper over the host's kwxApp_* functions.
     static void GenerateAppFile(const std::filesystem::path& app_dir);
 
+    // Record app.lua's layer into the surface manifest; called at the end of Generate when a
+    // recorder is installed.
+    void RecordSurfaceAppLayer() const;
+
     // Idiomatic layer: per-class Lua modules with metatables and method wrappers
-    static void GenerateHelpers(const std::filesystem::path& out_dir);
+    static void GenerateHelpers(const std::filesystem::path& out_dir,
+                                SurfaceRecorder* recorder = nullptr);
     static void GenerateIdiomaticClasses(const ParsedFFI& ffi_data,
                                          const std::filesystem::path& out_dir,
                                          SurfaceRecorder* recorder);

@@ -303,6 +303,10 @@ struct RustConvertContext
     std::set<std::string>& support_imports;
     // Names already used in the signature being built; nullptr disables uniquing.
     std::set<std::string>* used_param_names = nullptr;
+    // Declaration whose parameters are being converted.  Consulted for the nullable-parameter
+    // mapping (IsNullableClassParam); nullptr means the caller has no declaration to offer and
+    // every class-valued parameter stays a non-null reference.
+    const FunctionDecl* func = nullptr;
 };
 
 // Convert a C parameter name to a Rust-safe snake_case identifier.
@@ -644,13 +648,41 @@ struct RustConvertContext
     }
     else if (param.macro_name == "TClass" || param.macro_name == "TClassRef")
     {
+        // A parameter the C surface accepts null for is Option<...>, so the caller can pass the
+        // null the underlying wxWidgets member acts on.  Option<&dyn Trait> rather than
+        // Option<&impl Trait>: `None` cannot be inferred for a generic parameter.
+        const bool nullable = context.func != nullptr && IsNullableClassParam(*context.func, param);
         if (param.macro_arg == "wxString")
         {
-            safe_param.safe_type = "impl AsRef<str>";
-            const std::string local = safe_param.name + "_wx";
-            safe_param.setup = "let " + local + " = WxStr::new(" + safe_param.name + ".as_ref());";
-            safe_param.ffi_expr = local + ".as_ptr()";
-            context.support_imports.insert("WxStr");
+            if (nullable)
+            {
+                // A null wxString* is the "no out-parameter" form; an empty string is not the
+                // same call, so the parameter takes Option<&str>.
+                safe_param.safe_type = "Option<&str>";
+                const std::string local = safe_param.name + "_wx";
+                safe_param.setup = "let " + local + " = " + safe_param.name + ".map(WxStr::new);";
+                safe_param.ffi_expr =
+                    local + ".as_ref().map_or(std::ptr::null_mut(), |value| value.as_ptr())";
+                context.support_imports.insert("WxStr");
+            }
+            else
+            {
+                safe_param.safe_type = "impl AsRef<str>";
+                const std::string local = safe_param.name + "_wx";
+                safe_param.setup =
+                    "let " + local + " = WxStr::new(" + safe_param.name + ".as_ref());";
+                safe_param.ffi_expr = local + ".as_ptr()";
+                context.support_imports.insert("WxStr");
+            }
+        }
+        else if (nullable)
+        {
+            const std::string trait_name = TraitForClass(param.macro_arg, context.trait_classes);
+            safe_param.safe_type = "Option<&dyn " +
+                                   (trait_name.empty() ? std::string { "WxObject" } : trait_name) +
+                                   ">";
+            safe_param.ffi_expr =
+                safe_param.name + ".map_or(std::ptr::null_mut(), |handle| handle.as_ptr())";
         }
         else
         {
@@ -1011,29 +1043,27 @@ void RustEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& ffi, const fs::p
 // appDir is the directory the file is written into, which GenerateApp computes as
 // <crate root>/src because the generated lib.rs declares `pub mod app_host;`. Generate calls this
 // with the generated crate's src/ for the same reason, keeping declaration and file in lockstep.
-void RustEmitter::GenerateAppHostFile(const fs::path& appDir)
-{
-    // Diffed against ../kwxRust/samples/minimal/src/app_host.rs, the text below differs three
-    // times, plus the init_all_image_handlers addition from the combo/dialogs/treectrl copies:
-    //   * no #[link(name = "kwxFFI")] on the extern block — the crate's hand-written build.rs
-    //     already supplies the link directive, and a second one links the library twice;
-    //   * crate::traits::WxObject, not kwxffi_sys::traits::WxObject — this file compiles inside
-    //     the crate, not inside a sample;
-    //   * #[inline] on every wrapper — see the link-surface invariant below. Do not remove it.
-    // The sample's doc comments are kept verbatim.
-    //
-    // LINK-SURFACE INVARIANT. Every kwxApp_* symbol is defined by src/kwxApp.cpp, which only a GUI
-    // sample's build.rs compiles; a console sample (archive, console) links libkwxFFI.a alone.
-    // rustc merges this module's functions into a codegen unit that also defines wrapper types the
-    // console sample does use (PrintDialog, Choice, ...), so the linker pulls that object and must
-    // resolve every undefined symbol inside it. Without #[inline] the object carries `U
-    // kwxApp_Initialize/MainLoop/Shutdown/InitAllImageHandlers` and a console binary fails with
-    // `undefined symbol: kwxApp_Initialize`. #[inline] makes rustc keep the body out of this
-    // crate's objects and codegen it in the consuming crate instead, so a console crate that never
-    // names app_host inherits no kwxApp_* reference while a GUI crate that calls these wrappers
-    // still resolves them. (Verified cross-crate: console links, GUI links and runs.)
-    static constexpr std::string_view kAppHost =
-        R"RS(//! The sample's single hand-written `extern "C"` block.
+// Diffed against ../kwxRust/samples/minimal/src/app_host.rs, the text below differs three
+// times, plus the init_all_image_handlers addition from the combo/dialogs/treectrl copies:
+//   * no #[link(name = "kwxFFI")] on the extern block — the crate's hand-written build.rs
+//     already supplies the link directive, and a second one links the library twice;
+//   * crate::traits::WxObject, not kwxffi_sys::traits::WxObject — this file compiles inside
+//     the crate, not inside a sample;
+//   * #[inline] on every wrapper — see the link-surface invariant below. Do not remove it.
+// The sample's doc comments are kept verbatim.
+//
+// LINK-SURFACE INVARIANT. Every kwxApp_* symbol is defined by src/kwxApp.cpp, which only a GUI
+// sample's build.rs compiles; a console sample (archive, console) links libkwxFFI.a alone.
+// rustc merges this module's functions into a codegen unit that also defines wrapper types the
+// console sample does use (PrintDialog, Choice, ...), so the linker pulls that object and must
+// resolve every undefined symbol inside it. Without #[inline] the object carries `U
+// kwxApp_Initialize/MainLoop/Shutdown/InitAllImageHandlers` and a console binary fails with
+// `undefined symbol: kwxApp_Initialize`. #[inline] makes rustc keep the body out of this
+// crate's objects and codegen it in the consuming crate instead, so a console crate that never
+// names app_host inherits no kwxApp_* reference while a GUI crate that calls these wrappers
+// still resolves them. (Verified cross-crate: console links, GUI links and runs.)
+static constexpr std::string_view kAppHost =
+    R"RS(//! The sample's single hand-written `extern "C"` block.
 //!
 //! These are the GUI entry points implemented by the repository's only
 //! hand-written C++ file, `src/kwxApp.cpp`. `kwxgen` does not generate
@@ -1090,6 +1120,60 @@ pub fn init_all_image_handlers() {
 }
 )RS";
 
+// The one declaration prefix app_host.rs uses for a wrapper.  CheckLayerTable extracts each
+// candidate declaration by dropping this prefix from the trimmed line, so the `fn kwxApp_*`
+// functions of the `extern "C"` block are never candidates.
+static constexpr std::array<std::string_view, 1> kRustLayerPrefixes = { "pub fn " };
+
+// One row per wrapper app_host.rs declares.  The anchor is the exact leading text of the
+// declaration in the emitted module: CheckLayerTable claims declarations with it and EndFile
+// resolves the same text to a 1-based line, so the table cannot drift from the text.
+static const std::array<LayerFunctionSpec, 5> kRustAppLayer = { {
+    { .name = "initialize",
+      .params = {},
+      .ret = "i32",
+      .summary = "`MyApp::OnInit()`: starts wxWidgets and calls the hidden app's `OnInit`. "
+                 "Returns non-zero on success.",
+      .anchor = "pub fn initialize()" },
+    { .name = "main_loop",
+      .params = {},
+      .ret = "i32",
+      .summary = "`wxTheApp->OnRun()`; returns the process exit code, or `-1` if the app was "
+                 "never initialized.",
+      .anchor = "pub fn main_loop()" },
+    { .name = "shutdown",
+      .params = {},
+      .ret = "void",
+      .summary = "Calls `OnExit()` and then `wxEntryCleanup()`.",
+      .anchor = "pub fn shutdown()" },
+    { .name = "set_top_window",
+      .params = { "window: &impl WxObject" },
+      .ret = "void",
+      .summary = "`wxTheApp->SetTopWindow(window)`.",
+      .anchor = "pub fn set_top_window(" },
+    { .name = "init_all_image_handlers",
+      .params = {},
+      .ret = "void",
+      .summary = "`wxInitAllImageHandlers()`.",
+      .anchor = "pub fn init_all_image_handlers()" },
+} };
+
+// Builds the exact bytes GenerateAppHostFile writes, so RecordSurfaceAppLayer can hand EndFile
+// the same text the emitter wrote rather than re-deriving it.
+[[nodiscard]] static std::string BuildAppHostText()
+{
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer);
+    // kAppHost is a raw string literal, so it copies the checkout's line endings.  Strip CR so
+    // src/app_host.rs stays LF-only and byte-identical across LF and CRLF checkouts.
+    std::string appHostText { kAppHost };
+    std::erase(appHostText, '\r');
+    buffer << appHostText;
+    return buffer.str();
+}
+
+void RustEmitter::GenerateAppHostFile(const fs::path& appDir)
+{
     const fs::path path = appDir / "app_host.rs";
     ConditionalFileWriter writer(path);
     if (!writer.is_open())
@@ -1098,17 +1182,46 @@ pub fn init_all_image_handlers() {
         return;
     }
 
-    WriteGeneratedAppHeader(writer);
-    // kAppHost is a raw string literal, so it copies the checkout's line endings.  Strip CR so
-    // src/app_host.rs stays LF-only and byte-identical across LF and CRLF checkouts.
-    std::string appHostText { kAppHost };
-    std::erase(appHostText, '\r');
-    writer << appHostText;
+    const std::string text = BuildAppHostText();
+    writer << text;
+
+    RecordSurfaceAppLayer();
 }
 
 // -------------------------------------------------------------------------
 // Coverage report
 // -------------------------------------------------------------------------
+
+void RustEmitter::RecordSurfaceAppLayer() const
+{
+    SurfaceRecorder* const recorder = surface_recorder();
+    if (recorder == nullptr)
+    {
+        return;
+    }
+
+    const std::string text = BuildAppHostText();
+
+    recorder->BeginFile("src/app_host.rs");
+    recorder->SetAppGroup(
+        "wx/src/app_host.rs",
+        { "Rust has no generated helper or app module beyond this file: `src/sys.rs` is the raw "
+          "FFI declaration layer, and each GUI sample may carry its own copy of these entry "
+          "points, which kwxgen does not generate." });
+    std::ignore = CheckLayerTable(kRustAppLayer, text, kRustLayerPrefixes, "wx/src/app_host.rs");
+    for (const LayerFunctionSpec& row: kRustAppLayer)
+    {
+        recorder->AddApp(SurfaceLayerItem { .name = std::string(row.name),
+                                            .params = row.params,
+                                            .ret = row.ret,
+                                            .summary = row.summary,
+                                            .anchor = std::string(row.anchor),
+                                            .owned = row.owned,
+                                            .dispose = row.dispose });
+    }
+    recorder->EndFile(text);
+    recorder->AddAppFile("wx/src/app_host.rs");
+}
 
 // The emitted module set for a model; defined with the class-file emitters further down.
 [[nodiscard]] static std::vector<ClassInfo> BuildEmitClasses(const ParsedFFI& ffi);
@@ -1335,11 +1448,6 @@ void RustEmitter::GenerateCargoToml(const fs::path& outDir)
     out << "[lib]\n";
     out << "name = \"kwxffi_sys\"\n";
     out << "path = \"src/lib.rs\"\n";
-    out << "\n";
-    // build.rs is hand-maintained (Phase 5 rule: regeneration must not disturb it), so the
-    // generated manifest must keep declaring the helper crates build.rs depends on.
-    out << "[build-dependencies]\n";
-    out << "cc = \"1\"\n";
 
     std::println(stderr, "  Cargo.toml");
 }
@@ -1973,6 +2081,7 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
         // parameters may otherwise repeat a component name and produce duplicate bindings.
         std::set<std::string> usedParamNames;
         context.used_param_names = &usedParamNames;
+        context.func = &func;
 
         // Collect safe params
         std::vector<RustSafeParam> params;
@@ -2063,6 +2172,18 @@ void RustEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& sr
                 record.params.push_back(safe_param.name + ": " + safe_param.safe_type);
             }
             record.ret = ret.type.empty() ? "void" : ret.type;
+            // Only a genuinely owned return carries the release recipe: a TClass wrapper is
+            // from_raw-built and the caller owns the handle, a wxString was consumed by
+            // take_string, but a borrowed TClassRef/TSelf wrapper (func.returns_owned false)
+            // stays bare so the manifest does not claim an ownership it never emits.
+            if (ret.kind == SafeReturn::Kind::class_ptr || ret.kind == SafeReturn::Kind::string)
+            {
+                record.owned = func.returns_owned;
+                if (record.owned)
+                {
+                    record.dispose = ret.kind == SafeReturn::Kind::string ? "drop" : "delete";
+                }
+            }
             if (ret.kind == SafeReturn::Kind::class_ptr)
             {
                 record.failure = "option";
@@ -2547,6 +2668,7 @@ static void EmitMethodWrappers(std::ostream& out, const ClassInfo& cls, const st
         // parameters may otherwise repeat a component name and produce duplicate bindings.
         std::set<std::string> usedParamNames;
         context.used_param_names = &usedParamNames;
+        context.func = &method;
 
         // Collect safe params (excluding the first TSelf which becomes &self)
         std::vector<RustSafeParam> params;
@@ -3146,6 +3268,26 @@ void RustEmitter::GenerateSupport(const ParsedFFI& ffi, const fs::path& srcDir)
                     break;
                 }
             }
+            // GenerateSys also emits class methods as externs, and declarations such as the
+            // wxString helpers are parsed as members of their class — so check those too.
+            if (!found)
+            {
+                for (const ClassInfo& cls: ffi.classes)
+                {
+                    for (const FunctionDecl& method: cls.methods)
+                    {
+                        if (IsValidFunction(method) && CFuncName(method) == symbol)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found)
+                    {
+                        break;
+                    }
+                }
+            }
             if (!found)
             {
                 ReportDiagnostic(DiagnosticSeverity::error,
@@ -3474,8 +3616,8 @@ static constexpr std::string_view RUST_POINTER_ACCESSOR { "as_ptr" };
 {
     std::set<std::string> support_imports;
     std::set<std::string> used_names;
-    const RustConvertContext context { ffi, trait_classes, rust_name, support_imports,
-                                       &used_names };
+    const RustConvertContext context { ffi,         trait_classes, rust_name, support_imports,
+                                       &used_names, &method };
 
     std::vector<UiParam> params;
     bool self_skipped = false;
@@ -3507,8 +3649,8 @@ static constexpr std::string_view RUST_POINTER_ACCESSOR { "as_ptr" };
 {
     std::set<std::string> support_imports;
     std::set<std::string> used_names;
-    const RustConvertContext context { ffi, parent_classes, rust_name, support_imports,
-                                       &used_names };
+    const RustConvertContext context { ffi,         parent_classes, rust_name, support_imports,
+                                       &used_names, &method };
 
     std::map<std::string, std::string> sentinels;
     bool self_skipped = false;

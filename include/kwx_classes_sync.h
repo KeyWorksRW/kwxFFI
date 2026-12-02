@@ -346,6 +346,8 @@ void wxGenericDirCtrl_SetDefaultPath(TSelf(wxGenericDirCtrl) pObject, TClass(wxS
 void wxGenericDirCtrl_SetFilter(TSelf(wxGenericDirCtrl) pObject, TClass(wxString) filter);
 void wxGenericDirCtrl_SetFilterIndex(TSelf(wxGenericDirCtrl) pObject, int index);
 void wxGenericDirCtrl_SetPath(TSelf(wxGenericDirCtrl) pObject, TClass(wxString) path);
+// The DIRCTRL_* bits are creation-time style bits; this stores them and rebuilds the tree.
+void wxGenericDirCtrl_SetFlags(TSelf(wxGenericDirCtrl) pObject, long flags);
 void wxGenericDirCtrl_ShowHidden(TSelf(wxGenericDirCtrl) pObject, TBool show);
 void wxGenericDirCtrl_UnselectAll(TSelf(wxGenericDirCtrl) pObject);
 
@@ -658,6 +660,27 @@ TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetDirect2D();
 TClassDef(wxGridCellTextEnterEditor) TClass(wxGridCellTextEnterEditor)
     wxGridCellTextEnterEditor_Ctor();
 
+// wxHeaderColumn — the abstract per-column descriptor a header control hands out
+// (wx/headercol.h:54).  wxHeaderColumnSimple is the concrete implementation the sample
+// constructs; the accessors below let a port read any column through the base interface.
+//
+// There is no constructor and no destructor on purpose: the column is owned by the control
+// that appended it, so `Delete` must never be called on this handle.  wxWidgets keeps the
+// mutators on the derived wxSettableHeaderColumn (wx/headercol.h:167), and the setters a
+// port needs are already exported on wxHeaderColumnSimple.
+TClassDef(wxHeaderColumn) int wxHeaderColumn_GetAlignment(TSelf(wxHeaderColumn) pObject);
+int wxHeaderColumn_GetFlags(TSelf(wxHeaderColumn) pObject);
+int wxHeaderColumn_GetMinWidth(TSelf(wxHeaderColumn) pObject);
+TClass(wxString) wxHeaderColumn_GetTitle(TSelf(wxHeaderColumn) pObject);
+int wxHeaderColumn_GetWidth(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsHidden(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsReorderable(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsResizeable(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsShown(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsSortable(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsSortKey(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsSortOrderAscending(TSelf(wxHeaderColumn) pObject);
+
 TClassDef(wxHeaderColumnSimple) void* wxHeaderColumnSimple_Create(TClass(wxString) title, int width,
                                                                   int align, int flags);
 void* wxHeaderColumnSimple_CreateWithBitmap(TClass(wxBitmapBundle) bitmap, int width, int align,
@@ -690,6 +713,9 @@ void wxHeaderCtrl_MoveColumnInOrderArray(TSelf(wxHeaderCtrl) pObject, unsigned i
 void wxHeaderCtrl_ResetColumnsOrder(TSelf(wxHeaderCtrl) pObject);
 void wxHeaderCtrl_SetColumnCount(TSelf(wxHeaderCtrl) pObject, unsigned int count);
 void wxHeaderCtrl_UpdateColumn(TSelf(wxHeaderCtrl) pObject, unsigned int idx);
+// wxHeaderCtrlBase::GetColumn() is protected in wx 3.3 (wx/headerctrl.h:182) and has no
+// public accessor, so a port keeps its own wxHeaderColumnSimple objects and re-appends them
+// with DeleteAllColumns/AppendColumn (both bound) to read-modify-replace a column.
 
 TClassDefExtend(wxHeaderCtrlSimple, wxHeaderCtrl) void wxHeaderCtrlSimple_AppendColumn(
     TSelf(wxHeaderCtrlSimple) pObject, TClass(wxHeaderColumnSimple) col);
@@ -700,6 +726,11 @@ void wxHeaderCtrlSimple_HideColumn(TSelf(wxHeaderCtrlSimple) pObject, unsigned i
 void wxHeaderCtrlSimple_InsertColumn(TSelf(wxHeaderCtrlSimple) pObject,
                                      TClass(wxHeaderColumnSimple) col, unsigned int idx);
 void wxHeaderCtrlSimple_RemoveSortIndicator(TSelf(wxHeaderCtrlSimple) pObject);
+// wxHeaderCtrlSimple has no public AddColumn/SetColumn; SetColumn re-creates the slot at idx.
+void wxHeaderCtrlSimple_AddColumn(TSelf(wxHeaderCtrlSimple) pObject,
+                                  TClass(wxHeaderColumnSimple) col);
+void wxHeaderCtrlSimple_SetColumn(TSelf(wxHeaderCtrlSimple) pObject, unsigned int idx,
+                                  TClass(wxHeaderColumnSimple) col);
 void wxHeaderCtrlSimple_ShowColumn(TSelf(wxHeaderCtrlSimple) pObject, unsigned int idx, TBool show);
 void wxHeaderCtrlSimple_ShowSortIndicator(TSelf(wxHeaderCtrlSimple) pObject, unsigned int idx,
                                           TBool ascending);
@@ -975,6 +1006,10 @@ TClassDefExtend(wxOwnerDrawnComboBox,
                                                              TClass(wxString) item);
 int wxOwnerDrawnComboBox_AppendWithClientData(TSelf(wxOwnerDrawnComboBox) pObject,
                                               TClass(wxString) item, void* clientData);
+// Append with a wxClientData object; the combo takes ownership of it from then on.
+int wxOwnerDrawnComboBox_AppendWithClientObject(TSelf(wxOwnerDrawnComboBox) pObject,
+                                                TClass(wxString) item,
+                                                TClass(wxClientData) clientObject);
 void wxOwnerDrawnComboBox_Clear(TSelf(wxOwnerDrawnComboBox) pObject);
 void* wxOwnerDrawnComboBox_Create(TClass(wxWindow) parent, int id, TClass(wxString) value, int x,
                                   int y, int width, int height, long style);
@@ -986,11 +1021,15 @@ int wxOwnerDrawnComboBox_FindString(TSelf(wxOwnerDrawnComboBox) pObject, TClass(
                                     TBool caseSensitive);
 TClass(wxClientData)
     wxOwnerDrawnComboBox_GetClientData(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
+// Borrowed object: the combo keeps ownership of the returned client data.
+TClass(wxClientData)
+    wxOwnerDrawnComboBox_GetClientObject(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
 unsigned int wxOwnerDrawnComboBox_GetCount(TSelf(wxOwnerDrawnComboBox) pObject);
 int wxOwnerDrawnComboBox_GetSelection(TSelf(wxOwnerDrawnComboBox) pObject);
 TClass(wxString)
     wxOwnerDrawnComboBox_GetString(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
 TClass(wxString) wxOwnerDrawnComboBox_GetStringSelection(TSelf(wxOwnerDrawnComboBox) pObject);
+TBool wxOwnerDrawnComboBox_HasClientObjectData(TSelf(wxOwnerDrawnComboBox) pObject);
 int wxOwnerDrawnComboBox_Insert(TSelf(wxOwnerDrawnComboBox) pObject, TClass(wxString) item,
                                 unsigned int pos);
 int wxOwnerDrawnComboBox_InsertWithClientData(TSelf(wxOwnerDrawnComboBox) pObject,
@@ -1000,6 +1039,8 @@ TBool wxOwnerDrawnComboBox_IsListEmpty(TSelf(wxOwnerDrawnComboBox) pObject);
 TBool wxOwnerDrawnComboBox_IsTextEmpty(TSelf(wxOwnerDrawnComboBox) pObject);
 void wxOwnerDrawnComboBox_SetClientData(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index,
                                         void* data);
+void wxOwnerDrawnComboBox_SetClientObject(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index,
+                                          TClass(wxClientData) data);
 void wxOwnerDrawnComboBox_SetSelection(TSelf(wxOwnerDrawnComboBox) pObject, int index);
 void wxOwnerDrawnComboBox_SetString(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index,
                                     TClass(wxString) str);

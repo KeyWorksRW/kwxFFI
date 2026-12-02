@@ -75,6 +75,12 @@ struct ParsedFFI
     // Maps concrete class → list of mixin classes it implements.
     // E.g., "wxTextCtrl" → ["wxTextEntry"], "wxComboBox" → ["wxTextEntry", "wxItemContainer"]
     std::unordered_map<std::string, std::vector<std::string>> mixin_map;
+    // Complete (non-opaque) struct definitions in the FFI headers, keyed by the name a C
+    // prototype may spell without the `struct` keyword: typedef name → struct tag (empty for
+    // an untagged `typedef struct { ... } Name;`). A parameter that names one of these is a
+    // real C type to cgo, while the opaque class pointers the FFI passes as void* are not —
+    // see CgoCompleteStructPointerType() in lang/lang_go.cpp.
+    std::unordered_map<std::string, std::string> complete_structs;
     // NAME -> integer value, loaded from --constants-values.  Empty when the flag is absent;
     // emitters use it to emit true `const` declarations instead of accessor wrappers.
     std::unordered_map<std::string, long long> constant_values;

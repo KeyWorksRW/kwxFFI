@@ -1,5 +1,7 @@
 #pragma once
 
+#include "kwx_bitmap_bundle_impl.h"
+
 // Phase 6, residual wave R8d part 2 (plan section 6.1) -- the last absent members of the
 // graphics/GL/bitmap, dialog, renderer and miscellaneous-widget classes: wxAboutDialogInfo,
 // the animation bundle/control base, wxAppProgressIndicator, wxArtProvider, wxAutomationObject,
@@ -100,6 +102,33 @@ TClassOwned(wxBitmapBundle) wxBitmapBundle_MakeDisabled(TSelf(wxBitmapBundle) pO
 void wxBitmapBundleImpl_DecRef(TSelf(wxBitmapBundleImpl) pObject);
 int wxBitmapBundleImpl_GetRefCount(TSelf(wxBitmapBundleImpl) pObject);
 void wxBitmapBundleImpl_IncRef(TSelf(wxBitmapBundleImpl) pObject);
+
+// The callback table the factory takes -- its layout, the ownership of userData and the
+// destroy contract -- is declared in kwx_bitmap_bundle_impl.h.
+//
+// Builder for runtimes that cannot mirror a C struct: the handle is a
+// wxBitmapBundleImplCallbacks* and is accepted by the factory exactly like a mirrored table.
+// Each Set* stores the function pointer as-is, so the typedef in kwx_bitmap_bundle_impl.h
+// describes the signature the pointer must have.  A field left unset stays NULL.  Release the
+// handle with wxBitmapBundleImplCallbacks_Delete once the factory has copied it -- the copy
+// lives in the implementation, so the handle is not needed afterwards.
+TClassDef(wxBitmapBundleImplCallbacks) TClass(wxBitmapBundleImplCallbacks)
+    wxBitmapBundleImplCallbacks_Create();
+void wxBitmapBundleImplCallbacks_Delete(TSelf(wxBitmapBundleImplCallbacks) pObject);
+void wxBitmapBundleImplCallbacks_SetGetDefaultSize(TSelf(wxBitmapBundleImplCallbacks) pObject,
+                                                   void* pFunction);
+void wxBitmapBundleImplCallbacks_SetGetPreferredSize(TSelf(wxBitmapBundleImplCallbacks) pObject,
+                                                     void* pFunction);
+void wxBitmapBundleImplCallbacks_SetGetBitmap(TSelf(wxBitmapBundleImplCallbacks) pObject,
+                                              void* pFunction);
+void wxBitmapBundleImplCallbacks_SetDestroy(TSelf(wxBitmapBundleImplCallbacks) pObject,
+                                            void* pFunction);
+
+// Returns a new bundle backed by `callbacks` (a mirrored table or a handle from
+// wxBitmapBundleImplCallbacks_Create), or NULL when callbacks is NULL or one of the three
+// required entries is NULL.
+TClass(wxBitmapBundle)
+    wxBitmapBundle_FromImplFactory(const wxBitmapBundleImplCallbacks* callbacks, void* userData);
 
 // ---------------------------------------------------------------------------
 // wxCalendarDateAttr / wxCaret (wx/calctrl.h, wx/caret.h)

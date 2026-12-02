@@ -27,6 +27,27 @@
 constexpr std::string_view WX_PREFIX { "wx" };
 constexpr std::string_view KWX_PREFIX { "kwx" };
 
+// Historical stock-cursor names that current wxWidgets no longer declares.
+//
+// wxWidgets 3.3 removed wxCURSOR_HOURGLASS from the wxStockCursor enumerator; up to 3.2 it was
+// `#define wxCURSOR_HOURGLASS wxCURSOR_WATCH` behind WXWIN_COMPATIBILITY_3_0, and the samples
+// reach the same cursor through `*wxHOURGLASS_CURSOR`.  A ported sample that still names the old
+// constant must keep getting a usable value, so a backend that emits a constant table binds the
+// historical name to the accessor of the constant that carries the value today.
+//
+// An entry here is an emit-time alias only: it must never become a new kwxFFI export, or the
+// C++ layer would stop compiling against wxWidgets 3.3 and `coverage --require-parity` would
+// report a constant with no FFI source.
+struct StockCursorAlias
+{
+    std::string_view name;    // constant name a ported sample writes
+    std::string_view target;  // constant whose accessor supplies the value
+};
+
+inline constexpr StockCursorAlias STOCK_CURSOR_ALIASES[] = {
+    { "CURSOR_HOURGLASS", "CURSOR_WATCH" },
+};
+
 // Create `dir` and any missing parents.  Reports an error diagnostic and returns false when the
 // directory cannot be created: every emitter writes its whole tree into a directory it must
 // own, so a failed create leaves an incomplete tree and the run must fail.  Uses the
@@ -161,6 +182,57 @@ inline std::string CFuncName(const FunctionDecl& func)
         return false;
     }
     return param.raw_type.empty() || param.raw_type.back() != '*';
+}
+
+// A class-valued parameter that legally accepts a null pointer.
+//
+// The C surface hands every class across as a raw pointer and does not validate it (see
+// kwx-ffi-runtime-abi: no null checks).  A parameter is nevertheless nullable when the
+// underlying wxWidgets member gives null a meaning: wxSearchCtrl::SetMenu(nullptr) removes the
+// search-menu button, and wxString::BeforeFirst's `rest` out-pointer defaults to nullptr.  A
+// binding that spells every class-valued parameter as a non-null reference cannot express such
+// a call at all, so a port invents a stand-in object and the behaviour changes (the reported
+// case: an empty wxMenu attached instead of a null one keeps the search arrow visible).
+//
+// An entry here is the ONLY thing that makes a parameter optional in a generated binding.  A
+// parameter without an entry stays a non-null reference, so the generated API does not get
+// weaker for the genuinely non-null majority.  Go, Julia, Lua and TypeScript already spell a
+// null argument with their native pointer/nil/nothing; rust is the backend that needs the
+// mapping, so it is currently the only consumer (lang_rust.cpp, ConvertParamToSafe).
+struct NullableClassParam
+{
+    std::string_view c_function;  // exported C symbol (CFuncName)
+    std::string_view param_name;  // parameter name as declared
+};
+
+inline constexpr NullableClassParam NULLABLE_CLASS_PARAMS[] = {
+    { "wxSearchCtrl_SetMenu", "menu" },  // nullptr removes the search menu
+    { "wxTipWindow_New", "rectBound" },  // optional screen rectangle that dismisses the window
+    { "wxString_StartsWith", "rest" },   // optional out-parameter
+    { "wxString_EndsWith", "rest" },     // optional out-parameter
+    { "wxString_BeforeFirst", "rest" },  // optional out-parameter
+    { "wxString_BeforeLast", "rest" },   // optional out-parameter
+};
+
+// True when `param` of `func` may legally be a null pointer.  Only a TClass/TClassRef
+// parameter is a candidate; a TSelf receiver is never null.  A nullable wxString parameter is
+// surfaced by the same rule (rust spells it Option<&str>), because an empty string is not the
+// same argument as a null one.
+[[nodiscard]] inline bool IsNullableClassParam(const FunctionDecl& func, const Param& param)
+{
+    if (param.macro_name != "TClass" && param.macro_name != "TClassRef")
+    {
+        return false;
+    }
+    const std::string c_name = CFuncName(func);
+    for (const NullableClassParam& entry: NULLABLE_CLASS_PARAMS)
+    {
+        if (c_name == entry.c_function && param.param_name == entry.param_name)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // A single scalar passed through a pointer, declared in kwx_types.h with one of the
@@ -332,6 +404,33 @@ inline std::string ToSnakeCase(const std::string& name)
     return wrapped_classes;
 }
 
+// The wxClientData family: an object a port creates, attaches to a container item, a menu
+// entry or an event, and reads its value back from later.
+//
+// A backend that maps every TClass(X) to a bare pointer loses the wrapper for exactly this
+// family: the caller can create a wxStringClientData but cannot attach it, cannot read the
+// value back, and cannot tell who owns it after the handoff.  Backends that have the
+// void*-only form map these classes to their wrapper type instead.  The untyped client-data
+// slot (SetClientData, AppendWithClientData) stays a raw pointer: it is an app-owned value the
+// control never deletes, which is why it cannot carry object lifetime.
+//
+// Membership is explicit rather than "everything deriving from wxClientData": wxTreeItemData
+// derives from it too, but carries only an opaque void* the port cannot give a value to, so
+// typing it would narrow a signature without giving the caller anything.
+//
+// Ownership contract the wrappers rely on: after a client-data object is attached, the control
+// owns it.  A wrapper returned by GetClientObject/GetClientObject is therefore borrowed -- its
+// Delete() must be a no-op -- and the object the port created must not be freed by the port
+// once the container, menu or event has taken it.
+[[nodiscard]] inline bool IsClientDataObjectClass(const std::string& class_name)
+{
+    static const std::unordered_set<std::string> CLIENT_DATA_OBJECT_CLASSES = {
+        "wxClientData",
+        "wxStringClientData",
+    };
+    return CLIENT_DATA_OBJECT_CLASSES.contains(class_name);
+}
+
 // Receiver classification shared by every language backend.
 //
 // True if a non-constructor method's first parameter is TClass(ClassName) matching the
@@ -431,4 +530,77 @@ inline std::string ToSnakeCase(const std::string& name)
         }
     }
     return true;
+}
+
+// The name of the hook-carrying `kwx<Base>` helper a plain base module's
+// `<Base>_SetOn<Hook>` export actually operates on, or an empty string when that export
+// really is the base class's own method.
+//
+// The FFI headers spell a hook setter twice: once on the helper subclass that overrides the
+// virtual (`kwxTimer_SetOnNotify(kwxTimer*, ...)`) and once on the plain base so the
+// portability matrix can resolve an override row to `<Base>_SetOn<Hook>`
+// (`wxTimer_SetOnNotify(wxTimer*, ...)`).  The base spelling is implemented as a downcast to
+// the helper and writes the helper's own members, so it is only valid on an object the
+// helper's factory built.  When the base class also has an allocating factory of its own, the
+// module hands out exactly the plain object the setter must not be called on: the write runs
+// past the end of that allocation (STATUS_HEAP_CORRUPTION) and, for wxTimer, also trips
+// `timercmn.cpp: Notify(): wxTimer::Notify() should be overridden`.  A backend must therefore
+// not publish that setter as a working method on the plain base module; it belongs to the
+// helper module, whose Create() allocates the subclass.
+[[nodiscard]] inline std::string HookHelperClassNameFor(const ParsedFFI& ffi, const ClassInfo& cls,
+                                                        const FunctionDecl& func)
+{
+    if (func.is_constructor || func.is_destructor || !func.method_name.starts_with("SetOn"))
+    {
+        return {};
+    }
+    if (cls.name.starts_with(KWX_PREFIX))
+    {
+        return {};  // already the hook-carrying class, so its setter is valid
+    }
+    // member_of_class so a TSelf-less receiver (void* pObject / void* self) still counts.
+    if (IsStaticClassFunction(func, cls, /*member_of_class=*/true))
+    {
+        return {};
+    }
+    bool has_plain_factory = false;
+    for (const auto& ctor: cls.methods)
+    {
+        if (IsValidFunction(ctor) && ctor.is_constructor && !ctor.has_self)
+        {
+            has_plain_factory = true;
+            break;
+        }
+    }
+    if (!has_plain_factory)
+    {
+        // No plain instance can be created through this module, so every handle the script can
+        // hold already came from a helper-aware factory and the alias is safe to publish.
+        return {};
+    }
+    // The helper drops the base's "wx" prefix and takes "kwx" instead: wxTimer -> kwxTimer.
+    const std::string base_suffix =
+        cls.name.starts_with(WX_PREFIX) ? cls.name.substr(WX_PREFIX.size()) : cls.name;
+    const std::string helper_name = std::string(KWX_PREFIX) + base_suffix;
+    for (const auto& helper: ffi.classes)
+    {
+        if (helper.name != helper_name)
+        {
+            continue;
+        }
+        const std::unordered_map<std::string, std::string>::const_iterator parent =
+            ffi.parent_map.find(helper.name);
+        if (parent == ffi.parent_map.end() || parent->second != cls.name)
+        {
+            continue;  // the names pair up but the model does not say it derives from cls
+        }
+        for (const auto& helper_func: helper.methods)
+        {
+            if (IsValidFunction(helper_func) && helper_func.method_name == func.method_name)
+            {
+                return helper_name;  // the helper really carries this setter
+            }
+        }
+    }
+    return {};
 }

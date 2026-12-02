@@ -34,6 +34,8 @@ Six languages are under development:
 | Document | Contents |
 |---|---|
 | [docs/overview.md](docs/overview.md) | Architecture, header anatomy, type and memory rules, kwxgen commands |
+| [docs/app_bootstrap.md](docs/app_bootstrap.md) | The `kwxApp_*` application bridge: bootstrap sequence, console path, subsystem rules, string ownership, idle floor |
+| [docs/runtime_contract.md](docs/runtime_contract.md) | Which runtime files kwxgen owns per language, and the names a consumer may rely on |
 | [docs/decisions.md](docs/decisions.md) | Design decisions and their rationale |
 | [kwxgen/README.md](kwxgen/README.md) | Generator usage, per-backend output, regeneration workflow |
 | [tests/README.md](tests/README.md) | What each check means, how to triage a digest mismatch |

@@ -420,7 +420,25 @@ never writes the app/runtime tree — that is `generate-app`'s job.
 | `--profile <name>` | Surface profile: `full` or `gui` (default: `full` — see [Profiles](#profiles)) |
 | `--rename-report <file>` | Write a JSON report of TypeScript member renames (TypeScript only) |
 | `--check` | Regenerate into a sibling staging directory, byte-compare it with `--out`, print one `MISSING\|EXTRA\|DIFF <path>` line per difference, and exit non-zero on any difference. Never writes the target. `EXTRA` is reported only for a generated file of the API tree that this run no longer produces; a file carrying the app-surface banner is left to `generate-app`. |
-| `--wx_surface <dir>` | Write `<dir>/<lang>_surface.json` (JSON schema 1), a machine-readable manifest of the constructors, methods, constants, events, keys and free functions this run emitted. The directory is created if missing and is independent of `--out`; it must not resolve inside `--out`. The manifest is recorded by the same code that writes the binding, so it cannot drift. With `--check`, a missing or different manifest reports `MISSING`/`DIFF` and nothing is written. |
+| `--wx_surface <dir>` | Write `<dir>/<lang>_surface.json` (JSON schema 1), a machine-readable manifest of the constructors, methods, constants, events, keys and free functions this run emitted, plus the hand-written helper and app modules. The directory is created if missing and is independent of `--out`; it must not resolve inside `--out`. The manifest is recorded by the same code that writes the binding, so it cannot drift. With `--check`, a missing or different manifest reports `MISSING`/`DIFF` and nothing is written. |
+
+Alongside the class/constant/event/key/free records, the manifest carries the layer a port needs
+but that `files` deliberately omits:
+
+- `owned`/`dispose` on each free-function item — the *wrapper's* ownership decision (`readAndDeleteWxString`,
+  `Delete`, `:Delete()`, `Base.delete!`, `drop`, `wx_<class>_delete`), recorded even when the C declaration's
+  `TClass` marker says the result is borrowed.
+- `helpers` and `app` groups: the per-backend helper module and application lifecycle module, each with
+  `file`, an `origin` discriminator (`helper`/`app`), optional `notes` naming the repo-side modules kwxgen
+  does not own, and one item per function (`name`, `params`, `ret`, `line`, `summary`, optional
+  `owned`/`dispose`). Rust has no `helpers` group and says so in its `app` note.
+- `appFiles` — the app-surface files this run wrote (e.g. `src/kwxApp.ts`), which `files` excludes by design
+  because the app-tree prune keys on that banner split.
+- `counts.helpers` / `counts.app`.
+
+Each backend declares its layer as a static table next to the emitted module text; `CheckLayerTable` refuses a
+run whose table and text disagree in either direction, so a helper added without a table row fails the build
+rather than leaving the manifest silently stale.
 
 `--lang all` is accepted only together with `--wx_surface`: it runs each backend into a throwaway staging directory, writes that language's manifest and deletes the tree, so no binding tree is produced and `--out` must be absent. The per-language form is the contract; `all` is convenience for regenerating every manifest in one pass.
 
@@ -459,16 +477,22 @@ bin/Release/kwxgen.exe generate-app --headers include --defs src/kwx_defs.cpp \
 
 #### App surface output
 
-| `--lang` | App file | Hand-written build file in the same tree |
+| `--lang` | App file | Consumer-owned file in the same tree |
 |---|---|---|
+| `cpp` | `include/kwxapp_host.h` and `src/kwxapp_host.cpp` | — (this backend writes the kwxFFI bridge, not a binding) |
 | `fortran` | `wx_app.f90` | — |
 | `go` | `app.go` | — |
 | `julia` | `wx_app_gen.jl` | — |
-| `lua` | `app.lua` | `src/main.cpp` (host-provided main loop) |
-| `rust` | `src/app_host.rs`, relative to the crate root (`--out`) | `build.rs` (owns the link directive) |
+| `lua` | `app.lua` (with `events.lua`) | `src/main.cpp` (host-provided main loop) |
+| `rust` | `src/app_host.rs`, relative to the crate root (`--out`) | — (the generated crate has no build script; a sample's own `build.rs` owns the link directive) |
 | `typescript` | `kwxApp.ts` | — |
 
-`lua` and `rust` report `emit_entry = false`: the entry point stays in the hand-written file, so
+`cpp` is the host backend: `generate --lang cpp` is rejected and the backend is not a consumer
+language, so `kwxgen langs`, `--lang all`, `coverage --require-parity` and `--wx_surface` never
+include it. It exists so the `kwxApp_*` bridge is generated once and compiled into kwxFFI instead of
+being hand-written in every binding; `../docs/app_bootstrap.md` is its contract.
+
+`lua` and `rust` report `emit_entry = false`: the entry point stays in the host file, so
 `generate-app` names only the helper. The generated `lib.rs` declares `pub mod app_host;`
 unconditionally, so a Rust crate must run `generate-app` before `cargo build`. The per-language
 symbol names are frozen in `../docs/runtime_contract.md`.

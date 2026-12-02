@@ -394,7 +394,7 @@ rows, and each row is the same decision described above:
 | class | type | handle a port uses instead |
 |---|---|---|
 | `wxFloatingPointValidator<T>` | template | `wxMakeFloatingPointValidator`, `wxMakeFloatingPointValidatorWithPrecision`, `wxFloatingPointValidator_*` |
-| `wxIntegerValidator<T>` | template | `wxNumValidator_Create(0, style)` and the `wxNumValidator_*` exports |
+| `wxIntegerValidator<T>` | template | bound as the unsigned instantiation: `wxIntegerValidator_Create(min, max, style)` and the `wxIntegerValidator_*` exports |
 | `wxSharedPtr<T>` | template | none: the samples only store it in a C++ member or name it as a callback parameter type |
 | `wxObjectDataPtr<T>` | template | none: only a C++ member |
 | `wxScrolled<W>` | template | `wxScrolledWindow` (the concrete `wxScrolled<wxWindow>` form) |
@@ -916,8 +916,9 @@ practice: the absence of a row is how "wrapped" is expressed.
 - **Numeric validator templates (`non-portable`).** `wxIntegerValidator<T>` and
   `wxFloatingPointValidator<T>` (wx/valnum.h:359,504) are templates with no C class. Floating
   point validation is exported as `wxMakeFloatingPointValidator` plus the
-  `wxFloatingPointValidator_GetMin/GetMax/SetMin/SetMax` accessors; integer input uses
-  `wxTextValidator`.
+  `wxFloatingPointValidator_GetMin/GetMax/SetMin/SetMax` accessors; integer input is exported
+  as `wxIntegerValidator`, the concrete `wxIntegerValidator<unsigned long>` wrapper
+  (`wxIntegerValidator_Create(min, max, style)` plus `SetRange`/`SetValue`/`GetValue`).
 - **`wxImageList::Destroy` (`non-portable`).** It frees the native list but leaves the object
   allocated; `wxImageList_Delete` is the disposal a port calls.
 - **`Create*` member functions whose name collides with the constructor namespace
