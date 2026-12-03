@@ -16,15 +16,76 @@ int copyStrToBuf(void* dst, wxString& src)
     return src.Length();
 }
 
-wxClosure::wxClosure(ClosureFun fun, void* data)
+// Idle closures.  A wxClosure handle returned by wxClosure_Create() belongs to
+// the language that created it, and a port may bind the same closure to a second
+// window after the first one is destroyed (the typeScript popup sample does
+// exactly that).  Freeing on the last unbind is the 0xC0000005 that sample
+// reported: the next Bind() incremented a freed object.  A handle that loses its
+// last binding therefore delivers the null-event notification -- which is what
+// releases the connection -- and is parked here, where the next binding revives
+// it.
+//
+// Keeping the idle handle allocated is the only way to satisfy the contract from
+// the C side: the exported surface has no per-handle release call, so the library
+// cannot tell an abandoned handle from one that is about to be bound again, and
+// guessing wrong is precisely the crash.  The cost is one small object per
+// closure created and dropped.  Handles still parked at process exit are freed by
+// the registry, so the list never outlives the process.
+class KwxClosureRegistry
 {
-    m_refcount = 0;
-    m_fun = fun;
-    m_data = data;
+public:
+    // Constructed on first use, so a closure created during static
+    // initialisation still finds the registry.
+    static KwxClosureRegistry& Instance()
+    {
+        static KwxClosureRegistry registry;
+        return registry;
+    }
+
+    ~KwxClosureRegistry();
+
+    KwxClosureRegistry(const KwxClosureRegistry&) = delete;
+    KwxClosureRegistry& operator=(const KwxClosureRegistry&) = delete;
+    KwxClosureRegistry(KwxClosureRegistry&&) = delete;
+    KwxClosureRegistry& operator=(KwxClosureRegistry&&) = delete;
+
+    void Park(wxClosure* closure) { m_closures.push_back(closure); }
+
+    // Drops a handle from the idle list: it is live again, or it is dying.
+    void Forget(wxClosure* closure) { std::erase(m_closures, closure); }
+
+private:
+    KwxClosureRegistry() = default;
+
+    std::vector<wxClosure*> m_closures;
+};
+
+// Set while the idle list is being destroyed.  A bridge's runtime may already be
+// gone by then, so no further notification may be delivered.
+static bool s_closure_teardown = false;
+
+KwxClosureRegistry::~KwxClosureRegistry()
+{
+    s_closure_teardown = true;
+
+    // Swap first: the destructor of each closure calls Forget(), which must see
+    // an empty list rather than one being iterated.
+    std::vector<wxClosure*> closures;
+    closures.swap(m_closures);
+    for (wxClosure* closure: closures)
+    {
+        delete closure;
+    }
 }
 
-wxClosure::~wxClosure()
+void wxClosure::NotifyDestroyed()
 {
+    if (m_notified || s_closure_teardown)
+    {
+        return;
+    }
+    m_notified = true;
+
     // One final invocation with a null event: a destruction notification, not an
     // event.  Every language bridge depends on it.
     //
@@ -50,17 +111,72 @@ wxClosure::~wxClosure()
     }
 }
 
+wxClosure::wxClosure(ClosureFun fun, void* data)
+{
+    m_refcount = 0;
+    m_notified = false;
+    m_parked = false;
+    m_fun = fun;
+    m_data = data;
+}
+
+wxClosure::~wxClosure()
+{
+    if (s_closure_teardown)
+    {
+        // The registry itself is releasing this handle; nothing to unregister and
+        // no bridge left to notify.
+        return;
+    }
+
+    // A closure that reaches this destructor while idle already delivered its
+    // notification when the last binding went away; one destroyed without ever
+    // being bound has not, so deliver it here.  A closure still bound at this
+    // point is not notified: its callback owns it and will DecRef it later.
+    if (m_refcount == 0)
+    {
+        NotifyDestroyed();
+    }
+    if (m_parked)
+    {
+        m_parked = false;
+        KwxClosureRegistry::Instance().Forget(this);
+    }
+}
+
 void wxClosure::IncRef()
 {
+    if (m_refcount == 0)
+    {
+        // A new binding starts a new group of live bindings, so the bridge must
+        // be told again when this group ends, and the closure stops being idle.
+        m_notified = false;
+        if (m_parked)
+        {
+            m_parked = false;
+            KwxClosureRegistry::Instance().Forget(this);
+        }
+    }
     m_refcount++;
 }
 
 void wxClosure::DecRef()
 {
     m_refcount--;
-    if (m_refcount <= 0)
+    if (m_refcount > 0)
     {
-        delete this;
+        return;
+    }
+
+    // Last binding gone: tell the bridge, then park the handle instead of deleting
+    // it -- see KwxClosureRegistry above.  The notification is what releases the
+    // connection (the wxCallback and its event user data die with the handler).
+    m_refcount = 0;
+    NotifyDestroyed();
+    if (!m_parked)
+    {
+        m_parked = true;
+        KwxClosureRegistry::Instance().Park(this);
     }
 }
 

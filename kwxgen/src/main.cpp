@@ -263,6 +263,9 @@ struct Args
     std::string app_out;       // --out for generate-app, resolved from app_out_path
     std::string app_out_path;  // kwxgen.config.json only; resolved into app_out by the loader
     std::string lang;
+    // True only when --lang came from the command line.  `coverage` must ignore a config-file
+    // `lang`, which describes the repository's own generate-app target, not the report scope.
+    bool lang_from_cli = false;
     std::string verify_dir;
     std::string manifest_file;
     std::string lib_name = "kwxFFI";       // --libname
@@ -406,6 +409,7 @@ static bool LoadConfigFile(Args& args)
         else if (argument == ARG_LANG && i + 1 < argc)
         {
             args.lang = argv[++i];
+            args.lang_from_cli = true;
         }
         else if (argument == ARG_DIR && i + 1 < argc)
         {
@@ -1161,6 +1165,28 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
     if (reference == nullptr)
     {
         std::println(stderr, "Error: parity check needs the TypeScript reference report");
+        return false;
+    }
+
+    // A gate that compares nothing always passes: when the only report is the reference
+    // itself, every check below is skipped and the run exits 0 having verified nothing.
+    // Refuse that run outright rather than trusting the caller to supply a subject.
+    bool has_subject = false;
+    for (const auto& [language, report]: reports)
+    {
+        std::ignore = report;
+        if (language != "typescript")
+        {
+            has_subject = true;
+            break;
+        }
+    }
+    if (!has_subject)
+    {
+        std::println(stderr,
+                     "Error: parity check has nothing to compare — the report contains only "
+                     "the TypeScript reference backend. Drop --lang typescript (or select a "
+                     "backend other than the reference) so at least one language is checked.");
         return false;
     }
 
@@ -2183,13 +2209,19 @@ int main(int argc, char* argv[])
             return 1;
         }
 
+        // Only a command-line --lang selects a backend here.  A `lang` inherited from
+        // kwxgen.config.json names the repository's own generate-app target (e.g. "cpp" in
+        // kwxFFI or "typescript" in a consumer repo) and would either reject the host backend or
+        // narrow the report to one language, making --require-parity compare it with itself.
+        const std::string requested_lang = args.lang_from_cli ? args.lang : std::string();
+
         // The default is the language default only when --lang selects a backend; a report
         // over every backend always describes the full surface.
         std::string profile = args.profile;
         if (profile.empty())
         {
-            profile =
-                args.lang.empty() ? std::string("full") : DefaultProfileForLanguage(args.lang);
+            profile = requested_lang.empty() ? std::string("full") :
+                                               DefaultProfileForLanguage(requested_lang);
         }
         if (!IsKnownProfile(profile))
         {
@@ -2199,7 +2231,7 @@ int main(int argc, char* argv[])
 
         const std::vector<std::unique_ptr<LanguageEmitter>> emitters = CreateEmitters();
         std::vector<const LanguageEmitter*> selected;
-        if (args.lang.empty())
+        if (requested_lang.empty())
         {
             for (const auto& emitter: emitters)
             {
@@ -2212,10 +2244,10 @@ int main(int argc, char* argv[])
         }
         else
         {
-            const LanguageEmitter* const emitter = FindEmitter(emitters, args.lang);
+            const LanguageEmitter* const emitter = FindEmitter(emitters, requested_lang);
             if (!emitter || !emitter->IsConsumerBackend())
             {
-                std::println(stderr, "Error: unknown language '{}'", args.lang);
+                std::println(stderr, "Error: unknown language '{}'", requested_lang);
                 std::print(stderr, "Available:");
                 for (const auto& entry: emitters)
                 {
@@ -2247,7 +2279,7 @@ int main(int argc, char* argv[])
 
         // The parity gate always needs the TypeScript reference, even when --lang picked
         // exactly one other backend.
-        if (args.require_parity && args.lang != "typescript")
+        if (args.require_parity && requested_lang != "typescript")
         {
             bool has_reference = false;
             for (const auto& [language, report]: reports)

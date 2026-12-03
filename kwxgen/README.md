@@ -340,7 +340,10 @@ One row per backend shows `wrapped`, `consumer`, `skipped`, `methods`, `free`, `
 `keys` and `constants`. `--json <file>` writes a deterministic JSON report,
 `--inventory <file>` writes one Markdown row per parsed class with a `yes`/`no` cell per
 backend, and `--require-parity` exits non-zero when any backend lags the TypeScript
-reference. The test suite runs that gate as `binding_coverage`.
+reference. The gate refuses a report that holds only the reference backend, so
+`--lang typescript --require-parity` fails rather than comparing TypeScript with
+itself and passing. The test suite runs that gate as `binding_coverage`, which also
+asserts the refusal.
 
 ## Building
 

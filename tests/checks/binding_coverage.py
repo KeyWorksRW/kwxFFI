@@ -8,8 +8,15 @@ class must expose at least as many valid methods as the parsed model declares,
 including mixin methods. Free-function, event, key and constant counts are
 checked against the model too.
 
-Exit codes: 0 when parity holds, 1 when any backend lags the reference, and 77
-when no kwxgen binary is available (CTest treats 77 as a skip).
+A second, cheaper assertion pins the gate itself: `coverage --lang typescript
+--require-parity` narrows the report to the reference backend, so it has nothing
+to compare and must be refused. That form used to exit 0, which made a parity
+run capable of passing while verifying nothing; the checker fails if it does
+again.
+
+Exit codes: 0 when parity holds, 1 when any backend lags the reference or the
+vacuous form is accepted, and 77 when no kwxgen binary is available (CTest
+treats 77 as a skip).
 """
 
 from __future__ import annotations
@@ -49,6 +56,40 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def vacuous_parity_is_refused(
+    kwxgen: Path, headers_dir: Path, defs_file: Path, work_dir: str
+) -> str | None:
+    """Return an error message when the vacuous parity form is not refused.
+
+    `--lang typescript` narrows the report to the reference backend, so the
+    parity gate has nothing to compare. kwxgen must reject that run rather than
+    exit 0 having verified nothing; a 0 here means the gate is vacuous again.
+    """
+    command = [
+        str(kwxgen),
+        "coverage",
+        "--headers",
+        str(headers_dir),
+        "--defs",
+        str(defs_file),
+        "--lang",
+        "typescript",
+        "--require-parity",
+    ]
+    print(f"running {' '.join(command)}  (cwd: {work_dir})")
+    try:
+        completed = subprocess.run(command, cwd=work_dir, check=False)
+    except OSError as launch_error:
+        return f"cannot run {kwxgen}: {launch_error}"
+    if completed.returncode == 0:
+        return (
+            "coverage --lang typescript --require-parity exited 0: the parity gate "
+            "compared the TypeScript reference with itself and verified nothing. "
+            "kwxgen must refuse a parity run with no subject backend."
+        )
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     options = parse_arguments(argv)
     root = options.root.resolve()
@@ -68,11 +109,11 @@ def main(argv: list[str] | None = None) -> int:
     # kwxFFI/kwxgen.config.json sets `lang: cpp` for `generate-app`, and kwxgen loads
     # that config from the CURRENT DIRECTORY before parsing argv. `cpp` is a host backend
     # with no binding surface, so `coverage` rejects it. Naming a single consumer backend
-    # would be worse: `coverage --lang <x> --require-parity` imports the TypeScript
-    # reference only when `--lang` is NOT typescript (kwxgen/src/main.cpp:2250), so
-    # `--lang typescript` would compare TypeScript against itself and pass vacuously.
-    # Run from a directory that has no kwxgen.config.json and pass no --lang, which is
-    # the only invocation that parses the six-backend model and compares them all.
+    # would be worse: `coverage` now ignores a config-file `lang`, and the gate refuses
+    # `--lang typescript` outright rather than comparing TypeScript with itself -- the
+    # second assertion below pins that refusal. Running from a directory with no
+    # kwxgen.config.json and passing no --lang remains the only invocation that parses
+    # all six backends and compares them.
     with tempfile.TemporaryDirectory(prefix="kwxffi_binding_coverage_") as work_dir:
         command = [
             str(kwxgen),
@@ -92,6 +133,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: cannot run {kwxgen}: {launch_error}", file=sys.stderr)
             return 1
         returncode = completed.returncode
+
+        # Even a passing run proves nothing unless the gate also refuses a report
+        # that holds only the reference backend. Check that in the same directory.
+        if returncode == 0:
+            vacuity_error = vacuous_parity_is_refused(
+                kwxgen, headers_dir, defs_file, work_dir
+            )
+            if vacuity_error is not None:
+                print(f"error: {vacuity_error}", file=sys.stderr)
+                return 1
 
     if returncode != 0:
         print(

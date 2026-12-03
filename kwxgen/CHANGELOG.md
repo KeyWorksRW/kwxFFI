@@ -30,6 +30,16 @@ bindings it links. The backend is **not** a consumer language: `generate --lang 
 `"lang": "cpp"` with `app_out_path: "."`, so bare `generate-app --check` is this repository's gate
 for the bridge.
 
+- `coverage` now ignores a `lang` supplied by `kwxgen.config.json`; only a command-line `--lang`
+  selects a backend. A repo-level `"lang"` (e.g. `cpp` in kwxFFI, `typescript` in a consumer repo)
+  no longer rejects the parity gate or narrows it to a single backend compared with itself.
+- `coverage --require-parity` refuses a report that contains only the TypeScript reference
+  backend. The gate skips the reference when it compares, so such a run checked nothing and
+  still exited 0. It now fails with `parity check has nothing to compare`. Ignoring the
+  config-file `lang` removed the way that state was reached, but the gate no longer depends on
+  its caller to avoid it. `tests/checks/binding_coverage.py` asserts the refusal alongside the
+  real parity run, so a reintroduced vacuous gate fails CI.
+
 ### Post-dispatch hook
 
 The bridge gains `kwxApp_SetPostDispatchHook(callback, data)` and
