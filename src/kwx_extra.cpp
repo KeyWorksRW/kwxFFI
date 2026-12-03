@@ -2458,6 +2458,20 @@ extern "C"
         return self->GetParser();
     }
 
+    EXPORT void wxHtmlWindow_AddTagHandler(wxHtmlWindow* self, void* handler)
+    {
+        if (!self || !handler)
+        {
+            return;
+        }
+        wxHtmlWinParser* parser = self->GetParser();
+        // AddTagHandler() takes ownership and calls GetSupportedTags() immediately.
+        if (parser)
+        {
+            parser->AddTagHandler((wxHtmlTagHandler*) handler);
+        }
+    }
+
     EXPORT int wxHtmlWindow_LoadFile(wxHtmlWindow* self, wxFileName* filename)
     {
         return self->LoadFile(*filename);
@@ -2693,6 +2707,23 @@ extern "C"
     EXPORT void wxConfigBase_Set(wxConfigBase* self)
     {
         wxConfigBase::Set(self);
+    }
+
+    // wxConfigBase::Set() is a static. The receiver-less declaration in
+    // include/kwx_classes_sync.h is what makes every emitter place this function at module
+    // scope instead of on the class. A null argument detaches the current config and is the
+    // port of `delete wxConfig::Set(nullptr)`.
+    EXPORT wxConfigBase* wxConfigBase_SetCurrent(wxConfigBase* config)
+    {
+        return wxConfigBase::Set(config);
+    }
+
+    // The parameterless form: detach the current config and return it. Rust's
+    // class-valued parameters are non-null references, so this is the form every backend
+    // can call; `delete wxConfig::Set(nullptr)` is its C++ spelling.
+    EXPORT wxConfigBase* wxConfigBase_DetachCurrent()
+    {
+        return wxConfigBase::Set(nullptr);
     }
 
     EXPORT wxFileConfig* wxFileConfig_Create(wxInputStream* inp)

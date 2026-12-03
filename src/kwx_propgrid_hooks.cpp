@@ -547,6 +547,19 @@ extern "C"
         }
     }
 
+    // Callable base implementation under the wxPGTextCtrlEditor name the sample uses.
+    // Qualified, so the kwxPGTextCtrlEditor override (and its callback) is bypassed.
+    EXPORT int wxPGTextCtrlEditor_OnEvent(wxPGTextCtrlEditor* self, wxPropertyGrid* prop_grid,
+                                          wxPGProperty* property, wxWindow* primary_ctrl,
+                                          wxEvent* event)
+    {
+        if (self == nullptr || event == nullptr)
+        {
+            return 0;
+        }
+        return self->wxPGTextCtrlEditor::OnEvent(prop_grid, property, primary_ctrl, *event) ? 1 : 0;
+    }
+
     // kwxPropertyGridPage ----------------------------------------------------
 
     EXPORT void* kwxPropertyGridPage_Create(void* pObject)

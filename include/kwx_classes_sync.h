@@ -163,6 +163,21 @@ void wxComboCtrl_UseAltPopupWindow(TSelf(wxComboCtrl) pObject, TBool enable);
 
 TClassDef(wxConfigBase) TClass(wxConfigBase) wxConfigBase_Get();
 void wxConfigBase_Set(TSelf(wxConfigBase) pObject);
+// wxConfigBase::Set() is a STATIC that swaps the global current config object and returns
+// the previous one (wx/confbase.h:98). wxConfigBase_Set() above declares it as an instance
+// method taking no argument, so a caller can neither detach the current config nor reach the
+// pointer it returns. This receiver-less declaration is the correct shape: pass a config
+// object to make it current. A NULL argument does detach the current config, but that is not
+// portable across backends - Rust's class-valued parameters are non-null references - so
+// wxConfigBase_DetachCurrent below is the form to use for detaching. The returned pointer is
+// the PREVIOUS current config; wxWidgets no longer owns it once it has been swapped out, so
+// the caller releases it with wxConfigBase_Delete. TClassOwned is what makes the generated
+// TypeScript free function return an owning wrapper instead of a raw Pointer.
+TClassOwned(wxConfigBase) wxConfigBase_SetCurrent(TClass(wxConfigBase) config);
+// The parameterless form of the same static: detach the current config and hand it back.
+// This is the exact port of `delete wxConfig::Set(nullptr)` and needs no nullable argument,
+// which Rust's class-valued parameters cannot express.
+TClassOwned(wxConfigBase) wxConfigBase_DetachCurrent();
 
 TClassDef(wxcPrintEvent) TBool wxcPrintEvent_GetContinue(TSelf(wxcPrintEvent) pObject);
 int wxcPrintEvent_GetEndPage(TSelf(wxcPrintEvent) pObject);
@@ -289,6 +304,8 @@ TBool wxFrame_IsIconized(TSelf(wxFrame) pObject);
 TBool wxFrame_IsMaximized(TSelf(wxFrame) pObject);
 void wxFrame_Maximize(TSelf(wxFrame) pObject);
 void wxFrame_SetIcon(TSelf(wxFrame) pObject, TClass(wxIcon) icon);
+// Redundant since wxFrame inherits wxNonOwnedWindow_SetShape; kept because dropping an export is
+// an ABI break.
 TBool wxFrame_SetShape(TSelf(wxFrame) pObject, TClass(wxRegion) region);
 void wxFrame_SetTitle(TSelf(wxFrame) pObject, TClass(wxString) text);
 TBool wxFrame_ShowFullScreen(TSelf(wxFrame) pObject, TBool show, int style);
@@ -329,10 +346,12 @@ void wxGenericDirCtrl_SetDefaultPath(TSelf(wxGenericDirCtrl) pObject, TClass(wxS
 void wxGenericDirCtrl_SetFilter(TSelf(wxGenericDirCtrl) pObject, TClass(wxString) filter);
 void wxGenericDirCtrl_SetFilterIndex(TSelf(wxGenericDirCtrl) pObject, int index);
 void wxGenericDirCtrl_SetPath(TSelf(wxGenericDirCtrl) pObject, TClass(wxString) path);
+// The DIRCTRL_* bits are creation-time style bits; this stores them and rebuilds the tree.
+void wxGenericDirCtrl_SetFlags(TSelf(wxGenericDirCtrl) pObject, long flags);
 void wxGenericDirCtrl_ShowHidden(TSelf(wxGenericDirCtrl) pObject, TBool show);
 void wxGenericDirCtrl_UnselectAll(TSelf(wxGenericDirCtrl) pObject);
 
-TClassDef(wxGenericDragImage) TClass(wxGenericDragImage)
+TClassDefExtend(wxGenericDragImage, wxObject) TClass(wxGenericDragImage)
     wxGenericDragImage_Create(TClass(wxCursor) cursor);
 TBool wxGenericDragImage_DoDrawImage(TSelf(wxGenericDragImage) pObject, TClass(wxDC) dc, int x,
                                      int y);
@@ -358,48 +377,56 @@ TClassDef(wxGLContext) TClass(wxGLContext)
 TClass(wxGLContext) wxGLContext_CreateFromNull(TClass(wxGLCanvas) win);
 TBool wxGLContext_SetCurrent(TSelf(wxGLContext) pObject, TClass(wxGLCanvas) win);
 
-TClassDef(wxGraphicsBrush) TClass(wxGraphicsBrush) wxGraphicsBrush_Create();
+TClassDefExtend(wxGraphicsBrush, wxGraphicsObject) TClass(wxGraphicsBrush) wxGraphicsBrush_Create();
 void wxGraphicsBrush_Delete(TSelf(wxGraphicsBrush) pObject);
 
-TClassDef(wxGraphicsContext) void wxGraphicsContext_Clip(TSelf(wxGraphicsContext) pObject,
-                                                         TClass(wxRegion) region);
+TClassDefExtend(wxGraphicsContext,
+                wxGraphicsObject) void wxGraphicsContext_Clip(TSelf(wxGraphicsContext) pObject,
+                                                              TClass(wxRegion) region);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void wxGraphicsContext_BeginLayer(TSelf(wxGraphicsContext) pObject, double opacity);
-TClass(wxGraphicsBitmap)
+// A wxGraphics* object created from a context or a renderer is caller-owned — release it with
+// the matching wxGraphics*_Delete. wxGCDC_GetGraphicsContext stays borrowed (the DC owns it).
+TClassOwned(wxGraphicsBitmap)
     wxGraphicsContext_CreateBitmap(TSelf(wxGraphicsContext) pObject, TClass(wxBitmap) bitmap);
-TClass(wxGraphicsBitmap) wxGraphicsContext_CreateBitmapFromImage(TSelf(wxGraphicsContext) pObject,
-                                                                 TClass(wxImage) image);
-TClass(wxGraphicsFont) wxGraphicsContext_CreateFont(TSelf(wxGraphicsContext) pObject,
-                                                    TClass(wxFont) font, TClass(wxColour) col);
+TClassOwned(wxGraphicsBitmap)
+    wxGraphicsContext_CreateBitmapFromImage(TSelf(wxGraphicsContext) pObject,
+                                            TClass(wxImage) image);
+TClassOwned(wxGraphicsFont) wxGraphicsContext_CreateFont(TSelf(wxGraphicsContext) pObject,
+                                                         TClass(wxFont) font, TClass(wxColour) col);
 void* wxGraphicsContext_CreateFromUnknownDC(TClass(wxDC) dc);
-TClass(wxGraphicsBrush)
+TClassOwned(wxGraphicsBrush)
     wxGraphicsContext_CreateLinearGradientBrush(TSelf(wxGraphicsContext) pObject, double x1,
                                                 double y1, double x2, double y2,
                                                 TClass(wxColour) c1, TClass(wxColour) c2,
                                                 TClass(wxGraphicsMatrix) matrix);
-TClass(wxGraphicsPen)
+TClassOwned(wxGraphicsPen)
     wxGraphicsContext_CreatePen(TSelf(wxGraphicsContext) pObject, TClass(wxPen) pen);
-TClass(wxGraphicsPen) wxGraphicsContext_CreatePenFromInfo(TSelf(wxGraphicsContext) pObject,
-                                                          TClass(wxGraphicsPenInfo) info);
-TClass(wxGraphicsBrush)
+TClassOwned(wxGraphicsPen) wxGraphicsContext_CreatePenFromInfo(TSelf(wxGraphicsContext) pObject,
+                                                               TClass(wxGraphicsPenInfo) info);
+TClassOwned(wxGraphicsBrush)
     wxGraphicsContext_CreateLinearGradientBrushFromStops(TSelf(wxGraphicsContext) pObject,
                                                          double x1, double y1, double x2, double y2,
                                                          TClass(wxGraphicsGradientStops) stops,
                                                          TClass(wxGraphicsMatrix) matrix);
-TClass(wxGraphicsBrush) wxGraphicsContext_CreateRadialGradientBrushFromStops(
+TClassOwned(wxGraphicsBrush) wxGraphicsContext_CreateRadialGradientBrushFromStops(
     TSelf(wxGraphicsContext) pObject, double startX, double startY, double endX, double endY,
     double radius, TClass(wxGraphicsGradientStops) stops, TClass(wxGraphicsMatrix) matrix);
-TClass(wxGraphicsBrush)
+TClassOwned(wxGraphicsBrush)
     wxGraphicsContext_CreateRadialGradientBrush(TSelf(wxGraphicsContext) pObject, double startX,
                                                 double startY, double endX, double endY,
                                                 double radius, TClass(wxColour) oColor,
                                                 TClass(wxColour) cColor,
                                                 TClass(wxGraphicsMatrix) matrix);
-TClass(wxGraphicsBitmap) wxGraphicsContext_CreateSubBitmap(TSelf(wxGraphicsContext) pObject,
-                                                           TClass(wxGraphicsBitmap) bitmap,
-                                                           double x, double y, double w, double h);
+TClassOwned(wxGraphicsBitmap)
+    wxGraphicsContext_CreateSubBitmap(TSelf(wxGraphicsContext) pObject,
+                                      TClass(wxGraphicsBitmap) bitmap, double x, double y, double w,
+                                      double h);
 void wxGraphicsContext_EndLayer(TSelf(wxGraphicsContext) pObject);
 TClassOwned(wxSize) wxGraphicsContext_FromDIP(TSelf(wxGraphicsContext) pObject, TClass(wxSize) sz);
+// The int overload of FromDIP — the graphics-context counterpart of wxDC_FromDIP, so a scalar
+// DIP conversion needs no throwaway wxSize. FromDIP above stays the wxSize form.
+int wxGraphicsContext_FromDIPInt(TSelf(wxGraphicsContext) pObject, int value);
 TBool wxGraphicsContext_SetAntialiasMode(TSelf(wxGraphicsContext) pObject, int antialias);
 TBool wxGraphicsContext_SetCompositionMode(TSelf(wxGraphicsContext) pObject, int op);
 void wxGraphicsContext_ClipByRectangle(TSelf(wxGraphicsContext) pObject, double x, double y,
@@ -407,16 +434,17 @@ void wxGraphicsContext_ClipByRectangle(TSelf(wxGraphicsContext) pObject, double 
 void wxGraphicsContext_ConcatTransform(TSelf(wxGraphicsContext) pObject,
                                        TClass(wxGraphicsMatrix) matrix);
 TClass(wxGraphicsContext) wxGraphicsContext_Create(TClass(wxWindowDC) dc);
-TClass(wxGraphicsMatrix) wxGraphicsContext_CreateDefaultMatrix(TSelf(wxGraphicsContext) pObject);
+TClassOwned(wxGraphicsMatrix)
+    wxGraphicsContext_CreateDefaultMatrix(TSelf(wxGraphicsContext) pObject);
 TClass(wxGraphicsContext) wxGraphicsContext_CreateFromMemory(TClass(wxMemoryDC) dc);
 TClass(wxGraphicsContext) wxGraphicsContext_CreateFromNative(void* context);
 TClass(wxGraphicsContext) wxGraphicsContext_CreateFromNativeWindow(void* window);
 TClass(wxGraphicsContext) wxGraphicsContext_CreateFromPrinter(TClass(wxPrinterDC) dc);
 TClass(wxGraphicsContext) wxGraphicsContext_CreateFromWindow(TClass(wxWindow) window);
-TClass(wxGraphicsMatrix)
+TClassOwned(wxGraphicsMatrix)
     wxGraphicsContext_CreateMatrix(TSelf(wxGraphicsContext) pObject, double a, double b, double c,
                                    double d, double tx, double ty);
-TClass(wxGraphicsPath) wxGraphicsContext_CreatePath(TSelf(wxGraphicsContext) pObject);
+TClassOwned(wxGraphicsPath) wxGraphicsContext_CreatePath(TSelf(wxGraphicsContext) pObject);
 void wxGraphicsContext_Delete(TSelf(wxGraphicsContext) pObject);
 void wxGraphicsContext_DrawBitmap(TSelf(wxGraphicsContext) pObject, TClass(wxBitmap) bmp, double x,
                                   double y, double width, double height);
@@ -476,11 +504,12 @@ void wxGraphicsContext_StrokeLinesStartAndEnd(TSelf(wxGraphicsContext) pObject, 
 void wxGraphicsContext_StrokePath(TSelf(wxGraphicsContext) pObject, TClass(wxGraphicsPath) path);
 void wxGraphicsContext_Translate(TSelf(wxGraphicsContext) pObject, double dx, double dy);
 
-TClassDef(wxGraphicsFont) TClass(wxGraphicsFont) wxGraphicsFont_Create();
+TClassDefExtend(wxGraphicsFont, wxGraphicsObject) TClass(wxGraphicsFont) wxGraphicsFont_Create();
 void wxGraphicsFont_Delete(TSelf(wxGraphicsFont) pObject);
 
-TClassDef(wxGraphicsMatrix) void wxGraphicsMatrix_Concat(TSelf(wxGraphicsMatrix) pObject,
-                                                         TClass(wxGraphicsMatrix) matrix);
+TClassDefExtend(wxGraphicsMatrix,
+                wxGraphicsObject) void wxGraphicsMatrix_Concat(TSelf(wxGraphicsMatrix) pObject,
+                                                               TClass(wxGraphicsMatrix) matrix);
 TClass(wxGraphicsMatrix) wxGraphicsMatrix_Create();
 void wxGraphicsMatrix_Delete(TSelf(wxGraphicsMatrix) pObject);
 void wxGraphicsMatrix_Get(TSelf(wxGraphicsMatrix) pObject, TDoubleOut a, TDoubleOut b, TDoubleOut c,
@@ -499,7 +528,7 @@ void wxGraphicsMatrix_TransformPoint(TSelf(wxGraphicsMatrix) pObject, TDoubleInO
                                      TDoubleInOut y);
 void wxGraphicsMatrix_Translate(TSelf(wxGraphicsMatrix) pObject, double dx, double dy);
 
-TClassDef(wxGraphicsObject) TClass(wxGraphicsObject) wxGraphicsObject_Create();
+TClassDefExtend(wxGraphicsObject, wxObject) TClass(wxGraphicsObject) wxGraphicsObject_Create();
 void wxGraphicsObject_Delete(TSelf(wxGraphicsObject) pObject);
 TClass(wxGraphicsRenderer) wxGraphicsObject_GetRenderer(TSelf(wxGraphicsObject) pObject);
 TBool wxGraphicsObject_IsNull(TSelf(wxGraphicsObject) pObject);
@@ -509,9 +538,11 @@ TClassDefExtend(wxGraphicsBitmap, wxGraphicsObject)
     // _CreateBitmapFromImage) allocate a new wxGraphicsBitmap, so the caller owns it.
     void wxGraphicsBitmap_Delete(TSelf(wxGraphicsBitmap) pObject);
 
-TClassDef(wxGraphicsPath) void wxGraphicsPath_AddArc(TSelf(wxGraphicsPath) pObject, double x,
-                                                     double y, double r, double startAngle,
-                                                     double endAngle, TBool clockwise);
+TClassDefExtend(wxGraphicsPath,
+                wxGraphicsObject) void wxGraphicsPath_AddArc(TSelf(wxGraphicsPath) pObject,
+                                                             double x, double y, double r,
+                                                             double startAngle, double endAngle,
+                                                             TBool clockwise);
 void wxGraphicsPath_AddArcToPoint(TSelf(wxGraphicsPath) pObject, double x1, double y1, double x2,
                                   double y2, double r);
 void wxGraphicsPath_AddCircle(TSelf(wxGraphicsPath) pObject, double x, double y, double r);
@@ -538,7 +569,7 @@ void wxGraphicsPath_MoveToPoint(TSelf(wxGraphicsPath) pObject, double x, double 
 void wxGraphicsPath_Transform(TSelf(wxGraphicsPath) pObject, TClass(wxGraphicsMatrix) matrix);
 void wxGraphicsPath_UnGetNativePath(TSelf(wxGraphicsPath) pObject, void* nativePath);
 
-TClassDef(wxGraphicsPen) TClass(wxGraphicsPen) wxGraphicsPen_Create();
+TClassDefExtend(wxGraphicsPen, wxGraphicsObject) TClass(wxGraphicsPen) wxGraphicsPen_Create();
 void wxGraphicsPen_Delete(TSelf(wxGraphicsPen) pObject);
 
 TClassDef(wxGraphicsGradientStops) TClass(wxGraphicsGradientStops)
@@ -557,7 +588,16 @@ void wxGraphicsGradientStops_Delete(TSelf(wxGraphicsGradientStops) pObject);
 
 TClassDef(wxGraphicsPenInfo) TClass(wxGraphicsPenInfo)
     wxGraphicsPenInfo_Create(TClass(wxColour) colour, double width, int style);
+TClass(wxGraphicsPenInfo) wxGraphicsPenInfo_CreateDefault();
 void wxGraphicsPenInfo_Delete(TSelf(wxGraphicsPenInfo) pObject);
+// wxPenInfoBase<wxGraphicsPenInfo> fluent setters (the C++ form returns *this, so void here).
+// wxPenJoin/wxPenCap cross as int — see expwxJOIN_*/expwxCAP_* .
+void wxGraphicsPenInfo_SetColour(TSelf(wxGraphicsPenInfo) pObject, TClass(wxColour) colour);
+void wxGraphicsPenInfo_SetStyle(TSelf(wxGraphicsPenInfo) pObject, int style);
+void wxGraphicsPenInfo_SetStipple(TSelf(wxGraphicsPenInfo) pObject, TClass(wxBitmap) stipple);
+void wxGraphicsPenInfo_SetDashes(TSelf(wxGraphicsPenInfo) pObject, int nb_dashes, void* dash);
+void wxGraphicsPenInfo_SetJoin(TSelf(wxGraphicsPenInfo) pObject, int join);
+void wxGraphicsPenInfo_SetCap(TSelf(wxGraphicsPenInfo) pObject, int cap);
 void wxGraphicsPenInfo_SetWidth(TSelf(wxGraphicsPenInfo) pObject, double width);
 void wxGraphicsPenInfo_SetLinearGradient(TSelf(wxGraphicsPenInfo) pObject, double x1, double y1,
                                          double x2, double y2, TClass(wxColour) c1,
@@ -572,15 +612,15 @@ void wxGraphicsPenInfo_SetRadialGradientStops(TSelf(wxGraphicsPenInfo) pObject, 
                                               double startY, double endX, double endY,
                                               double radius, TClass(wxGraphicsGradientStops) stops);
 
-TClassDefExtend(wxGraphicsRenderer, wxObject) TClass(wxGraphicsContext)
+TClassDefExtend(wxGraphicsRenderer, wxObject) TClassOwned(wxGraphicsContext)
     wxGraphicsRenderer_CreateContext(TSelf(wxGraphicsRenderer) pObject, TClass(wxWindowDC) dc);
-TClass(wxGraphicsContext)
+TClassOwned(wxGraphicsContext)
     wxGraphicsRenderer_CreateContextFromWindow(TSelf(wxGraphicsRenderer) pObject,
                                                TClass(wxWindow) window);
 // wxGraphicsRenderer::CreateContext(const wxMemoryDC&) — drawing.cpp:2168, and the route
 // for a chosen renderer with a memory or buffered DC. Takes ownership of nothing; the
 // returned context is caller-owned and is normally handed to wxGCDC_SetGraphicsContext.
-TClass(wxGraphicsContext)
+TClassOwned(wxGraphicsContext)
     wxGraphicsRenderer_CreateContextFromMemory(TSelf(wxGraphicsRenderer) pObject,
                                                TClass(wxMemoryDC) dc);
 // wxGraphicsRenderer::CreateContextFromUnknownDC — the DC-type-dispatching route, and
@@ -589,16 +629,16 @@ TClass(wxGraphicsContext)
 // wxEnhMetaFileDC, which the enh-metafile overload handles). Returns null for a DC
 // type this renderer cannot drive. Caller-owned; normally handed to
 // wxGCDC_SetGraphicsContext, which takes ownership.
-TClass(wxGraphicsContext)
+TClassOwned(wxGraphicsContext)
     wxGraphicsRenderer_CreateContextFromUnknownDC(TSelf(wxGraphicsRenderer) pObject,
                                                   TClass(wxDC) dc);
-TClass(wxGraphicsContext)
+TClassOwned(wxGraphicsContext)
     wxGraphicsRenderer_CreateContextFromNativeContext(TSelf(wxGraphicsRenderer) pObject,
                                                       void* context);
-TClass(wxGraphicsContext)
+TClassOwned(wxGraphicsContext)
     wxGraphicsRenderer_CreateContextFromNativeWindow(TSelf(wxGraphicsRenderer) pObject,
                                                      void* window);
-TClass(wxGraphicsPath) wxGraphicsRenderer_CreatePath(TSelf(wxGraphicsRenderer) pObject);
+TClassOwned(wxGraphicsPath) wxGraphicsRenderer_CreatePath(TSelf(wxGraphicsRenderer) pObject);
 void wxGraphicsRenderer_Delete(TSelf(wxGraphicsRenderer) pObject);
 TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetCairoRenderer(TSelf(wxGraphicsRenderer) pObject);
 TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetDefaultRenderer(TSelf(wxGraphicsRenderer) pObject);
@@ -608,9 +648,38 @@ TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetGDIPlusRenderer(TSelf(wxGraphic
 TClass(wxString) wxGraphicsRenderer_GetName(TSelf(wxGraphicsRenderer) pObject);
 void wxGraphicsRenderer_GetVersion(TSelf(wxGraphicsRenderer) pObject, TIntOut major, TIntOut minor,
                                    TIntOut micro);
+// wxGraphicsRenderer::GetDefaultRenderer() &c. are C++ *static* members, but the declarations
+// above carry a TSelf receiver, so every backend makes the caller supply a dummy renderer
+// object (the Julia port had to raw-call wxGraphicsRenderer_GetCairoRenderer(C_NULL)). These
+// receiverless companions return the borrowed singleton; never delete one.
+TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetDefault();
+TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetCairo();
+TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetGDIPlus();
+TClass(wxGraphicsRenderer) wxGraphicsRenderer_GetDirect2D();
 
 TClassDef(wxGridCellTextEnterEditor) TClass(wxGridCellTextEnterEditor)
     wxGridCellTextEnterEditor_Ctor();
+
+// wxHeaderColumn — the abstract per-column descriptor a header control hands out
+// (wx/headercol.h:54).  wxHeaderColumnSimple is the concrete implementation the sample
+// constructs; the accessors below let a port read any column through the base interface.
+//
+// There is no constructor and no destructor on purpose: the column is owned by the control
+// that appended it, so `Delete` must never be called on this handle.  wxWidgets keeps the
+// mutators on the derived wxSettableHeaderColumn (wx/headercol.h:167), and the setters a
+// port needs are already exported on wxHeaderColumnSimple.
+TClassDef(wxHeaderColumn) int wxHeaderColumn_GetAlignment(TSelf(wxHeaderColumn) pObject);
+int wxHeaderColumn_GetFlags(TSelf(wxHeaderColumn) pObject);
+int wxHeaderColumn_GetMinWidth(TSelf(wxHeaderColumn) pObject);
+TClass(wxString) wxHeaderColumn_GetTitle(TSelf(wxHeaderColumn) pObject);
+int wxHeaderColumn_GetWidth(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsHidden(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsReorderable(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsResizeable(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsShown(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsSortable(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsSortKey(TSelf(wxHeaderColumn) pObject);
+TBool wxHeaderColumn_IsSortOrderAscending(TSelf(wxHeaderColumn) pObject);
 
 TClassDef(wxHeaderColumnSimple) void* wxHeaderColumnSimple_Create(TClass(wxString) title, int width,
                                                                   int align, int flags);
@@ -644,6 +713,9 @@ void wxHeaderCtrl_MoveColumnInOrderArray(TSelf(wxHeaderCtrl) pObject, unsigned i
 void wxHeaderCtrl_ResetColumnsOrder(TSelf(wxHeaderCtrl) pObject);
 void wxHeaderCtrl_SetColumnCount(TSelf(wxHeaderCtrl) pObject, unsigned int count);
 void wxHeaderCtrl_UpdateColumn(TSelf(wxHeaderCtrl) pObject, unsigned int idx);
+// wxHeaderCtrlBase::GetColumn() is protected in wx 3.3 (wx/headerctrl.h:182) and has no
+// public accessor, so a port keeps its own wxHeaderColumnSimple objects and re-appends them
+// with DeleteAllColumns/AppendColumn (both bound) to read-modify-replace a column.
 
 TClassDefExtend(wxHeaderCtrlSimple, wxHeaderCtrl) void wxHeaderCtrlSimple_AppendColumn(
     TSelf(wxHeaderCtrlSimple) pObject, TClass(wxHeaderColumnSimple) col);
@@ -654,11 +726,20 @@ void wxHeaderCtrlSimple_HideColumn(TSelf(wxHeaderCtrlSimple) pObject, unsigned i
 void wxHeaderCtrlSimple_InsertColumn(TSelf(wxHeaderCtrlSimple) pObject,
                                      TClass(wxHeaderColumnSimple) col, unsigned int idx);
 void wxHeaderCtrlSimple_RemoveSortIndicator(TSelf(wxHeaderCtrlSimple) pObject);
+// wxHeaderCtrlSimple has no public AddColumn/SetColumn; SetColumn re-creates the slot at idx.
+void wxHeaderCtrlSimple_AddColumn(TSelf(wxHeaderCtrlSimple) pObject,
+                                  TClass(wxHeaderColumnSimple) col);
+void wxHeaderCtrlSimple_SetColumn(TSelf(wxHeaderCtrlSimple) pObject, unsigned int idx,
+                                  TClass(wxHeaderColumnSimple) col);
 void wxHeaderCtrlSimple_ShowColumn(TSelf(wxHeaderCtrlSimple) pObject, unsigned int idx, TBool show);
 void wxHeaderCtrlSimple_ShowSortIndicator(TSelf(wxHeaderCtrlSimple) pObject, unsigned int idx,
                                           TBool ascending);
 
-TClassDef(wxHScrolledWindow) TBool
+// wxHScrolledWindow derives from wxPanel plus wxVarHScrollHelper
+// (wx/vscroll.h:669-670).  wxVarHScrollHelper is a mixin, so the one base kwxgen
+// can record is wxPanel; the var-scroll members are therefore declared
+// explicitly on this block and are NOT inherited through the mixin.
+TClassDefExtend(wxHScrolledWindow, wxPanel) TBool
     wxHScrolledWindow_Create(TSelf(wxHScrolledWindow) pObject, TClass(wxWindow) parent, int id,
                              int x, int y, int width, int height, long style,
                              TClass(wxString) name);
@@ -672,6 +753,21 @@ TBool wxHScrolledWindow_ScrollColumnPages(TSelf(wxHScrolledWindow) pObject, int 
 TBool wxHScrolledWindow_ScrollColumns(TSelf(wxHScrolledWindow) pObject, int columns);
 TBool wxHScrolledWindow_ScrollToColumn(TSelf(wxHScrolledWindow) pObject, size_t column);
 void wxHScrolledWindow_SetColumnCount(TSelf(wxHScrolledWindow) pObject, size_t columnCount);
+
+// wx/vscroll.h:418 leaves OnGetColumnWidth() pure virtual: see the wxVScrolledWindow
+// note below; the callback must be installed before SetColumnCount().
+EXPORT TClass(wxHScrolledWindow)
+    wxHScrolledWindow_CreateWithHooks(void* pObject, TClass(wxWindow) parent, int id,
+                                      TRect(x, y, width, height), long style);
+EXPORT void wxHScrolledWindow_SetOnOnGetColumnWidth(TSelf(wxHScrolledWindow) pObject,
+                                                    void* pFunction);
+EXPORT void wxHScrolledWindow_SetOnOnGetColumnWidthWithData(TSelf(wxHScrolledWindow) pObject,
+                                                            void* pFunction, void* data);
+EXPORT void wxHScrolledWindow_SetOnGetColumnWidthResult(TSelf(wxHScrolledWindow) pObject,
+                                                        int result);
+EXPORT unsigned int wxHScrolledWindow_GetPendingColumn(TSelf(wxHScrolledWindow) pObject);
+size_t wxHScrolledWindow_GetVisibleBegin(TSelf(wxHScrolledWindow) pObject);
+size_t wxHScrolledWindow_GetVisibleEnd(TSelf(wxHScrolledWindow) pObject);
 
 TClassDef(wxHtmlWindow) TBool
     wxHtmlWindow_AppendToPage(TSelf(wxHtmlWindow) pObject, TClass(wxString) source);
@@ -700,7 +796,11 @@ void wxHtmlWindow_SetRelatedStatusBar(TSelf(wxHtmlWindow) pObject, int bar);
 void wxHtmlWindow_WriteCustomization(TSelf(wxHtmlWindow) pObject, TClass(wxConfigBase) cfg,
                                      TClass(wxString) path);
 
-TClassDef(wxHVScrolledWindow) TBool
+// wxHVScrolledWindow derives from wxPanel plus wxVarHVScrollHelper
+// (wx/vscroll.h:730-731).  wxVarHVScrollHelper is a mixin, so the one base
+// kwxgen can record is wxPanel; the var-scroll members are therefore declared
+// explicitly on this block and are NOT inherited through the mixin.
+TClassDefExtend(wxHVScrolledWindow, wxPanel) TBool
     wxHVScrolledWindow_Create(TSelf(wxHVScrolledWindow) pObject, TClass(wxWindow) parent, int id,
                               int x, int y, int width, int height, long style,
                               TClass(wxString) name);
@@ -710,6 +810,48 @@ void wxHVScrolledWindow_RefreshRowsColumns(TSelf(wxHVScrolledWindow) pObject, si
                                            size_t toRow, size_t fromCol, size_t toCol);
 TBool wxHVScrolledWindow_ScrollToRowColumn(TSelf(wxHVScrolledWindow) pObject, size_t row,
                                            size_t column);
+
+// Both size virtuals are pure (wx/vscroll.h:338, :418); this factory answers both.
+EXPORT TClass(wxHVScrolledWindow)
+    wxHVScrolledWindow_CreateWithHooks(void* pObject, TClass(wxWindow) parent, int id,
+                                       TRect(x, y, width, height), long style);
+EXPORT void wxHVScrolledWindow_SetOnOnGetRowHeight(TSelf(wxHVScrolledWindow) pObject,
+                                                   void* pFunction);
+EXPORT void wxHVScrolledWindow_SetOnOnGetRowHeightWithData(TSelf(wxHVScrolledWindow) pObject,
+                                                           void* pFunction, void* data);
+EXPORT void wxHVScrolledWindow_SetOnGetRowHeightResult(TSelf(wxHVScrolledWindow) pObject,
+                                                       int result);
+EXPORT unsigned int wxHVScrolledWindow_GetPendingRow(TSelf(wxHVScrolledWindow) pObject);
+EXPORT void wxHVScrolledWindow_SetOnOnGetColumnWidth(TSelf(wxHVScrolledWindow) pObject,
+                                                     void* pFunction);
+EXPORT void wxHVScrolledWindow_SetOnOnGetColumnWidthWithData(TSelf(wxHVScrolledWindow) pObject,
+                                                             void* pFunction, void* data);
+EXPORT void wxHVScrolledWindow_SetOnGetColumnWidthResult(TSelf(wxHVScrolledWindow) pObject,
+                                                         int result);
+EXPORT unsigned int wxHVScrolledWindow_GetPendingColumn(TSelf(wxHVScrolledWindow) pObject);
+
+// wxVarHVScrollHelper inherits wxVarVScrollHelper and wxVarHScrollHelper
+// non-virtually (wx/vscroll.h:451-452), so GetVisibleBegin, GetVisibleEnd,
+// IsVisible, RefreshAll, EnablePhysicalScrolling and EstimateTotalSize are
+// ambiguous here and are deliberately not declared.
+void wxHVScrolledWindow_SetRowColumnCount(TSelf(wxHVScrolledWindow) pObject, size_t rowCount,
+                                          size_t columnCount);
+void wxHVScrolledWindow_SetRowCount(TSelf(wxHVScrolledWindow) pObject, size_t rowCount);
+void wxHVScrolledWindow_SetColumnCount(TSelf(wxHVScrolledWindow) pObject, size_t columnCount);
+size_t wxHVScrolledWindow_GetRowCount(TSelf(wxHVScrolledWindow) pObject);
+size_t wxHVScrolledWindow_GetColumnCount(TSelf(wxHVScrolledWindow) pObject);
+size_t wxHVScrolledWindow_GetVisibleRowsBegin(TSelf(wxHVScrolledWindow) pObject);
+size_t wxHVScrolledWindow_GetVisibleRowsEnd(TSelf(wxHVScrolledWindow) pObject);
+size_t wxHVScrolledWindow_GetVisibleColumnsBegin(TSelf(wxHVScrolledWindow) pObject);
+size_t wxHVScrolledWindow_GetVisibleColumnsEnd(TSelf(wxHVScrolledWindow) pObject);
+TBool wxHVScrolledWindow_IsRowVisible(TSelf(wxHVScrolledWindow) pObject, size_t row);
+TBool wxHVScrolledWindow_IsColumnVisible(TSelf(wxHVScrolledWindow) pObject, size_t column);
+void wxHVScrolledWindow_RefreshRow(TSelf(wxHVScrolledWindow) pObject, size_t row);
+void wxHVScrolledWindow_RefreshColumn(TSelf(wxHVScrolledWindow) pObject, size_t column);
+TBool wxHVScrolledWindow_ScrollRows(TSelf(wxHVScrolledWindow) pObject, int rows);
+TBool wxHVScrolledWindow_ScrollColumns(TSelf(wxHVScrolledWindow) pObject, int columns);
+TBool wxHVScrolledWindow_ScrollToRow(TSelf(wxHVScrolledWindow) pObject, size_t row);
+TBool wxHVScrolledWindow_ScrollToColumn(TSelf(wxHVScrolledWindow) pObject, size_t column);
 
 TClassDefExtend(wxHyperlinkCtrl, wxControl) TClass(wxHyperlinkCtrl)
     wxHyperlinkCtrl_Create(TClass(wxWindow) parent, int id, TClass(wxString) label,
@@ -740,7 +882,8 @@ int wxInputSinkEvent_LastRead(TSelf(wxInputSinkEvent) pObject);
 
 TClassDef(wxInputStream) TBool wxInputStream_CanRead(TSelf(wxInputStream) pObject);
 
-TClassDef(wxIPaddress) TBool wxIPaddress_AnyAddress(TSelf(wxIPaddress) pObject);
+TClassDefExtend(wxIPaddress, wxSockAddress) TBool
+    wxIPaddress_AnyAddress(TSelf(wxIPaddress) pObject);
 TClass(wxString) wxIPaddress_Hostname(TSelf(wxIPaddress) pObject);
 TBool wxIPaddress_HostnameSet(TSelf(wxIPaddress) pObject, TClass(wxString) hostname);
 TClass(wxString) wxIPaddress_IPAddress(TSelf(wxIPaddress) pObject);
@@ -750,7 +893,7 @@ unsigned short wxIPaddress_Service(TSelf(wxIPaddress) pObject);
 TBool wxIPaddress_ServiceSet(TSelf(wxIPaddress) pObject, TClass(wxString) service);
 TBool wxIPaddress_ServiceSetPort(TSelf(wxIPaddress) pObject, unsigned short service);
 
-TClassDef(wxIPV4address) TClass(wxIPV4address) wxIPV4address_Create();
+TClassDefExtend(wxIPV4address, wxSockAddress) TClass(wxIPV4address) wxIPV4address_Create();
 void wxIPV4address_Delete(TSelf(wxIPV4address) pObject);
 
 TClassDef(wxListCtrl) void wxListCtrl_AssignImageList(TSelf(wxListCtrl) pObject,
@@ -764,7 +907,7 @@ TBool wxListCtrl_SortItems2(TSelf(wxListCtrl) pObject, TClass(wxClosure) closure
 TClassDef(wxListEvent) int wxListEvent_GetCacheFrom(TSelf(wxListEvent) pObject);
 int wxListEvent_GetCacheTo(TSelf(wxListEvent) pObject);
 
-TClassDef(wxMediaCtrl) TClass(wxMediaCtrl)
+TClassDefExtend(wxMediaCtrl, wxControl) TClass(wxMediaCtrl)
     wxMediaCtrl_Create(void* parent, int id, TClass(wxString) fileName, int x, int y, int width,
                        int height, long style, TClass(wxString) szBackend, TClass(wxString) name);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
@@ -841,6 +984,10 @@ TClassDef(wxObject) void wxObject_Delete(TSelf(wxObject) pObject);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 TBool wxObject_IsSameAs(TSelf(wxObject) pObject, TClass(wxObject) o);
 TClass(wxClassInfo) wxObject_GetClassInfo(TSelf(wxObject) pObject);
+// wxObject::UnShare() detaches a copy-on-write object from its shared reference data.  Every
+// wxObject-derived class inherits the declaration, so one export on the root covers them all
+// (the derived blocks do not repeat it).
+void wxObject_UnShare(TSelf(wxObject) pObject);
 TClass(wxClosure) wxObject_GetClientClosure(TSelf(wxObject) pObject);
 TBool wxObject_IsKindOf(TSelf(wxObject) pObject, TClass(wxClassInfo) classInfo);
 TBool wxObject_IsScrolledWindow(TSelf(wxObject) pObject);
@@ -859,23 +1006,30 @@ TClassDefExtend(wxOwnerDrawnComboBox,
                                                              TClass(wxString) item);
 int wxOwnerDrawnComboBox_AppendWithClientData(TSelf(wxOwnerDrawnComboBox) pObject,
                                               TClass(wxString) item, void* clientData);
+// Append with a wxClientData object; the combo takes ownership of it from then on.
+int wxOwnerDrawnComboBox_AppendWithClientObject(TSelf(wxOwnerDrawnComboBox) pObject,
+                                                TClass(wxString) item,
+                                                TClass(wxClientData) clientObject);
 void wxOwnerDrawnComboBox_Clear(TSelf(wxOwnerDrawnComboBox) pObject);
 void* wxOwnerDrawnComboBox_Create(TClass(wxWindow) parent, int id, TClass(wxString) value, int x,
                                   int y, int width, int height, long style);
 void* wxOwnerDrawnComboBox_CreateWithChoices(TClass(wxWindow) parent, int id,
                                              TClass(wxString) value, int x, int y, int width,
-                                             int height, int count, TClass(wxString) * choices,
-                                             long style);
+                                             int height, TArrayString(count, choices), long style);
 void wxOwnerDrawnComboBox_Delete(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
 int wxOwnerDrawnComboBox_FindString(TSelf(wxOwnerDrawnComboBox) pObject, TClass(wxString) str,
                                     TBool caseSensitive);
 TClass(wxClientData)
     wxOwnerDrawnComboBox_GetClientData(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
+// Borrowed object: the combo keeps ownership of the returned client data.
+TClass(wxClientData)
+    wxOwnerDrawnComboBox_GetClientObject(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
 unsigned int wxOwnerDrawnComboBox_GetCount(TSelf(wxOwnerDrawnComboBox) pObject);
 int wxOwnerDrawnComboBox_GetSelection(TSelf(wxOwnerDrawnComboBox) pObject);
 TClass(wxString)
     wxOwnerDrawnComboBox_GetString(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index);
 TClass(wxString) wxOwnerDrawnComboBox_GetStringSelection(TSelf(wxOwnerDrawnComboBox) pObject);
+TBool wxOwnerDrawnComboBox_HasClientObjectData(TSelf(wxOwnerDrawnComboBox) pObject);
 int wxOwnerDrawnComboBox_Insert(TSelf(wxOwnerDrawnComboBox) pObject, TClass(wxString) item,
                                 unsigned int pos);
 int wxOwnerDrawnComboBox_InsertWithClientData(TSelf(wxOwnerDrawnComboBox) pObject,
@@ -885,6 +1039,8 @@ TBool wxOwnerDrawnComboBox_IsListEmpty(TSelf(wxOwnerDrawnComboBox) pObject);
 TBool wxOwnerDrawnComboBox_IsTextEmpty(TSelf(wxOwnerDrawnComboBox) pObject);
 void wxOwnerDrawnComboBox_SetClientData(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index,
                                         void* data);
+void wxOwnerDrawnComboBox_SetClientObject(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index,
+                                          TClass(wxClientData) data);
 void wxOwnerDrawnComboBox_SetSelection(TSelf(wxOwnerDrawnComboBox) pObject, int index);
 void wxOwnerDrawnComboBox_SetString(TSelf(wxOwnerDrawnComboBox) pObject, unsigned int index,
                                     TClass(wxString) str);
@@ -928,6 +1084,10 @@ void wxPrintout_GetPPIPrinter(void* pObject, TPointOut(x, y));
 void wxPrintout_GetPPIScreen(void* pObject, TPointOut(x, y));
 TClass(wxString) wxPrintout_GetTitle(void* pObject);
 TBool wxPrintout_IsPreview(TSelf(wxPrintout) pObject);
+// ---- Phase 6 R5b: callable base implementation (plan section 6.2) ----
+// The sample overrides OnBeginDocument and calls wxPrintout::OnBeginDocument.
+// Qualified, so the kwxPrintout override (which also runs the callback) is bypassed.
+TBool wxPrintout_OnBeginDocument(TSelf(wxPrintout) pObject, int startPage, int endPage);
 void wxPrintout_SetDC(void* pObject, void* dc);
 void wxPrintout_SetPageSizeMM(void* pObject, int width, int height);
 void wxPrintout_SetPageSizePixels(void* pObject, int width, int height);
@@ -1063,7 +1223,8 @@ void wxSound_Stop(TSelf(wxSound) pObject);
 
 TClassDef(wxStreamBase) void wxStreamBase_Delete(TSelf(wxStreamBase) pObject);
 
-TClassDef(wxStyledTextCtrl) void wxStyledTextCtrl_AddRefDocument(void* pObject, void* docPointer);
+TClassDefExtend(wxStyledTextCtrl, wxControl) void wxStyledTextCtrl_AddRefDocument(void* pObject,
+                                                                                  void* docPointer);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 void wxStyledTextCtrl_AnnotationClearAll(TSelf(wxStyledTextCtrl) pObject);
 TClass(wxString) wxStyledTextCtrl_AnnotationGetText(TSelf(wxStyledTextCtrl) pObject, int line);
@@ -1444,7 +1605,7 @@ void wxStyledTextCtrl_WordPartRight(void* pObject);
 void wxStyledTextCtrl_WordPartRightExtend(void* pObject);
 int wxStyledTextCtrl_WordStartPosition(void* pObject, int pos, TBool onlyWordCharacters);
 
-TClassDef(wxStyledTextEvent) void* wxStyledTextEvent_Clone(void* pObject);
+TClassDefExtend(wxStyledTextEvent, wxCommandEvent) void* wxStyledTextEvent_Clone(void* pObject);
 TBool wxStyledTextEvent_GetAlt(void* pObject);
 TBool wxStyledTextEvent_GetControl(void* pObject);
 TBool wxStyledTextEvent_GetDragAllowMove(void* pObject);
@@ -1610,7 +1771,7 @@ int wxVideoMode_GetWidth(TSelf(wxVideoMode) pObject);
 TBool wxVideoMode_IsOk(TSelf(wxVideoMode) pObject);
 TBool wxVideoMode_Matches(TSelf(wxVideoMode) pObject, TClass(wxVideoMode) other);
 
-TClassDefExtend(wxVListBox, wxVScrolledWindow) void wxVListBox_Clear(TSelf(wxVListBox) pObject);
+TClassDefExtend(wxVListBox, wxVScrolledCanvas) void wxVListBox_Clear(TSelf(wxVListBox) pObject);
 TBool wxVListBox_Create(TSelf(wxVListBox) pObject, TClass(wxWindow) parent, int id, int x, int y,
                         int width, int height, long style, TClass(wxString) name);
 TBool wxVListBox_DeselectAll(TSelf(wxVListBox) pObject);
@@ -1653,6 +1814,22 @@ TBool wxVScrolledWindow_ScrollRowPages(TSelf(wxVScrolledWindow) pObject, int pag
 TBool wxVScrolledWindow_ScrollRows(TSelf(wxVScrolledWindow) pObject, int rows);
 TBool wxVScrolledWindow_ScrollToRow(TSelf(wxVScrolledWindow) pObject, size_t row);
 void wxVScrolledWindow_SetRowCount(TSelf(wxVScrolledWindow) pObject, size_t rowCount);
+
+// wx/vscroll.h:338 leaves OnGetRowHeight() pure virtual, so wxVScrolledWindow is
+// abstract and cannot be allocated.  CreateWithHooks returns a kwxVScrolledWindow
+// (include/kwx_helper_hooks.h) that answers it from the installed callback.
+// Install the callback BEFORE SetRowCount(); an unset hook answers 0.
+EXPORT TClass(wxVScrolledWindow)
+    wxVScrolledWindow_CreateWithHooks(void* pObject, TClass(wxWindow) parent, int id,
+                                      TRect(x, y, width, height), long style);
+EXPORT void wxVScrolledWindow_SetOnOnGetRowHeight(TSelf(wxVScrolledWindow) pObject,
+                                                  void* pFunction);
+EXPORT void wxVScrolledWindow_SetOnOnGetRowHeightWithData(TSelf(wxVScrolledWindow) pObject,
+                                                          void* pFunction, void* data);
+EXPORT void wxVScrolledWindow_SetOnGetRowHeightResult(TSelf(wxVScrolledWindow) pObject, int result);
+EXPORT unsigned int wxVScrolledWindow_GetPendingRow(TSelf(wxVScrolledWindow) pObject);
+size_t wxVScrolledWindow_GetVisibleBegin(TSelf(wxVScrolledWindow) pObject);
+size_t wxVScrolledWindow_GetVisibleEnd(TSelf(wxVScrolledWindow) pObject);
 
 TClassDef(wxWindow) TClassOwned(wxPoint)
     wxWindow_ConvertDialogToPixelsEx(TSelf(wxWindow) pObject, int x, int y);
@@ -1737,3 +1914,45 @@ TClass(wxString) wxGetTextFromUserEx(TString message, TString caption, TString d
 int wxIsDefined(TString name);
 int wxVersionNumber();
 TClass(wxString) wxVersionString();
+
+// ---------------------------------------------------------------------------
+// R7 model hierarchy corrections
+// ---------------------------------------------------------------------------
+// Seven classes exist in the model only as hierarchy links: no member is wrapped on them, but
+// the derived class's inherited declarations are measured against the chain, so the link has
+// to name the real base. A template base is never declared (see the wxTreeCtrlBase and
+// wxVListBox notes in the R7 report); the non-template base is linked instead.
+//
+// wxPageSetupDialogBase : public wxDialog          (wx/printdlg.h:76)
+// wxAppTraitsBase                                  (wx/apptrait.h:38)
+// wxGUIAppTraitsBase : public wxAppTraits          (wx/apptrait.h:254)
+// wxAuiDockCoords                                  (wx/aui/framemanager.h:158)
+// wxDynamicObject : public wxObject                 (wx/xti2.h:24)
+// wxVScrolledCanvas : public wxVScrolled<wxWindow>  (wx/vscroll.h:638)
+//
+// The next block re-states the parent of a class whose block is emitted by surface-gen
+// (`include/gen/kwx_gen_classes.h`). This header is parsed after the generated one, so the
+// final declaration wins.
+//
+// wxTreeCtrlBase : public wxSystemThemedControl<wxControl>, public wxWithImages
+//                                                  (wx/treectrl.h:35-36)
+//   wxSystemThemedControl<C> : public C, public wxSystemThemedControlBase
+//                                                  (wx/systhemectrl.h:63-65)
+//   A template is never declared, so the link names the non-template companion
+//   class wxSystemThemedControlBase; the C base is the mixin's template argument and
+//   is left to BuildMixinMap.
+TClassDefExtend(wxPageSetupDialogBase, wxDialog)
+
+    TClassDef(wxAppTraitsBase)
+
+        TClassDefExtend(wxGUIAppTraitsBase, wxAppTraits)
+
+            TClassDef(wxAuiDockCoords)
+
+                TClassDef(wxSystemThemedControlBase)
+
+                    TClassDefExtend(wxVScrolledCanvas, wxWindow)
+
+                        TClassDefExtend(wxTreeCtrlBase, wxSystemThemedControlBase)
+
+                            TClassDefExtend(wxDynamicObject, wxObject)

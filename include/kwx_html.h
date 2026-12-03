@@ -7,6 +7,11 @@
 
 TClassDefExtend(wxHtmlWindow,
                 wxScrolledWindow) void* wxHtmlWindow_GetParser(TSelf(wxHtmlWindow) pObject);
+// Registers a tag handler with this window's parser; call it BEFORE LoadPage/LoadFile.
+// The parser takes ownership (wxHtmlParser::AddTagHandler stores the handler in a
+// unique_ptr and calls its GetSupportedTags()), so the handler must not be deleted
+// afterwards. kwxHtmlTagHandler_SetSupportedTags must already have been called.
+void wxHtmlWindow_AddTagHandler(TSelf(wxHtmlWindow) pObject, void* handler);
 TBool wxHtmlWindow_LoadFile(TSelf(wxHtmlWindow) pObject, TClass(wxFileName) filename);
 void wxHtmlWindow_SelectAll(TSelf(wxHtmlWindow) pObject);
 void wxHtmlWindow_SelectLine(TSelf(wxHtmlWindow) pObject, TPoint(x, y));
@@ -163,3 +168,68 @@ void wxHTMLDataObject_Delete(TSelf(wxHTMLDataObject) pObject);
 TClass(wxString) wxHTMLDataObject_GetHTML(TSelf(wxHTMLDataObject) pObject);
 void wxHTMLDataObject_SetHTML(TSelf(wxHTMLDataObject) pObject, TClass(wxString) html);
 size_t wxHTMLDataObject_GetLength(TSelf(wxHTMLDataObject) pObject);
+
+// ---------------------------------------------------------------------------
+// Embedded controls in an HTML page (wxSamples/src/html/widget): a scripted tag
+// handler inserts a real wxWindow into the page's flow as a wxHtmlWidgetCell.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxHtmlWidgetCell, wxHtmlCell)
+    // The cell OWNS the window: ~wxHtmlWidgetCell() calls m_Wnd->Destroy(), so the
+    // control handed to it must never be deleted separately. width is the floating
+    // width in percent of the parent container's width (0 = fixed size).
+    TClass(wxHtmlWidgetCell) wxHtmlWidgetCell_Create(TClass(wxWindow) wnd, int width);
+void wxHtmlWidgetCell_Delete(TSelf(wxHtmlWidgetCell) pObject);
+
+TClassDefExtend(wxHtmlTag, wxObject) TClassOwned(wxString)
+    wxHtmlTag_GetName(TSelf(wxHtmlTag) pObject);
+// Non-format accessor for the C++ sample's ScanParam("X", "%i", &ax): the format
+// string makes ScanParam unusable from a binding. Returns false (and leaves *value
+// untouched) when the parameter is missing or unparsable.
+TBool wxHtmlTag_GetParamAsInt(TSelf(wxHtmlTag) pObject, TClass(wxString) par, TIntOut value);
+
+TClassDefExtend(wxHtmlWinParser, wxHtmlParser)
+    // GetWindowInterface()->GetHTMLWindow() is the only route from a tag handler back
+    // to the window it renders into; the two hops are one need. Borrowed.
+    TClass(wxWindow) wxHtmlWinParser_GetHTMLWindow(TSelf(wxHtmlWinParser) pObject);
+
+// ---------------------------------------------------------------------------
+// W3 html family (round 6) — the remaining public members of the html classes.
+// The wxHtmlWindowInterface half of wxHtmlWindow is the parser's route to the
+// window (status text, page title, background colour), and the wxVListBox
+// scroll-helper accessors are what a port needs to drive a wxHtmlListBox.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxHtmlWindow, wxScrolledWindow) TClass(wxWindow)
+    wxHtmlWindow_GetHTMLWindow(TSelf(wxHtmlWindow) pObject);
+TClassOwned(wxColour) wxHtmlWindow_GetHTMLBackgroundColour(TSelf(wxHtmlWindow) pObject);
+void wxHtmlWindow_SetHTMLStatusText(TSelf(wxHtmlWindow) pObject, TClass(wxString) text);
+void wxHtmlWindow_SetHTMLWindowTitle(TSelf(wxHtmlWindow) pObject, TClass(wxString) title);
+
+TClassDefExtend(wxHtmlListBox,
+                wxVListBox) int wxHtmlListBox_CalcScrolledPosition(TSelf(wxHtmlListBox) pObject,
+                                                                   int coord);
+int wxHtmlListBox_CalcUnscrolledPosition(TSelf(wxHtmlListBox) pObject, int coord);
+void wxHtmlListBox_DisableKeyboardScrolling(TSelf(wxHtmlListBox) pObject);
+void wxHtmlListBox_EnablePhysicalScrolling(TSelf(wxHtmlListBox) pObject, TBool scrolling);
+int wxHtmlListBox_GetCurrent(TSelf(wxHtmlListBox) pObject);
+void wxHtmlListBox_SetCurrent(TSelf(wxHtmlListBox) pObject, int current);
+TClassOwned(wxPoint) wxHtmlListBox_GetMargins(TSelf(wxHtmlListBox) pObject);
+TClass(wxWindow) wxHtmlListBox_GetTargetWindow(TSelf(wxHtmlListBox) pObject);
+// IsVisible(size_t) is the scroll helper's per-unit query; wxHtmlListBox also
+// inherits wxWindow::IsVisible() with no argument, so the export is the only
+// place a binding sees the arity difference.
+TBool wxHtmlListBox_IsVisible(TSelf(wxHtmlListBox) pObject, size_t unit);
+void wxHtmlListBox_RefreshSelected(TSelf(wxHtmlListBox) pObject);
+void wxHtmlListBox_RemoveScrollbar(TSelf(wxHtmlListBox) pObject);
+
+TClassDefExtend(wxHtmlHelpController, wxHelpControllerBase) TClass(wxWindow)
+    wxHtmlHelpController_FindTopLevelWindow(TSelf(wxHtmlHelpController) pObject);
+TClass(wxWindow) wxHtmlHelpController_GetParentWindow(TSelf(wxHtmlHelpController) pObject);
+// wxHtmlHelpDialog is not a modelled class; the pointer is opaque and borrowed.
+void* wxHtmlHelpController_GetDialog(TSelf(wxHtmlHelpController) pObject);
+TClass(wxHtmlHelpData) wxHtmlHelpController_GetHelpData(TSelf(wxHtmlHelpController) pObject);
+TClass(wxHtmlHelpWindow) wxHtmlHelpController_GetHelpWindow(TSelf(wxHtmlHelpController) pObject);
+void wxHtmlHelpController_MakeModalIfNeeded(TSelf(wxHtmlHelpController) pObject);
+
+TClassDefExtend(wxHtmlWidgetCell, wxHtmlCell) TBool
+    wxHtmlWidgetCell_AdjustPagebreak(TSelf(wxHtmlWidgetCell) pObject, TIntInOut pagebreak,
+                                     int pageHeight);

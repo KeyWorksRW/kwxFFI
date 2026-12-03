@@ -152,7 +152,8 @@ extern "C"
     EXPORT wxCalendarCtrl* wxCalendarCtrl_Create(wxWindow* parent, int id, wxDateTime* date, int x,
                                                  int y, int width, int height, int style)
     {
-        return new wxCalendarCtrl(parent, id, *date, wxPoint(x, y), wxSize(width, height), style);
+        return new wxCalendarCtrl(parent, id, date ? *date : wxDefaultDateTime, wxPoint(x, y),
+                                  wxSize(width, height), style);
     }
 
     EXPORT void wxCalendarCtrl_SetDate(wxCalendarCtrl* self, wxDateTime* date)
@@ -282,8 +283,8 @@ extern "C"
                                                                wxDateTime* date, int x, int y,
                                                                int width, int height, int style)
     {
-        return new wxGenericCalendarCtrl(parent, id, *date, wxPoint(x, y), wxSize(width, height),
-                                         style);
+        return new wxGenericCalendarCtrl(parent, id, date ? *date : wxDefaultDateTime,
+                                         wxPoint(x, y), wxSize(width, height), style);
     }
 
     EXPORT void wxGenericCalendarCtrl_EnableYearChange(wxGenericCalendarCtrl* self, bool enable)

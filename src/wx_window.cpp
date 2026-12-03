@@ -502,6 +502,15 @@ extern "C"
         self->GetTextExtent(*string, x, y, descent, externalLeading, theFont);
     }
 
+    EXPORT wxSize* wxWindow_GetTextExtentSize(wxWindow* self, wxString* string, wxFont* theFont)
+    {
+        int width = 0, height = 0;
+        self->GetTextExtent(*string, &width, &height, nullptr, nullptr, theFont);
+        wxSize* result = new wxSize();
+        *result = wxSize(width, height);
+        return result;
+    }
+
     EXPORT wxPoint* wxWindow_ScreenToClient(wxWindow* self, int x, int y)
     {
         const wxPoint pos(x, y);
@@ -1418,6 +1427,16 @@ extern "C"
     EXPORT int wxWindow_IsTransparentBackgroundSupported(void* pObject, void* reason)
     {
         return ((wxWindow*) pObject)->IsTransparentBackgroundSupported((wxString*) reason);
+    }
+
+    EXPORT char* wxWindow_GetTransparentBackgroundReason(void* pObject)
+    {
+        // The reason is only filled when the answer is false, and the query has no side
+        // effect, so repeating it here is safe; the boolean itself is reported by
+        // wxWindow_IsTransparentBackgroundSupported().
+        wxString reason;
+        ((wxWindow*) pObject)->IsTransparentBackgroundSupported(&reason);
+        return ::wxStrdup(reason.utf8_str());
     }
 
     EXPORT void wxWindow_PostSizeEvent(void* pObject)

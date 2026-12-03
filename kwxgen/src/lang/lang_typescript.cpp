@@ -4,7 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
-// CR: [11-12-2026]
+// CR: [11-27-2026]
 
 // Generated file structure:
 //   kwx_ffi_gen.ts          — dlopen with every C symbol (classes + free functions +
@@ -37,6 +37,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -253,6 +254,15 @@ struct ConstTableEntry
 // keys are included in full, and constants are restricted to non-pointer return types.
 [[nodiscard]] static std::vector<ConstTableEntry> BuildIntConstantTable(const ParsedFFI& ffi)
 {
+    // GenerateConstants and GenerateConstantsTableC both need the table; cache it for the
+    // current model so the build (and its diagnostics) runs once per generate.
+    static const ParsedFFI* cached_ffi = nullptr;
+    static std::vector<ConstTableEntry> cached_entries;
+    if (cached_ffi == &ffi)
+    {
+        return cached_entries;
+    }
+
     std::vector<ConstTableEntry> entries;
 
     std::vector<EventDecl> sorted_events = ffi.events;
@@ -295,13 +305,30 @@ struct ConstTableEntry
         }
         if (!IsIntegerConstType(cnst.return_type))
         {
-            std::println(stderr, "  Warning: constant {} has unsupported return type {} — omitted",
-                         cnst.constant_name, cnst.return_type);
+            ReportDiagnostic(DiagnosticSeverity::warning, "constant " + cnst.constant_name +
+                                                              " has unsupported return type " +
+                                                              cnst.return_type + " — omitted");
+            continue;
+        }
+        // The table is read back through new Int32Array(...), so a value outside int32 would
+        // wrap on store.  Drop it rather than export a truncated number.
+        static constexpr long long INT_TABLE_MIN = -2147483647LL - 1;
+        static constexpr long long INT_TABLE_MAX = 2147483647LL;
+        const std::unordered_map<std::string, long long>::const_iterator const_value =
+            ffi.constant_values.find(cnst.constant_name);
+        if (const_value != ffi.constant_values.end() &&
+            (const_value->second < INT_TABLE_MIN || const_value->second > INT_TABLE_MAX))
+        {
+            ReportDiagnostic(DiagnosticSeverity::warning, "constant " + cnst.constant_name +
+                                                              " value is outside the int32 range "
+                                                              "— omitted");
             continue;
         }
         entries.push_back({ cnst.constant_name, cnst.export_name, cnst.return_type });
     }
 
+    cached_ffi = &ffi;
+    cached_entries = entries;
     return entries;
 }
 
@@ -385,7 +412,10 @@ struct WrapParam
     const std::vector<TsFFIParam> ffi_params = ExpandParamToTsFFI(param);
     for (const auto& fpar: ffi_params)
     {
-        result.push_back({ fpar.name, TsRuntimeType(fpar.native_type), fpar.name, false });
+        // A parameter named after a reserved word (`arguments` in wxTaskBarJumpListItem's
+        // SetArguments) is a syntax error in a class body, which is always strict mode.
+        const std::string escaped_name = TsEscapeName(fpar.name.empty() ? "value" : fpar.name);
+        result.push_back({ escaped_name, TsRuntimeType(fpar.native_type), escaped_name, false });
     }
     return result;
 }
@@ -442,6 +472,12 @@ static std::set<std::pair<std::string, std::string>> s_registry_return_sites;
 // EmitClassFile() and consumed when that file's import block is written.
 static std::set<std::string> s_registry_return_types;
 static bool s_uses_class_registry = false;
+
+// Per-file: wrapped classes named by a *re-emitted inherited* overload.  A class that
+// re-declares an inherited member under a different C signature repeats the ancestor's
+// signatures as overrides, and those declarations name the ancestor's return type.  No
+// declaration of the class's own names it, so the import block has to learn it from here.
+static std::set<std::string> s_inherited_return_types;
 
 [[nodiscard]] static bool IsDeniedWrappedReturn(const std::string& owner,
                                                 const std::string& returned)
@@ -550,8 +586,25 @@ static void EmitWrapReturn(std::ostream& output, const FunctionDecl& func,
     {
         output << indent << "const rawPtr = " << call_expr << ";\n";
         output << indent << "if (rawPtr === null) return null;\n";
+        // A TClassRef factory hands back a borrowed pointer (this file's raw Pointer contract
+        // for TSelf/TClassRef), so the wrapper must not free it in Delete().
         output << indent << "return new "
-               << EffectiveFactoryClass(func, class_name, wrapped_classes) << "(rawPtr);\n";
+               << EffectiveFactoryClass(func, class_name, wrapped_classes) << "(rawPtr"
+               << (func.return_macro == "TClassRef" ? ", true" : "") << ");\n";
+        return;
+    }
+
+    // TString-family returns keep the raw Pointer contract; the trailing marker records
+    // whether the buffer is caller-owned (free with wxCFree) or borrowed (do not free).
+    if (func.return_type == "TString" || func.return_type == "TStringOut" ||
+        func.return_type == "TStringVoid")
+    {
+        output << indent << "return " << call_expr << ";  // "
+               << (IsBorrowedCStringReturn(func) ?
+                       "borrowed buffer: valid only for this call; do not free" :
+                       (IsBareCStringReturn(func) ? "caller-owned buffer: free with wxCFree" :
+                                                    "wxString-backed buffer: do not free"))
+               << "\n";
         return;
     }
 
@@ -887,10 +940,9 @@ static void ComputeDeniedWrappedReturns(const ParsedFFI& ffi)
         {
             if (TsEdgesReach(edges, parent_name, entry.first))
             {
-                std::println(stderr,
-                             "  Error: TypeScript module cycle through {} extends {} — the "
-                             "generated corpus will not load",
-                             entry.first, parent_name);
+                ReportDiagnostic(DiagnosticSeverity::error,
+                                 "TypeScript module cycle through " + entry.first + " extends " +
+                                     parent_name + " — the generated corpus will not load");
             }
         }
     }
@@ -1260,7 +1312,14 @@ struct MemberNameResolution
     AncestorMemberInfo info;
     // Map the return exactly as the owning method does: an inherited stub whose annotation
     // disagrees with the base class breaks TypeScript's override compatibility (TS2416).
+    // This is a signature probe, not an emission site: WrapReturnType records per-file import
+    // needs as a side effect, so restore them afterwards or a probe for an ancestor (or a
+    // descriptor) would add imports this file never uses (TS6133).
+    const std::set<std::string> saved_registry_types = s_registry_return_types;
+    const bool saved_uses_registry = s_uses_class_registry;
     info.return_type = WrapReturnType(func, owner, wrapped_classes);
+    s_registry_return_types = saved_registry_types;
+    s_uses_class_registry = saved_uses_registry;
 
     const bool pseudo_self = IsPseudoSelf(func);
     for (size_t pidx = 0; pidx < func.params.size(); ++pidx)
@@ -1485,8 +1544,8 @@ static void WriteRenameReport()
     std::ofstream report(s_rename_report_path, std::ios::binary | std::ios::trunc);
     if (!report.is_open())
     {
-        std::println(stderr, "  Warning: could not write rename report to {}",
-                     s_rename_report_path);
+        ReportDiagnostic(DiagnosticSeverity::warning,
+                         "could not write rename report to " + s_rename_report_path);
         return;
     }
     report << "{\n  \"count\": " << s_rename_records.size() << ",\n  \"renames\": [\n";
@@ -1904,6 +1963,21 @@ static void EmitOverloadSet(std::ostream& output, const std::string& declared_na
     // must stay visible under the same name.
     for (const auto& overload: overloads)
     {
+        // An inherited declaration's return type has to be imported by the caller's import
+        // block: the class has no declaration of its own that names it.
+        {
+            const std::string& returned = overload.return_type;
+            static constexpr std::string_view NULLABLE_SUFFIX = " | null";
+            std::string core = returned;
+            if (core.ends_with(NULLABLE_SUFFIX))
+            {
+                core.resize(core.size() - NULLABLE_SUFFIX.size());
+            }
+            if (wrapped_classes.contains(core))
+            {
+                s_inherited_return_types.insert(std::move(core));
+            }
+        }
         output << "  override " << resolution.name << "(";
         bool first = true;
         for (const auto& wpar: overload.params)
@@ -2036,7 +2110,8 @@ static void EmitOverloadSet(std::ostream& output, const std::string& declared_na
         }
         else if (is_last)
         {
-            output << "    else {\n";
+            output << "    else if ("
+                   << BuildDispatchCondition(overload_index, overloads, impl_names) << ") {\n";
         }
         else
         {
@@ -2047,6 +2122,9 @@ static void EmitOverloadSet(std::ostream& output, const std::string& declared_na
                          impl_names, impl_types, impl_optional, method_owner, wrapped_classes);
         output << "    }\n";
     }
+    output << "    else {\n";
+    output << "      throw new TypeError(\"No matching overload for " << declared_name << "\");\n";
+    output << "    }\n";
     output << "  }\n\n";
 }
 
@@ -2057,7 +2135,9 @@ static void EmitOverloadSet(std::ostream& output, const std::string& declared_na
 static std::string EmitInstanceMethod(std::ostream& output, const AncestorMembers& ancestors,
                                       const std::string& method_owner, const FunctionDecl& func,
                                       const std::set<std::string>& taken,
-                                      const std::unordered_set<std::string>& wrapped_classes)
+                                      const std::unordered_set<std::string>& wrapped_classes,
+                                      SurfaceRecorder* recorder = nullptr,
+                                      const std::string& emitted_class = {})
 {
     const bool pseudo_self = IsPseudoSelf(func);
     const std::string original_name = TsMethodName(method_owner, func);
@@ -2112,6 +2192,15 @@ static std::string EmitInstanceMethod(std::ostream& output, const AncestorMember
     overloads.push_back(std::move(own_overload));
     for (const auto& inherited: resolution.inherited_overloads)
     {
+        // A re-emitted inherited overload names the ancestor's return class, which no
+        // declaration of this class names.  Record it explicitly: WrapReturnType ran during
+        // ancestor evaluation with the per-file import globals saved and restored, so its
+        // side effect is intentionally discarded there.
+        if (inherited.return_type.ends_with(" | null"))
+        {
+            s_inherited_return_types.insert(
+                inherited.return_type.substr(0, inherited.return_type.size() - 7));
+        }
         EmittedOverload inherited_overload;
         inherited_overload.params = inherited.params;
         inherited_overload.return_type = inherited.return_type;
@@ -2128,6 +2217,33 @@ static std::string EmitInstanceMethod(std::ostream& output, const AncestorMember
     {
         EmitOverloadSet(output, original_name, resolution, overloads, method_owner,
                         wrapped_classes);
+    }
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod record;
+        record.name = resolution.name;
+        if (func.method_name != resolution.name)
+        {
+            record.cpp = func.method_name;
+        }
+        for (const WrapParam& wpar: overloads[0].params)
+        {
+            record.params.push_back(wpar.name + ": " + wpar.ts_type);
+        }
+        record.ret = overloads[0].return_type;
+        record.anchor = resolution.name + "(";
+        record.owned = func.returns_owned;
+        if (record.ret.find("| null") != std::string::npos)
+        {
+            record.failure = "nil";
+        }
+        if (!emitted_class.empty() && method_owner != emitted_class)
+        {
+            record.from = method_owner;
+        }
+        recorder->AddMethod(emitted_class.empty() ? method_owner : emitted_class,
+                            std::move(record));
     }
     return resolution.name;
 }
@@ -2174,47 +2290,48 @@ void TypeScriptEmitter::GenerateInto(const ParsedFFI& ffi, const fs::path& out_d
     // consult the deny set, and they have to agree.
     ComputeDeniedWrappedReturns(ffi);
 
-    std::error_code dir_error;
-    fs::create_directories(out_dir, dir_error);
-    if (dir_error)
+    if (!EnsureDirectory(out_dir))
     {
         return;
     }
 
     GenerateFfi(ffi, out_dir);
-    GenerateConstants(ffi, out_dir);
+    GenerateConstants(ffi, out_dir, nullptr);
     GenerateConstantsTableC(ffi, out_dir);
-    GenerateHelpers(ffi, out_dir);
-    GenerateFreeFunctions(ffi, out_dir);
+    GenerateHelpers(ffi, out_dir, nullptr);
+    GenerateFreeFunctions(ffi, out_dir, nullptr);
     GenerateClassRegistry(out_dir);
-    GenerateClassFiles(ffi, out_dir);
+    GenerateClassFiles(ffi, out_dir, nullptr);
     GenerateIndex(ffi, out_dir);
 }
 
 void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
 {
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
     s_rename_records.clear();
     // Must run before any class file is emitted: the return-type and return-body emitters
     // both consult the deny set, and they have to agree.
     ComputeDeniedWrappedReturns(ffi);
 
-    std::error_code dir_error;
-    fs::create_directories(out_dir, dir_error);
-    if (dir_error)
+    if (!EnsureDirectory(out_dir))
     {
-        std::println(stderr, "Error: cannot create output directory {}: {}", out_dir.string(),
-                     dir_error.message());
         return;
     }
 
     GenerateFfi(ffi, out_dir);
-    GenerateConstants(ffi, out_dir);
+    GenerateConstants(ffi, out_dir, surface_recorder());
     GenerateConstantsTableC(ffi, out_dir);
-    GenerateHelpers(ffi, out_dir);
-    GenerateFreeFunctions(ffi, out_dir);
+    GenerateHelpers(ffi, out_dir, surface_recorder());
+    GenerateFreeFunctions(ffi, out_dir, surface_recorder());
     GenerateClassRegistry(out_dir);
-    GenerateClassFiles(ffi, out_dir);
+    GenerateClassFiles(ffi, out_dir, surface_recorder());
     GenerateIndex(ffi, out_dir);
+
+    if (surface_recorder() != nullptr)
+    {
+        RecordSurfaceAppLayer();
+    }
 
     std::ranges::sort(s_rename_records,
                       [](const RenameRecord& lhs, const RenameRecord& rhs)
@@ -2243,6 +2360,313 @@ void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
     std::println(stderr, "TypeScript: generated TypeScript FFI bindings in {}", out_dir.string());
 }
 
+// -------------------------------------------------------------------------
+// App output — independently selectable from the API tree
+// -------------------------------------------------------------------------
+
+void TypeScriptEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
+                                    const fs::path& app_dir)
+{
+    ResetDiagnostics();
+    const DiagnosticSinkScope sink_scope(*this);
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
+
+    GenerateAppFile(app_dir);
+
+    std::println(stderr, "TypeScript app: checked kwxApp.ts in {}", app_dir.string());
+}
+
+// -------------------------------------------------------------------------
+// kwxApp.ts — the runtime's application lifecycle layer
+// -------------------------------------------------------------------------
+
+// The one declaration prefix both hand-written modules use; CheckLayerTable extracts each
+// candidate declaration by dropping this prefix from the trimmed line.
+static constexpr std::array<std::string_view, 1> kLayerPrefixes = { "export function " };
+
+// kwxApp is the runtime's app layer rather than generated API: its dlopen("kwxFFI", {...})
+// symbol table names the hand-written kwxApp_* C entry points that are linked into the
+// runtime library itself, so that table is deliberately part of the emitted text.  The body
+// below is byte-identical to the formerly hand-maintained src/kwxApp.ts after the
+// generation banner, so the two can be diffed directly.
+static constexpr std::string_view kTypeScriptAppRuntime =
+    R"TS(// kwxApp TypeScript FFI bindings — hand-written application lifecycle layer.
+//
+// kwxApp is NOT part of the standard kwxFFI headers — it's the application bridge that
+// kwxFFI emits with `generate-app --lang cpp` (include/kwxapp_host.h) and links into the
+// same library.
+//
+// The symbol names below live in the same statically linked surface as the
+// generated corpus, so dlopen() treats the library name as informational.
+
+import { dlopen, pointerOf, readCString, Pointer } from "kwx/platform";
+
+const appLib = dlopen("kwxFFI", {
+  // --- Application Lifecycle ---
+  kwxApp_Initialize:       { parameters: ["i32", "pointer"], result: "i32" },
+  kwxApp_MainLoop:         { parameters: [], result: "i32" },
+  kwxApp_ExitMainLoop:     { parameters: [], result: "void" },
+  kwxApp_Shutdown:         { parameters: [], result: "void" },
+  kwxApp_IsTerminating:    { parameters: [], result: "i32" },
+
+  // --- Application Properties ---
+  kwxApp_GetAppName:       { parameters: [], result: "pointer" },
+  kwxApp_SetAppName:       { parameters: ["pointer"], result: "void" },
+  kwxApp_GetVendorName:    { parameters: [], result: "pointer" },
+  kwxApp_SetVendorName:    { parameters: ["pointer"], result: "void" },
+  kwxApp_GetTopWindow:     { parameters: [], result: "pointer" },
+  kwxApp_SetTopWindow:     { parameters: ["pointer"], result: "void" },
+  kwxApp_SetExitOnFrameDelete: { parameters: ["i32"], result: "void" },
+  kwxApp_GetExitOnFrameDelete: { parameters: [], result: "i32" },
+
+  // --- System Information ---
+  kwxApp_GetDisplaySize:   { parameters: ["pointer", "pointer"], result: "void" },
+  kwxApp_GetMousePosition: { parameters: ["pointer", "pointer"], result: "void" },
+  kwxApp_GetOsVersion:     { parameters: ["pointer", "pointer"], result: "i32" },
+  kwxApp_GetOsDescription: { parameters: [], result: "pointer" },
+  kwxApp_GetUserId:        { parameters: [], result: "pointer" },
+  kwxApp_GetUserName:      { parameters: [], result: "pointer" },
+
+  // --- Event Processing ---
+  kwxApp_Pending:          { parameters: [], result: "i32" },
+  kwxApp_Dispatch:         { parameters: [], result: "void" },
+  kwxApp_Yield:            { parameters: [], result: "i32" },
+  kwxApp_SafeYield:        { parameters: ["pointer"], result: "i32" },
+
+  // --- Idle Timer ---
+  kwxApp_SetIdleCallback:  { parameters: ["i32", "pointer", "pointer"], result: "void" },
+  kwxApp_GetIdleInterval:  { parameters: [], result: "i32" },
+
+  // --- Utilities ---
+  kwxApp_InitAllImageHandlers: { parameters: [], result: "void" },
+  kwxApp_EnableTooltips:   { parameters: ["i32"], result: "void" },
+  kwxApp_SetTooltipDelay:  { parameters: ["i32"], result: "void" },
+  kwxApp_Bell:             { parameters: [], result: "void" },
+  kwxApp_Sleep:            { parameters: ["i32"], result: "void" },
+  kwxApp_MilliSleep:       { parameters: ["i32"], result: "void" },
+  kwxApp_FindWindowById:   { parameters: ["i32", "pointer"], result: "pointer" },
+  kwxApp_FindWindowByLabel:{ parameters: ["pointer", "pointer"], result: "pointer" },
+  kwxApp_FindWindowByName: { parameters: ["pointer", "pointer"], result: "pointer" },
+  kwxApp_FreeString:       { parameters: ["pointer"], result: "void" },
+} as const);
+
+const $ = appLib.symbols;
+
+// --- Public API ---
+
+/** Initialize wxWidgets. Call once before any other wx functions. */
+export function initialize(argc = 0, argv: Pointer = null): boolean {
+  return $.kwxApp_Initialize(argc, argv) !== 0;
+}
+
+/** Run the main event loop. Blocks until the application exits. */
+export function run(): number {
+  return $.kwxApp_MainLoop();
+}
+
+/** Exit the main event loop. Call from an event handler to quit. */
+export function exitMainLoop(): void {
+  $.kwxApp_ExitMainLoop();
+}
+
+/** Shutdown wxWidgets and clean up. Optional — called automatically on exit. */
+export function shutdown(): void {
+  $.kwxApp_Shutdown();
+}
+
+/** Returns true if the application is terminating. */
+export function isTerminating(): boolean {
+  return $.kwxApp_IsTerminating() !== 0;
+}
+
+// --- Application Properties ---
+
+export function getAppName(): string {
+  const ptr = $.kwxApp_GetAppName();
+  return ptr ? readCString(ptr) : "";
+}
+
+// The native kwxApp_SetAppName must copy the name into wxApp state; the TextEncoder
+// buffer is valid only for the duration of this call.
+export function setAppName(name: string): void {
+  const buf = new TextEncoder().encode(name + "\0");
+  $.kwxApp_SetAppName(pointerOf(buf));
+}
+
+export function getVendorName(): string {
+  const ptr = $.kwxApp_GetVendorName();
+  return ptr ? readCString(ptr) : "";
+}
+
+// The native kwxApp_SetVendorName must copy the name into wxApp state; the TextEncoder
+// buffer is valid only for the duration of this call.
+export function setVendorName(name: string): void {
+  const buf = new TextEncoder().encode(name + "\0");
+  $.kwxApp_SetVendorName(pointerOf(buf));
+}
+
+export function getTopWindow(): Pointer {
+  return $.kwxApp_GetTopWindow();
+}
+
+export function setTopWindow(window: Pointer): void {
+  $.kwxApp_SetTopWindow(window);
+}
+
+export function setExitOnFrameDelete(flag: boolean): void {
+  $.kwxApp_SetExitOnFrameDelete(flag ? 1 : 0);
+}
+
+// --- System Information ---
+
+export function getDisplaySize(): { width: number; height: number } {
+  const wBuf = new Int32Array(1);
+  const hBuf = new Int32Array(1);
+  $.kwxApp_GetDisplaySize(pointerOf(wBuf), pointerOf(hBuf));
+  return { width: wBuf[0], height: hBuf[0] };
+}
+
+// --- Utilities ---
+
+export function initAllImageHandlers(): void {
+  $.kwxApp_InitAllImageHandlers();
+}
+
+export function bell(): void {
+  $.kwxApp_Bell();
+}
+)TS";
+
+// One row per function kTypeScriptAppRuntime declares.  The anchor is the exact leading text
+// of the declaration in the emitted module: CheckLayerTable claims declarations with it and
+// EndFile resolves the same text to a 1-based line, so the table cannot drift from the text.
+static const std::array<LayerFunctionSpec, 15> kAppLayer = { {
+    { .name = "initialize",
+      .params = { "argc = 0", "argv: Pointer = null" },
+      .ret = "boolean",
+      .summary = "Initialize wxWidgets. Call once before any other wx functions.",
+      .anchor = "export function initialize(" },
+    { .name = "run",
+      .params = {},
+      .ret = "number",
+      .summary = "Run the main event loop. Blocks until the application exits.",
+      .anchor = "export function run(" },
+    { .name = "exitMainLoop",
+      .params = {},
+      .ret = "void",
+      .summary = "Exit the main event loop. Call from an event handler to quit.",
+      .anchor = "export function exitMainLoop(" },
+    { .name = "shutdown",
+      .params = {},
+      .ret = "void",
+      .summary = "Shutdown wxWidgets and clean up. Optional — called automatically on exit.",
+      .anchor = "export function shutdown(" },
+    { .name = "isTerminating",
+      .params = {},
+      .ret = "boolean",
+      .summary = "Returns true if the application is terminating.",
+      .anchor = "export function isTerminating(" },
+    { .name = "getAppName",
+      .params = {},
+      .ret = "string",
+      .summary = {},
+      .anchor = "export function getAppName(" },
+    { .name = "setAppName",
+      .params = { "name: string" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setAppName(" },
+    { .name = "getVendorName",
+      .params = {},
+      .ret = "string",
+      .summary = {},
+      .anchor = "export function getVendorName(" },
+    { .name = "setVendorName",
+      .params = { "name: string" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setVendorName(" },
+    { .name = "getTopWindow",
+      .params = {},
+      .ret = "Pointer",
+      .summary = {},
+      .anchor = "export function getTopWindow(" },
+    { .name = "setTopWindow",
+      .params = { "window: Pointer" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setTopWindow(" },
+    { .name = "setExitOnFrameDelete",
+      .params = { "flag: boolean" },
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function setExitOnFrameDelete(" },
+    { .name = "getDisplaySize",
+      .params = {},
+      .ret = "{ width: number; height: number }",
+      .summary = {},
+      .anchor = "export function getDisplaySize(" },
+    { .name = "initAllImageHandlers",
+      .params = {},
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function initAllImageHandlers(" },
+    { .name = "bell",
+      .params = {},
+      .ret = "void",
+      .summary = {},
+      .anchor = "export function bell(" },
+} };
+
+void TypeScriptEmitter::GenerateAppFile(const fs::path& app_dir)
+{
+    const fs::path path = app_dir / "kwxApp.ts";
+    ConditionalFileWriter writer(path);
+    if (!writer.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
+        return;
+    }
+
+    WriteGeneratedAppHeader(writer);
+    writer << kTypeScriptAppRuntime;
+}
+
+void TypeScriptEmitter::RecordSurfaceAppLayer() const
+{
+    SurfaceRecorder* const recorder = surface_recorder();
+    if (recorder == nullptr)
+    {
+        return;
+    }
+
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer);
+    buffer << kTypeScriptAppRuntime;
+    const std::string text = buffer.str();
+
+    recorder->BeginFile("src/kwxApp.ts");
+    recorder->SetAppGroup("src/kwxApp.ts",
+                          { "App output, not a class surface: `generate` writes the API tree, "
+                            "`generate-app` writes this lifecycle module." });
+    std::ignore = CheckLayerTable(kAppLayer, text, kLayerPrefixes, "src/kwxApp.ts");
+    for (const LayerFunctionSpec& row: kAppLayer)
+    {
+        recorder->AddApp(SurfaceLayerItem { .name = std::string(row.name),
+                                            .params = row.params,
+                                            .ret = row.ret,
+                                            .summary = row.summary,
+                                            .anchor = std::string(row.anchor),
+                                            .owned = row.owned,
+                                            .dispose = row.dispose });
+    }
+    recorder->EndFile(text);
+    recorder->AddAppFile("src/kwxApp.ts");
+}
+
 VerifyResult TypeScriptEmitter::Verify(const ParsedFFI& /* ffi */, const fs::path& /* out_dir */)
 {
     VerifyResult result;
@@ -2265,6 +2689,13 @@ static void
                         CoverageInfo& report)
 {
     std::set<std::string> emitted_names;
+    // Resolve names exactly as EmitClassFile does: a rename that avoids an ancestor signature
+    // changes the emitted member name, and a wrapped ancestor already exposes some mixin
+    // members, so the counters must follow that resolution rather than the pre-rename name.
+    const std::unordered_set<std::string> wrapped_classes = CollectWrappedClasses(ffi);
+    const AncestorMembers ancestors =
+        CollectAncestorMembers(cls.name, ffi, wrapped_classes, class_index);
+    std::set<std::string> taken_instance_names;
     size_t wrapped_count = 0;
     size_t collapsed_count = 0;
 
@@ -2290,7 +2721,14 @@ static void
         }
         else
         {
-            member_key = TsMethodName(cls.name, func);
+            const std::string declared_name = TsMethodName(cls.name, func);
+            AncestorMemberInfo own_info = BuildAncestorMemberInfo(func, cls.name, wrapped_classes);
+            own_info.origin_name = declared_name;
+            const std::vector<AncestorMemberInfo> own_overloads { own_info };
+            const MemberNameResolution resolution = ResolveMemberName(
+                declared_name, cls.name, own_overloads, ancestors, taken_instance_names);
+            member_key = resolution.name;
+            taken_instance_names.insert(resolution.name);
         }
 
         if (emitted_names.insert(member_key).second)
@@ -2323,8 +2761,22 @@ static void
                 {
                     continue;
                 }
-                if (emitted_names.insert(TsMethodName(mixin_name, func)).second)
+                const std::string mixin_member_name = TsMethodName(mixin_name, func);
+                if (ancestors.instance_names.contains(mixin_member_name))
                 {
+                    // A wrapped ancestor already exposes this member; EmitClassFile skips it.
+                    continue;
+                }
+                AncestorMemberInfo mixin_info =
+                    BuildAncestorMemberInfo(func, mixin_name, wrapped_classes);
+                mixin_info.origin_name = mixin_member_name;
+                const std::vector<AncestorMemberInfo> mixin_overloads { mixin_info };
+                const MemberNameResolution mixin_resolution =
+                    ResolveMemberName(mixin_member_name, mixin_name, mixin_overloads, ancestors,
+                                      taken_instance_names);
+                if (emitted_names.insert(mixin_resolution.name).second)
+                {
+                    taken_instance_names.insert(mixin_resolution.name);
                     ++wrapped_count;
                 }
                 else
@@ -2773,7 +3225,7 @@ struct TsUiNameContext
         const FunctionDecl* const func = UiFindMethod(*context.ffi, class_name, "Delete");
         if (func == nullptr || !IsTrueDestructor(*func))
         {
-            return {};
+            return UiCallable {};
         }
         UiCallable callable;
         callable.symbol = "Delete";
@@ -2817,7 +3269,7 @@ struct TsUiNameContext
     {
         reason_out = "no_naming";
     }
-    return {};
+    return UiCallable {};
 }
 
 static void MarkTsUiUnavailable(UiCallable& callable, std::string_view reason)
@@ -3077,7 +3529,7 @@ UiDescriptor TypeScriptEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) c
             descriptor.classes.find(class_name);
         if (iter == descriptor.classes.end())
         {
-            return {};
+            return UiCallable {};
         }
         const std::map<std::string, UiCallable>::const_iterator role_iter =
             iter->second.roles.find(role);
@@ -3165,14 +3617,14 @@ UiDescriptor TypeScriptEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) c
     MarkTsUiUnavailable(descriptor.std_buttons.realize, "no_method");
 
     // ---- app ----
-    // The application lifecycle lives in the hand-maintained src/kwxApp.ts, which the emitter
-    // does not produce, so the descriptor records that instead of naming a generated symbol.
+    // The lifecycle layer is generated app output (kwxApp.ts), so the descriptor names the
+    // symbols that file exports.
     descriptor.app.entry = "run";
-    descriptor.app.entry_signature = "run(): number  // src/kwxApp.ts (hand-maintained)";
-    descriptor.app.set_top_window = UiCallable {};
-    descriptor.app.set_top_window.idiom = "unsupported";
-    descriptor.app.set_top_window.reason = std::string("hand_maintained");
-    descriptor.app.emit_entry = false;
+    descriptor.app.entry_signature = "run(): number";
+    descriptor.app.set_top_window.symbol = "setTopWindow";
+    descriptor.app.set_top_window.idiom = "procedure";
+    descriptor.app.set_top_window.params = { UiParam { .name = "window", .type = "Pointer" } };
+    descriptor.app.emit_entry = true;
 
     return descriptor;
 }
@@ -3247,6 +3699,49 @@ static void CollectTsDeclarations(const std::string& source, TsDeclarationAritie
     while (index < source.size())
     {
         const char character = source[index];
+        // Skip comments and string/template literals so an identifier inside them cannot
+        // satisfy a descriptor entry.
+        if (character == '/' && index + 1 < source.size() &&
+            (source[index + 1] == '/' || source[index + 1] == '*'))
+        {
+            const bool line_comment = source[index + 1] == '/';
+            index += 2;
+            while (index < source.size())
+            {
+                if (line_comment && source[index] == '\n')
+                {
+                    break;
+                }
+                if (!line_comment && source[index] == '*' && index + 1 < source.size() &&
+                    source[index + 1] == '/')
+                {
+                    index += 2;
+                    break;
+                }
+                ++index;
+            }
+            continue;
+        }
+        if (character == '"' || character == '\'' || character == '`')
+        {
+            const char quote = character;
+            ++index;
+            while (index < source.size())
+            {
+                if (source[index] == '\\')
+                {
+                    index += 2;
+                    continue;
+                }
+                if (source[index] == quote)
+                {
+                    ++index;
+                    break;
+                }
+                ++index;
+            }
+            continue;
+        }
         if (std::isalpha(static_cast<unsigned char>(character)) == 0 && character != '_' &&
             character != '$')
         {
@@ -3283,7 +3778,7 @@ static void CollectTsDeclarations(const std::string& source, TsDeclarationAritie
         const std::size_t after_params = TsSkipParentheses(source, cursor);
         if (after_params == std::string::npos)
         {
-            return;
+            continue;
         }
         if (!is_member_access)
         {
@@ -3298,49 +3793,49 @@ static void CollectTsDeclarations(const std::string& source, TsDeclarationAritie
 static void CollectTsUiCallables(const UiDescriptor& descriptor,
                                  std::vector<std::pair<std::string, const UiCallable*>>& out)
 {
-    const auto add = [&out](const std::string& label, const UiCallable& callable)
+    const auto add_callable = [&out](const std::string& label, const UiCallable& callable)
     {
         out.emplace_back(label, &callable);
     };
 
     for (const auto& [class_name, class_info]: descriptor.classes)
     {
-        add(class_name + ".ctor", class_info.ctor);
+        add_callable(class_name + ".ctor", class_info.ctor);
         for (const auto& [role, callable]: class_info.roles)
         {
-            add(class_name + "." + role, callable);
+            add_callable(class_name + "." + role, callable);
         }
     }
 
     const UiSizerOps& sizer_ops = descriptor.sizers.wx_box_sizer;
-    add("sizers.wxBoxSizer.ctor", sizer_ops.ctor);
-    add("sizers.wxBoxSizer.add_window", sizer_ops.add_window);
-    add("sizers.wxBoxSizer.add_sizer", sizer_ops.add_sizer);
-    add("sizers.wxBoxSizer.add_spacer", sizer_ops.add_spacer);
+    add_callable("sizers.wxBoxSizer.ctor", sizer_ops.ctor);
+    add_callable("sizers.wxBoxSizer.add_window", sizer_ops.add_window);
+    add_callable("sizers.wxBoxSizer.add_sizer", sizer_ops.add_sizer);
+    add_callable("sizers.wxBoxSizer.add_spacer", sizer_ops.add_spacer);
 
     const UiFlags& flags = descriptor.sizers.flags;
-    add("sizers.flags.ctor", flags.ctor);
-    add("sizers.flags.proportion", flags.proportion);
-    add("sizers.flags.expand", flags.expand);
-    add("sizers.flags.border", flags.border);
-    add("sizers.flags.left", flags.left);
-    add("sizers.flags.right", flags.right);
-    add("sizers.flags.top", flags.top);
-    add("sizers.flags.bottom", flags.bottom);
-    add("sizers.flags.align_h", flags.align_h);
-    add("sizers.flags.align_v", flags.align_v);
+    add_callable("sizers.flags.ctor", flags.ctor);
+    add_callable("sizers.flags.proportion", flags.proportion);
+    add_callable("sizers.flags.expand", flags.expand);
+    add_callable("sizers.flags.border", flags.border);
+    add_callable("sizers.flags.left", flags.left);
+    add_callable("sizers.flags.right", flags.right);
+    add_callable("sizers.flags.top", flags.top);
+    add_callable("sizers.flags.bottom", flags.bottom);
+    add_callable("sizers.flags.align_h", flags.align_h);
+    add_callable("sizers.flags.align_v", flags.align_v);
 
-    add("events.bind", descriptor.events.bind);
-    add("events.bind_id", descriptor.events.bind_id);
-    add("bitmap.from_base64", descriptor.bitmap.from_base64);
-    add("bitmap.get_bitmap", descriptor.bitmap.get_bitmap);
-    add("bitmap.delete", descriptor.bitmap.delete_fn);
-    add("font.create", descriptor.font.create);
-    add("font.delete", descriptor.font.delete_fn);
-    add("std_buttons.create", descriptor.std_buttons.create);
-    add("std_buttons.add_button", descriptor.std_buttons.add_button);
-    add("std_buttons.realize", descriptor.std_buttons.realize);
-    add("app.set_top_window", descriptor.app.set_top_window);
+    add_callable("events.bind", descriptor.events.bind);
+    add_callable("events.bind_id", descriptor.events.bind_id);
+    add_callable("bitmap.from_base64", descriptor.bitmap.from_base64);
+    add_callable("bitmap.get_bitmap", descriptor.bitmap.get_bitmap);
+    add_callable("bitmap.delete", descriptor.bitmap.delete_fn);
+    add_callable("font.create", descriptor.font.create);
+    add_callable("font.delete", descriptor.font.delete_fn);
+    add_callable("std_buttons.create", descriptor.std_buttons.create);
+    add_callable("std_buttons.add_button", descriptor.std_buttons.add_button);
+    add_callable("std_buttons.realize", descriptor.std_buttons.realize);
+    add_callable("app.set_top_window", descriptor.app.set_top_window);
 }
 
 std::vector<std::string> TypeScriptEmitter::VerifyUiDescriptor(const UiDescriptor& descriptor,
@@ -3355,6 +3850,10 @@ std::vector<std::string> TypeScriptEmitter::VerifyUiDescriptor(const UiDescripto
         GenerateInto(*m_ui_model, generated_dir);
     }
 
+    // kwxApp.ts is app output, so GenerateInto (the API tree) does not write it, but the app
+    // descriptor names setTopWindow, which only that file declares.
+    GenerateAppFile(generated_dir);
+
     TsDeclarationArities arities;
     std::error_code exists_error;
     if (fs::exists(generated_dir, exists_error) && !exists_error)
@@ -3367,7 +3866,14 @@ std::vector<std::string> TypeScriptEmitter::VerifyUiDescriptor(const UiDescripto
             {
                 continue;
             }
-            std::ifstream input(entry.path(), std::ios::binary);
+            const std::string extension = entry.path().extension().string();
+            if (extension != ".ts" && extension != ".tsx")
+            {
+                // Non-TypeScript outputs (e.g. kwx_constants_table_gen.cpp) cannot declare a
+                // callable; scanning them only lets an arity-0 prototype satisfy a call site.
+                continue;
+            }
+            const std::ifstream input(entry.path(), std::ios::binary);
             if (!input.is_open())
             {
                 continue;
@@ -3408,6 +3914,11 @@ void TypeScriptEmitter::GenerateFfi(const ParsedFFI& ffi, const fs::path& out_di
 {
     const fs::path file_path = out_dir / "kwx_ffi_gen.ts";
     ConditionalFileWriter output(file_path);
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
 
     WriteGeneratedHeader(output, "//");
 
@@ -3550,17 +4061,80 @@ void TypeScriptEmitter::GenerateFfi(const ParsedFFI& ffi, const fs::path& out_di
         }
         if (IsTrueDestructor(func))
         {
-            has_destructor = true;
+            // The helper module frees through the literal symbol wxString_Delete, so gate on
+            // the destructor's actual C name rather than merely "a destructor exists".
+            has_destructor = CFuncName(func) == "wxString_Delete";
         }
         else if (IsFactoryMethod(func))
         {
             has_factory = true;
         }
     }
-    return has_factory && has_destructor;
+
+    // readWxStringArray calls these two wxArrayString accessors by literal name.
+    bool has_array_count = false;
+    bool has_array_item = false;
+    for (const auto& cls: ffi.classes)
+    {
+        for (const auto& func: cls.methods)
+        {
+            if (!IsValidFunction(func))
+            {
+                continue;
+            }
+            const std::string symbol = CFuncName(func);
+            if (symbol == "wxArrayString_GetCount")
+            {
+                has_array_count = true;
+            }
+            else if (symbol == "wxArrayString_Item")
+            {
+                has_array_item = true;
+            }
+        }
+    }
+
+    return has_factory && has_destructor && has_array_count && has_array_item;
 }
 
-void TypeScriptEmitter::GenerateHelpers(const ParsedFFI& ffi, const fs::path& out_dir)
+// One row per function kwx_helpers_gen.ts declares.  The anchor is the exact leading text of
+// the declaration in the emitted module, which is what CheckLayerTable claims and what
+// EndFile resolves to a 1-based line.
+static const std::array<LayerFunctionSpec, 6> kHelpersLayer = { {
+    { .name = "createWxString",
+      .params = { "s: string" },
+      .ret = "wxString",
+      .summary = "create a wxString from a JS string",
+      .anchor = "export function createWxString(" },
+    { .name = "readWxString",
+      .params = { "wxStrPtr: Pointer" },
+      .ret = "string",
+      .summary = "read a JS string from a wxString*; borrowed, do not free",
+      .anchor = "export function readWxString(" },
+    { .name = "readAndDeleteWxString",
+      .params = { "wxStrPtr: Pointer" },
+      .ret = "string",
+      .summary = "read and delete a wxString* returned from a getter; consumes the pointer",
+      .anchor = "export function readAndDeleteWxString(" },
+    { .name = "withWxString",
+      .params = { "text: string", "fn: (ptr: Pointer) => T" },
+      .ret = "T",
+      .summary = "borrow a wxString for one call; released on every exit path",
+      .anchor = "export function withWxString<T>(" },
+    { .name = "withWxStrings",
+      .params = { "texts: readonly string[]", "fn: (ptrs: Pointer[]) => T" },
+      .ret = "T",
+      .summary = "borrow several wxStrings for one call; released in reverse order",
+      .anchor = "export function withWxStrings<T>(" },
+    { .name = "readWxStringArray",
+      .params = { "ptr: Pointer" },
+      .ret = "string[]",
+      .summary = "read a wxArrayString* into a JS string array; every element is consumed",
+      .anchor = "export function readWxStringArray(" },
+} };
+
+void TypeScriptEmitter::GenerateHelpers(const ParsedFFI& ffi, const fs::path& out_dir,
+                                        SurfaceRecorder* recorder)
 {
     if (!HasWxStringHelpers(ffi))
     {
@@ -3571,8 +4145,11 @@ void TypeScriptEmitter::GenerateHelpers(const ParsedFFI& ffi, const fs::path& ou
 
     const fs::path file_path = out_dir / "kwx_helpers_gen.ts";
     ConditionalFileWriter output(file_path);
-
-    WriteGeneratedHeader(output, "//");
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
 
     const std::string module = R"TS(import { lib } from "./kwx_ffi_gen.ts";
 import { pointerOf, readCString, Pointer } from "kwx/platform";
@@ -3697,7 +4274,35 @@ export function readWxStringArray(ptr: Pointer): string[]
     {
         escaped_module.replace(pos, placeholder.size(), factory_name);
     }
-    output << escaped_module;
+    // Assemble the finished bytes in memory so the recorder resolves anchors against exactly
+    // what is written to disk; the stream contents are unchanged.
+    std::ostringstream buffer;
+    WriteGeneratedHeader(buffer, "//");
+    buffer << escaped_module;
+    const std::string full_text = buffer.str();
+    output << full_text;
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwx_helpers_gen.ts");
+        recorder->SetHelperGroup(
+            "wx/kwx_helpers_gen.ts",
+            { "src/kwx_platform.ts is the hand-written host runtime (Pointer, dlopen, pointerOf, "
+              "readCString, Callback, exit, platform); it is not kwxgen output." });
+        std::ignore =
+            CheckLayerTable(kHelpersLayer, full_text, kLayerPrefixes, "wx/kwx_helpers_gen.ts");
+        for (const LayerFunctionSpec& row: kHelpersLayer)
+        {
+            recorder->AddHelper(SurfaceLayerItem { .name = std::string(row.name),
+                                                   .params = row.params,
+                                                   .ret = row.ret,
+                                                   .summary = row.summary,
+                                                   .anchor = std::string(row.anchor),
+                                                   .owned = row.owned,
+                                                   .dispose = row.dispose });
+        }
+        recorder->EndFile(full_text);
+    }
 
     std::println(stderr, "  kwx_helpers_gen.ts:       wxString conversion helpers");
 }
@@ -3706,10 +4311,24 @@ export function readWxStringArray(ptr: Pointer): string[]
 // kwx_constants_gen.ts — table-backed constants, events, and keys
 // -------------------------------------------------------------------------
 
-void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& out_dir)
+void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& out_dir,
+                                          SurfaceRecorder* recorder)
 {
     const fs::path file_path = out_dir / "kwx_constants_gen.ts";
     ConditionalFileWriter output(file_path);
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwx_constants_gen.ts");
+        recorder->SetGroupFile("events", "kwx_constants_gen.ts");
+        recorder->SetGroupFile("keys", "kwx_constants_gen.ts");
+        recorder->SetGroupFile("constants", "kwx_constants_gen.ts");
+    }
 
     WriteGeneratedHeader(output, "//");
 
@@ -3725,7 +4344,14 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
     body << "    arrayBufferView(_intTable!, _intCount * 4)\n";
     body << ");\n\n";
 
-    size_t index = 0;
+    // Index each table entry by the name the shared builder assigned it, so the emitted
+    // _ints[N] index cannot drift from kwx_constants_table_gen.cpp.
+    std::unordered_map<std::string, std::size_t> int_index_by_name;
+    int_index_by_name.reserve(table.size());
+    for (std::size_t table_index = 0; table_index < table.size(); ++table_index)
+    {
+        int_index_by_name.emplace(table[table_index].ts_name, table_index);
+    }
 
     // Events
     if (!ffi.events.empty())
@@ -3743,8 +4369,17 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
             }
             last_event = event.event_name;
             body << "export const " << TsEscapeName(event.event_name) << ": number = _ints["
-                 << std::to_string(index) << "];\n";
-            ++index;
+                 << std::to_string(int_index_by_name.at(event.event_name)) << "];\n";
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = TsEscapeName(event.event_name);
+                item.usage = item.name;
+                item.form = "const";
+                item.type = "int";
+                item.anchor = "export const " + item.name + ":";
+                recorder->AddEvent(std::move(item));
+            }
         }
         body << "\n";
     }
@@ -3763,8 +4398,17 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
                 continue;  // duplicate name
             }
             body << "export const " << TsEscapeName(key.key_name) << ": number = _ints["
-                 << std::to_string(index) << "];\n";
-            ++index;
+                 << std::to_string(int_index_by_name.at(key.key_name)) << "];\n";
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = TsEscapeName(key.key_name);
+                item.usage = item.name;
+                item.form = "const";
+                item.type = "int";
+                item.anchor = "export const " + item.name + ":";
+                recorder->AddKey(std::move(item));
+            }
         }
         body << "\n";
     }
@@ -3783,13 +4427,58 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
                 continue;  // duplicate name
             }
             const bool is_ptr = cnst.return_type.contains('*');
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = TsEscapeName(cnst.constant_name);
+                item.usage = item.name;
+                item.form = "const";
+                item.anchor = "export const " + item.name + ":";
+                if (cnst.return_type == "wxString*")
+                {
+                    item.type = "string";
+                }
+                else if (is_ptr)
+                {
+                    item.type = "Pointer";
+                }
+                else if (IsIntegerConstType(cnst.return_type))
+                {
+                    item.type = "number";
+                    const std::unordered_map<std::string, long long>::const_iterator value_iter =
+                        ffi.constant_values.find(cnst.constant_name);
+                    if (value_iter != ffi.constant_values.end())
+                    {
+                        item.value = value_iter->second;
+                    }
+                }
+                else
+                {
+                    item.anchor.clear();  // unsupported type: nothing is written
+                }
+                if (!item.anchor.empty())
+                {
+                    recorder->AddConstant(std::move(item));
+                }
+            }
             if (cnst.return_type == "wxString*")
             {
-                // The accessor allocates a wxString the caller owns; readAndDeleteWxString
-                // reads it and releases the allocation.
-                body << "export const " << TsEscapeName(cnst.constant_name)
-                     << ": string = readAndDeleteWxString(lib.symbols." << cnst.export_name
-                     << "() as Pointer);\n";
+                if (HasWxStringHelpers(ffi))
+                {
+                    // The accessor allocates a wxString the caller owns; readAndDeleteWxString
+                    // reads it and releases the allocation.
+                    body << "export const " << TsEscapeName(cnst.constant_name)
+                         << ": string = readAndDeleteWxString(lib.symbols." << cnst.export_name
+                         << "() as Pointer);\n";
+                }
+                else
+                {
+                    ReportDiagnostic(DiagnosticSeverity::warning,
+                                     "kwx_constants_gen.ts: no wxString helpers for " +
+                                         cnst.constant_name + " — emitted as raw Pointer");
+                    body << "export const " << TsEscapeName(cnst.constant_name)
+                         << ": Pointer = lib.symbols." << cnst.export_name << "() as Pointer;\n";
+                }
             }
             else if (is_ptr)
             {
@@ -3799,8 +4488,7 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
             else if (IsIntegerConstType(cnst.return_type))
             {
                 body << "export const " << TsEscapeName(cnst.constant_name) << ": number = _ints["
-                     << std::to_string(index) << "];\n";
-                ++index;
+                     << std::to_string(int_index_by_name.at(cnst.constant_name)) << "];\n";
             }
             // else: unsupported return type — reported by BuildIntConstantTable, skipped here
         }
@@ -3808,13 +4496,18 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
 
     const std::string body_str = body.str();
     output << "import { lib } from \"./kwx_ffi_gen.ts\";\n";
-    if (body_str.find("readAndDeleteWxString") != std::string::npos)
+    // kwx_helpers_gen.ts is only written when HasWxStringHelpers() holds; importing it
+    // unconditionally would leave an unresolved module (TS2307).
+    if (HasWxStringHelpers(ffi))
     {
-        output << "import { readAndDeleteWxString } from \"./kwx_helpers_gen.ts\";\n";
-    }
-    if (body_str.find("createWxString(") != std::string::npos)
-    {
-        output << "import { createWxString } from \"./kwx_helpers_gen.ts\";\n";
+        if (body_str.find("readAndDeleteWxString") != std::string::npos)
+        {
+            output << "import { readAndDeleteWxString } from \"./kwx_helpers_gen.ts\";\n";
+        }
+        if (body_str.find("createWxString(") != std::string::npos)
+        {
+            output << "import { createWxString } from \"./kwx_helpers_gen.ts\";\n";
+        }
     }
     output << "import { arrayBufferView";
     if (body_str.find("Pointer") != std::string::npos)
@@ -3823,6 +4516,11 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
     }
     output << " } from \"kwx/platform\";\n\n";
     output << body_str;
+
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
 
     std::println(stderr,
                  "  kwx_constants_gen.ts:    {} events, {} keys, {} constants, "
@@ -3842,20 +4540,26 @@ void TypeScriptEmitter::GenerateConstantsTableC(const ParsedFFI& ffi, const fs::
 {
     const fs::path file_path = out_dir / "kwx_constants_table_gen.cpp";
     ConditionalFileWriter output(file_path);
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
 
     const std::vector<ConstTableEntry> table = BuildIntConstantTable(ffi);
 
     output << "// Generated by kwxgen -- do not edit\n";
     output << "#include \"kwx_def.h\"\n";
+    output << "#include <cstddef>\n";
     output << "#include <mutex>\n\n";
 
     output << "extern \"C\"\n{\n";
 
-    // One declaration per distinct C export name, in table order.
-    std::unordered_set<std::string> declared;
+    // One declaration per distinct (C export name, C return type) pair, in table order.
+    std::set<std::pair<std::string, std::string>> declared;
     for (const auto& entry: table)
     {
-        if (!declared.insert(entry.c_name).second)
+        if (!declared.insert({ entry.c_name, entry.c_type }).second)
         {
             continue;
         }
@@ -3928,8 +4632,11 @@ void TypeScriptEmitter::GenerateConstantsTableC(const ParsedFFI& ffi, const fs::
 // kwx_free_functions_gen.ts — free-function wrappers
 // -------------------------------------------------------------------------
 
-void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& out_dir)
+void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::path& out_dir,
+                                              SurfaceRecorder* recorder)
 {
+    std::set<std::string> emitted_free_names;
+
     if (!HasModuleLevelFunctions(ffi))
     {
         return;
@@ -3937,6 +4644,17 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
 
     const fs::path file_path = out_dir / "kwx_free_functions_gen.ts";
     ConditionalFileWriter output(file_path);
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwx_free_functions_gen.ts");
+        recorder->SetFreeFile("kwx_free_functions_gen.ts");
+    }
 
     WriteGeneratedHeader(output, "//");
 
@@ -3956,6 +4674,16 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
         }
 
         const std::string func_name = CFuncName(func);
+        // Two declarations can map to the same exported identifier; emitting both would be a
+        // duplicate declaration (TS2393) and an ambiguous barrel export.
+        const std::string free_export_name = TsEscapeName(func.method_name);
+        if (!emitted_free_names.insert(free_export_name).second)
+        {
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             "free function " + free_export_name + " (C symbol " + func_name +
+                                 ") duplicates an earlier export — skipped");
+            continue;
+        }
         // Free functions have no enclosing class, so the factory path never applies.
         const std::string ret_type = WrapReturnType(func, "", wrapped_classes);
         if (func.returns_owned && IsWrappedClassReturn(func, wrapped_classes))
@@ -3971,7 +4699,7 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
             wrap_params.insert(wrap_params.end(), params.begin(), params.end());
         }
 
-        body << "export function " << TsEscapeName(func.method_name) << "(";
+        body << "export function " << free_export_name << "(";
         bool first = true;
         for (const auto& wpar: wrap_params)
         {
@@ -3993,6 +4721,32 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
         body << "}\n\n";
         ++func_count;
         ++free_func_count;
+
+        if (recorder != nullptr)
+        {
+            SurfaceFreeFunction record;
+            record.name = TsEscapeName(func.method_name);
+            for (const WrapParam& wpar: wrap_params)
+            {
+                if (wpar.is_self)
+                {
+                    continue;
+                }
+                record.params.push_back(wpar.name + ": " + wpar.ts_type);
+            }
+            record.ret = ret_type;
+            record.owned = IsOwningWrappedReturn(func);
+            if (record.owned)
+            {
+                record.dispose = IsOwnedWxStringReturn(func) ? "readAndDeleteWxString" : "delete";
+            }
+            record.anchor = "export function " + record.name + "(";
+            if (ret_type.find("| null") != std::string::npos)
+            {
+                record.failure = "nil";
+            }
+            recorder->AddFree(std::move(record));
+        }
     }
 
     // Functions declared inside a class block without a receiver are static in wxWidgets, so
@@ -4010,8 +4764,9 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
             const std::string export_name = cls.name + "_" + TsEscapeName(func.method_name);
             if (!emitted_static_names.insert(export_name).second)
             {
-                std::println(stderr, "  Warning: {}: dropping duplicate static {} (C symbol {})",
-                             cls.name, export_name, CFuncName(func));
+                ReportDiagnostic(DiagnosticSeverity::warning,
+                                 cls.name + ": dropping duplicate static " + export_name +
+                                     " (C symbol " + CFuncName(func) + ")");
                 continue;
             }
 
@@ -4052,6 +4807,33 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
 
             body << "}\n\n";
             ++func_count;
+
+            if (recorder != nullptr)
+            {
+                SurfaceFreeFunction record;
+                record.name = export_name;
+                for (const WrapParam& wpar: wrap_params)
+                {
+                    if (wpar.is_self)
+                    {
+                        continue;
+                    }
+                    record.params.push_back(wpar.name + ": " + wpar.ts_type);
+                }
+                record.ret = ret_type;
+                record.owned = IsOwningWrappedReturn(func);
+                if (record.owned)
+                {
+                    record.dispose =
+                        IsOwnedWxStringReturn(func) ? "readAndDeleteWxString" : "delete";
+                }
+                record.anchor = "export function " + export_name + "(";
+                if (ret_type.find("| null") != std::string::npos)
+                {
+                    record.failure = "nil";
+                }
+                recorder->AddFree(std::move(record));
+            }
         }
     }
 
@@ -4073,6 +4855,11 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
     output << "\n";
     output << body_str;
 
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
+
     std::println(stderr,
                  "  kwx_free_functions_gen.ts: {} free functions, {} static class functions",
                  free_func_count, func_count - free_func_count);
@@ -4085,11 +4872,14 @@ void TypeScriptEmitter::GenerateFreeFunctions(const ParsedFFI& ffi, const fs::pa
 void TypeScriptEmitter::EmitClassFile(
     std::ostream& output, const ClassInfo& cls, const ParsedFFI& ffi,
     const std::unordered_map<std::string, const ClassInfo*>& class_index,
-    const std::unordered_set<std::string>& wrapped_classes)
+    const std::unordered_set<std::string>& wrapped_classes, SurfaceRecorder* recorder)
 {
     // The import block at the end of this function consumes this per-file state.
     s_registry_return_types.clear();
+    s_inherited_return_types.clear();
     s_uses_class_registry = false;
+
+    std::string dispose_name;
 
     // Find the nearest wrapped ancestor for extends-based inheritance.
     const std::string parent_name = FindTsWrappedParent(cls.name, ffi, wrapped_classes);
@@ -4131,6 +4921,7 @@ void TypeScriptEmitter::EmitClassFile(
 
         const std::string func_name = CFuncName(func);
         const std::string override_prefix = ancestors.has_delete ? "override " : "";
+        dispose_name = "Delete";
 
         body << "  " << override_prefix << "Delete(): void {\n";
         body << "    if (this._disposed || this._borrowed) return;\n";
@@ -4193,12 +4984,14 @@ void TypeScriptEmitter::EmitClassFile(
                     continue;  // duplicate with the same visible signature
                 }
             }
-            std::println(stderr, "  Warning: {}: dropping duplicate method {} (C symbol {})",
-                         cls.name, method_name, CFuncName(func));
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             cls.name + ": dropping duplicate method " + method_name +
+                                 " (C symbol " + CFuncName(func) + ")");
             continue;  // skip duplicate overload
         }
-        const std::string emitted_name = EmitInstanceMethod(
-            body, ancestors, cls.name, func, emitted_instance_names, wrapped_classes);
+        const std::string emitted_name =
+            EmitInstanceMethod(body, ancestors, cls.name, func, emitted_instance_names,
+                               wrapped_classes, recorder, cls.name);
         emitted_instance_names.insert(emitted_name);
         emitted_signatures[emitted_name].push_back(
             BuildAncestorMemberInfo(func, cls.name, wrapped_classes));
@@ -4246,8 +5039,9 @@ void TypeScriptEmitter::EmitClassFile(
                 {
                     continue;  // consumer already exposes this name
                 }
-                const std::string emitted_name = EmitInstanceMethod(
-                    body, ancestors, mixin_name, func, emitted_instance_names, wrapped_classes);
+                const std::string emitted_name =
+                    EmitInstanceMethod(body, ancestors, mixin_name, func, emitted_instance_names,
+                                       wrapped_classes, recorder, cls.name);
                 emitted_instance_names.insert(emitted_name);
                 emitted_signatures[emitted_name].push_back(
                     BuildAncestorMemberInfo(func, mixin_name, wrapped_classes));
@@ -4281,8 +5075,9 @@ void TypeScriptEmitter::EmitClassFile(
         const std::string factory_name = TsFactoryName(cls.name, func);
         if (!emitted_factory_names.insert(factory_name).second)
         {
-            std::println(stderr, "  Warning: {}: dropping duplicate factory {} (C symbol {})",
-                         cls.name, factory_name, CFuncName(func));
+            ReportDiagnostic(DiagnosticSeverity::warning,
+                             cls.name + ": dropping duplicate factory " + factory_name +
+                                 " (C symbol " + CFuncName(func) + ")");
             continue;  // skip duplicate overload
         }
 
@@ -4319,6 +5114,25 @@ void TypeScriptEmitter::EmitClassFile(
             first = false;
         }
         body << "): " << ret_type << " {\n";
+
+        if (recorder != nullptr)
+        {
+            SurfaceMethod record;
+            record.name = factory_name;
+            record.kind = "function";
+            for (const WrapParam& wpar: wrap_params)
+            {
+                if (wpar.is_self)
+                {
+                    continue;
+                }
+                record.params.push_back(wpar.name + ": " + wpar.ts_type);
+            }
+            record.ret = ret_type;
+            record.anchor = "export function " + factory_name + "(";
+            record.owned = true;
+            recorder->AddCtor(cls.name, std::move(record));
+        }
 
         const EmittedCall call = BuildWrapParamCall(func_name, wrap_params);
         EmitCallBody(body, func, cls.name, call, wrapped_classes, "    ");
@@ -4371,6 +5185,22 @@ void TypeScriptEmitter::EmitClassFile(
         output << "import { " << imported_class << " } from \"" << TsClassImportPath(imported_class)
                << "\";\n";
     }
+    // A re-emitted inherited declaration names its ancestor's wrapped-class return.  A denied
+    // return keeps the type-only import the owning class writes, which the registry loop below
+    // emits.
+    for (const std::string& imported_class: s_inherited_return_types)
+    {
+        if (imported_class == cls.name || imported_class == parent_name ||
+            return_imports.contains(imported_class) ||
+            IsDeniedWrappedReturn(cls.name, imported_class))
+        {
+            continue;
+        }
+        // Type positions only: an inherited overload names an ancestor's return class but no
+        // value edge is emitted, so a fatal extends-crossing cycle cannot be introduced here.
+        output << "import type { " << imported_class << " } from \""
+               << TsClassImportPath(imported_class) << "\";\n";
+    }
     // A cyclic return keeps its wrapper type through a type-only import: no value edge is
     // created, so the module graph cannot close a cycle through this file.
     for (const std::string& registry_type: s_registry_return_types)
@@ -4388,9 +5218,40 @@ void TypeScriptEmitter::EmitClassFile(
 
     // Comes after the class declaration so the class binding is initialized when it runs.
     output << "registerClass(\"" << cls.name << "\", " << cls.name << ");\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceClass record;
+        record.name = cls.name;
+        record.file = TsClassFileName(cls.name);
+        record.parent = parent_name;
+        record.dispose = dispose_name;
+        if (cls.is_mixin)
+        {
+            record.kind = "mixin";
+        }
+        const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixins =
+            ffi.mixin_map.find(cls.name);
+        if (mixins != ffi.mixin_map.end())
+        {
+            record.mixins = mixins->second;
+        }
+        recorder->AddClass(std::move(record));
+
+        // A static class function is bound at module scope in kwx_free_functions_gen.ts, not as
+        // a wrapped member, so it is exactly what `raw` documents.
+        for (const FunctionDecl& func: cls.methods)
+        {
+            if (IsValidFunction(func) && IsStaticClassFunction(func, cls))
+            {
+                recorder->AddRaw(cls.name, CFuncName(func));
+            }
+        }
+    }
 }
 
-void TypeScriptEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path& out_dir)
+void TypeScriptEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path& out_dir,
+                                           SurfaceRecorder* recorder)
 {
     std::vector<std::string> class_names;
     size_t total_methods = 0;
@@ -4415,8 +5276,21 @@ void TypeScriptEmitter::GenerateClassFiles(const ParsedFFI& ffi, const fs::path&
 
         const fs::path file_path = out_dir / TsClassFileName(cls.name);
         ConditionalFileWriter output(file_path);
+        if (!output.is_open())
+        {
+            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+            return;
+        }
 
-        EmitClassFile(output, cls, ffi, class_index, wrapped_classes);
+        if (recorder != nullptr)
+        {
+            recorder->BeginFile(TsClassFileName(cls.name));
+        }
+        EmitClassFile(output, cls, ffi, class_index, wrapped_classes, recorder);
+        if (recorder != nullptr)
+        {
+            recorder->EndFile(output.str());
+        }
         class_names.push_back(cls.name);
 
         for (const auto& func: cls.methods)
@@ -4440,6 +5314,11 @@ void TypeScriptEmitter::GenerateClassRegistry(const fs::path& out_dir)
 {
     const fs::path file_path = out_dir / "kwx_class_registry_gen.ts";
     ConditionalFileWriter output(file_path);
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
 
     WriteGeneratedHeader(output, "//");
 
@@ -4483,6 +5362,11 @@ void TypeScriptEmitter::GenerateIndex(const ParsedFFI& ffi, const fs::path& out_
 {
     const fs::path file_path = out_dir / "kwx_gen.ts";
     ConditionalFileWriter output(file_path);
+    if (!output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + file_path.string());
+        return;
+    }
 
     WriteGeneratedHeader(output, "//");
     output << "// Master barrel re-export for all generated kwxFFI TypeScript bindings.\n";

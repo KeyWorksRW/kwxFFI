@@ -8,24 +8,53 @@
 
 extern "C"
 {
+    // A wxGCDC whose wxGraphicsContext could not be created has a null graphics context, and
+    // every drawing call then dereferences that null sub-object. The binding checks a factory's
+    // null result, so fail here instead of handing back a DC that cannot paint.
+    static wxGCDC* KwxGcdcOrNull(wxGCDC* gcdc)
+    {
+        if (gcdc && !gcdc->GetGraphicsContext())
+        {
+            delete gcdc;
+            return nullptr;
+        }
+
+        return gcdc;
+    }
+
     EXPORT wxGCDC* wxGCDC_Create(const wxWindowDC* dc)
     {
-        return new wxGCDC(*dc);
+        if (!dc)
+        {
+            return nullptr;
+        }
+
+        return KwxGcdcOrNull(new wxGCDC(*dc));
     }
 
     EXPORT wxGCDC* wxGCDC_CreateFromMemory(const wxMemoryDC* dc)
     {
-        return new wxGCDC(*dc);
+        if (!dc)
+        {
+            return nullptr;
+        }
+
+        return KwxGcdcOrNull(new wxGCDC(*dc));
     }
 
     EXPORT wxGCDC* wxGCDC_CreateFromPrinter(const wxPrinterDC* dc)
     {
-        return new wxGCDC(*dc);
+        if (!dc)
+        {
+            return nullptr;
+        }
+
+        return KwxGcdcOrNull(new wxGCDC(*dc));
     }
 
     EXPORT wxGCDC* wxGCDC_CreateDefault()
     {
-        return new wxGCDC();
+        return KwxGcdcOrNull(new wxGCDC());
     }
 
     EXPORT wxGraphicsContext* wxGCDC_GetGraphicsContext(const wxGCDC* self)
@@ -268,7 +297,14 @@ extern "C"
     EXPORT void wxGraphicsContext_SetFont(wxGraphicsContext* self, const wxFont* font,
                                           const wxColour* colour)
     {
-        self->SetFont(*font, *colour);
+        if (!self || !font)
+            return;
+
+        if (colour)
+            self->SetFont(*font, *colour);
+        else  // no one-argument SetFont(wxFont) overload exists; CreateFont's default colour is
+              // what SetFont(font, colour) itself uses, so this is the same result.
+            self->SetFont(self->CreateFont(*font));
     }
 
     EXPORT void wxGraphicsContext_SetGraphicsFont(wxGraphicsContext* self,
@@ -628,6 +664,11 @@ extern "C"
                                      static_cast<wxPenStyle>(style));
     }
 
+    EXPORT void* wxGraphicsPenInfo_CreateDefault()
+    {
+        return new wxGraphicsPenInfo();
+    }
+
     EXPORT void wxGraphicsPenInfo_Delete(void* pObject)
     {
         delete (wxGraphicsPenInfo*) pObject;
@@ -640,6 +681,60 @@ extern "C"
             return;
         }
         ((wxGraphicsPenInfo*) pObject)->Width(width);
+    }
+
+    EXPORT void wxGraphicsPenInfo_SetColour(void* pObject, wxColour* colour)
+    {
+        if (!pObject)
+        {
+            return;
+        }
+        ((wxGraphicsPenInfo*) pObject)->Colour(colour ? *colour : wxColour());
+    }
+
+    EXPORT void wxGraphicsPenInfo_SetStyle(void* pObject, int style)
+    {
+        if (!pObject)
+        {
+            return;
+        }
+        ((wxGraphicsPenInfo*) pObject)->Style(static_cast<wxPenStyle>(style));
+    }
+
+    EXPORT void wxGraphicsPenInfo_SetStipple(void* pObject, wxBitmap* stipple)
+    {
+        if (!pObject)
+        {
+            return;
+        }
+        ((wxGraphicsPenInfo*) pObject)->Stipple(stipple ? *stipple : wxBitmap());
+    }
+
+    EXPORT void wxGraphicsPenInfo_SetDashes(void* pObject, int nb_dashes, void* dash)
+    {
+        if (!pObject)
+        {
+            return;
+        }
+        ((wxGraphicsPenInfo*) pObject)->Dashes(nb_dashes, static_cast<const wxDash*>(dash));
+    }
+
+    EXPORT void wxGraphicsPenInfo_SetJoin(void* pObject, int join)
+    {
+        if (!pObject)
+        {
+            return;
+        }
+        ((wxGraphicsPenInfo*) pObject)->Join(static_cast<wxPenJoin>(join));
+    }
+
+    EXPORT void wxGraphicsPenInfo_SetCap(void* pObject, int cap)
+    {
+        if (!pObject)
+        {
+            return;
+        }
+        ((wxGraphicsPenInfo*) pObject)->Cap(static_cast<wxPenCap>(cap));
     }
 
     EXPORT void wxGraphicsPenInfo_SetLinearGradient(void* pObject, double x1, double y1, double x2,
@@ -703,9 +798,19 @@ extern "C"
             delete self;
     }
 
+    // GetDefaultRenderer() is a static member, but every backend's wrapper exposes it as an
+    // instance method and calls it through the module table (self is NULL there). Calling a
+    // static through a null pointer would be undefined behaviour, so ignore the receiver.
     EXPORT wxGraphicsRenderer* wxGraphicsRenderer_GetDefaultRenderer(wxGraphicsRenderer* self)
     {
-        return self->GetDefaultRenderer();
+        wxUnusedVar(self);
+        return wxGraphicsRenderer::GetDefaultRenderer();
+    }
+
+    // Receiverless companion of the above, for backends that cannot express a static member.
+    EXPORT wxGraphicsRenderer* wxGraphicsRenderer_GetDefault()
+    {
+        return wxGraphicsRenderer_GetDefaultRenderer(nullptr);
     }
 
     // GetCairoRenderer() is declared on every platform; it returns nullptr where
@@ -716,6 +821,11 @@ extern "C"
     {
         wxUnusedVar(self);
         return wxGraphicsRenderer::GetCairoRenderer();
+    }
+
+    EXPORT wxGraphicsRenderer* wxGraphicsRenderer_GetCairo()
+    {
+        return wxGraphicsRenderer_GetCairoRenderer(nullptr);
     }
 
     EXPORT wxGraphicsContext* wxGraphicsRenderer_CreateContext(wxGraphicsRenderer* self,
@@ -779,6 +889,16 @@ extern "C"
 #endif
     }
 
+    // Guarded identically to the definition above so the symbol exists everywhere.
+    EXPORT wxGraphicsRenderer* wxGraphicsRenderer_GetGDIPlus()
+    {
+#if defined(__WXMSW__) && wxUSE_GRAPHICS_GDIPLUS
+        return wxGraphicsRenderer_GetGDIPlusRenderer(nullptr);
+#else
+        return nullptr;
+#endif
+    }
+
     EXPORT wxGraphicsRenderer* wxGraphicsRenderer_GetDirect2DRenderer(wxGraphicsRenderer* self)
     {
 #if defined(__WXMSW__) && wxUSE_GRAPHICS_DIRECT2D
@@ -786,6 +906,16 @@ extern "C"
         return wxGraphicsRenderer::GetDirect2DRenderer();
 #else
         wxUnusedVar(self);
+        return nullptr;
+#endif
+    }
+
+    // Guarded identically to the definition above so the symbol exists everywhere.
+    EXPORT wxGraphicsRenderer* wxGraphicsRenderer_GetDirect2D()
+    {
+#if defined(__WXMSW__) && wxUSE_GRAPHICS_DIRECT2D
+        return wxGraphicsRenderer_GetDirect2DRenderer(nullptr);
+#else
         return nullptr;
 #endif
     }
@@ -933,6 +1063,11 @@ extern "C"
     {
         wxSize value = ((wxGraphicsContext*) pObject)->FromDIP(*(wxSize*) sz);
         return new wxSize(value);
+    }
+
+    EXPORT int wxGraphicsContext_FromDIPInt(void* pObject, int value)
+    {
+        return ((wxGraphicsContext*) pObject)->FromDIP(value);
     }
 
     EXPORT int wxGraphicsContext_SetAntialiasMode(void* pObject, int antialias)

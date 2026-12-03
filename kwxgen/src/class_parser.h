@@ -27,6 +27,10 @@ struct ClassParseResult
         free_functions;  // exp* and other non-class free functions found in kwx_classes.h
     // Maps concrete class → list of mixin classes it implements.
     std::unordered_map<std::string, std::vector<std::string>> mixin_map;
+    // Complete (non-opaque) struct definitions in the expanded header text: typedef name →
+    // struct tag (empty for an untagged definition). Opaque `typedef struct Foo Foo;`
+    // declarations are not recorded — their pointers cross the FFI as void*.
+    std::unordered_map<std::string, std::string> complete_structs;
 };
 
 ClassParseResult ParseClasses(const std::filesystem::path& file_path);

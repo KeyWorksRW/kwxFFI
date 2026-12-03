@@ -40,4 +40,9 @@ extern "C"
     {
         return self->GetTime(hour, min, sec);
     }
+
+    // wxTP_DEFAULT is the default style of wxTimePickerCtrl (wx/timectrl.h).  surface-gen
+    // cannot emit it because the enumerator is declared inside `#if wxUSE_TIMEPICKCTRL`; the
+    // accessor lets a binding name the mandatory style argument instead of passing 0.
+    WXFFI_CONSTANT_INT(expwxTP_DEFAULT, wxTP_DEFAULT)
 }

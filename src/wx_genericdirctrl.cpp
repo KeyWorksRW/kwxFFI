@@ -122,6 +122,14 @@ extern "C"
         self->SetPath(*path);
     }
 
+    // A wxGenericDirCtrl applies its DIRCTRL_* bits while creating the tree, so changing them
+    // on a live control means storing the new window style and rebuilding the tree from it.
+    EXPORT void wxGenericDirCtrl_SetFlags(wxGenericDirCtrl* self, long flags)
+    {
+        self->SetWindowStyle(flags);
+        self->ReCreateTree();
+    }
+
     EXPORT void wxGenericDirCtrl_ShowHidden(wxGenericDirCtrl* self, bool show)
     {
         self->ShowHidden(show);

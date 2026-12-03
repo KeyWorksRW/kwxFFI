@@ -106,6 +106,20 @@ int wxTimeSpan_GetSeconds(TSelf(wxTimeSpan) pObject);
 int wxTimeSpan_GetMilliseconds(TSelf(wxTimeSpan) pObject);
 int wxTimeSpan_GetValue(TSelf(wxTimeSpan) pObject);
 TClass(wxString) wxTimeSpan_Format(TSelf(wxTimeSpan) pObject, TClass(wxString) format);
+// The static scalar factories (wxTimeSpan::Day(), Days(long), ...).  Each returns a new span
+// the caller owns; the earlier CreateFrom* wrappers remain for the existing bindings.
+TClassOwned(wxTimeSpan) wxTimeSpan_Day();
+TClassOwned(wxTimeSpan) wxTimeSpan_Days(long days);
+TClassOwned(wxTimeSpan) wxTimeSpan_Hour();
+TClassOwned(wxTimeSpan) wxTimeSpan_Hours(long hours);
+TClassOwned(wxTimeSpan) wxTimeSpan_Millisecond();
+TClassOwned(wxTimeSpan) wxTimeSpan_Minute();
+TClassOwned(wxTimeSpan) wxTimeSpan_Minutes(long minutes);
+TClassOwned(wxTimeSpan) wxTimeSpan_Second();
+TClassOwned(wxTimeSpan) wxTimeSpan_Week();
+TClassOwned(wxTimeSpan) wxTimeSpan_Weeks(long weeks);
+// In-place negation (wxTimeSpan::Neg); Negate/NegateInPlace cover the value-returning form.
+void wxTimeSpan_Neg(TSelf(wxTimeSpan) pObject);
 
 // ---------------------------------------------------------------------------
 // wxDateSpan
@@ -140,6 +154,18 @@ void wxDateSpan_NegateInPlace(TSelf(wxDateSpan) pObject);
 void wxDateSpan_Multiply(TSelf(wxDateSpan) pObject, int factor, TClassRef(wxDateSpan) ref);
 void wxDateSpan_MultiplyInPlace(TSelf(wxDateSpan) pObject, int factor);
 TBool wxDateSpan_IsEqualTo(TSelf(wxDateSpan) pObject, TClass(wxDateSpan) other);
+// The static scalar factories (wxDateSpan::Day(), Days(int), ...).  Each returns a new span
+// the caller owns.
+TClassOwned(wxDateSpan) wxDateSpan_Day();
+TClassOwned(wxDateSpan) wxDateSpan_Days(int days);
+TClassOwned(wxDateSpan) wxDateSpan_Month();
+TClassOwned(wxDateSpan) wxDateSpan_Months(int months);
+TClassOwned(wxDateSpan) wxDateSpan_Week();
+TClassOwned(wxDateSpan) wxDateSpan_Weeks(int weeks);
+TClassOwned(wxDateSpan) wxDateSpan_Year();
+TClassOwned(wxDateSpan) wxDateSpan_Years(int years);
+// In-place negation (wxDateSpan::Neg); Negate/NegateInPlace cover the value-returning form.
+void wxDateSpan_Neg(TSelf(wxDateSpan) pObject);
 
 // ---------------------------------------------------------------------------
 // wxLocale
@@ -169,6 +195,21 @@ TClass(wxString) wxLocale_GetOSInfo(int index, int category);
 TBool wxLocale_IsAvailable(int language);
 TClass(wxString) wxLocale_GetLanguageName(int language);
 TClass(wxString) wxLocale_GetLanguageCanonicalName(int language);
+
+// ---- Phase 6 W0 round 4: the remaining public members of wxLocale ----
+// The object-creating constructors.  wxLocale() creates an uninitialised object to be set up
+// with Init()/InitFromName(); CreateFromName() is the four-argument name constructor (the
+// two-argument wxLocale_Create(int, int) already exists).
+TClass(wxLocale) wxLocale_CreateDefault();
+TClass(wxLocale) wxLocale_CreateFromName(TClass(wxString) name, TClass(wxString) short_name,
+                                         TClass(wxString) locale, TBool load_default);
+// Both return a pointer into wxWidgets' language database (nullptr when unknown).  Pass it to
+// the wxLanguageInfo_* accessors; wxWidgets owns it and it must never be deleted.
+void* wxLocale_FindLanguageInfo(TClass(wxString) locale);
+void* wxLocale_GetLanguageInfo(int language);
+// Releases the compiled-in language database.  wxLocale::CreateLanguagesDB() is the build-time
+// counterpart that regenerates it for the wxWidgets source tree; see the exclusion ledger.
+void wxLocale_DestroyLanguagesDB();
 
 // ---------------------------------------------------------------------------
 // wxUILocale
@@ -204,6 +245,73 @@ int wxUILocale_GetSystemLanguage();
 int wxUILocale_GetSystemLocale();
 TClass(wxString) wxUILocale_GetLanguageName(int language);
 TClass(wxString) wxUILocale_GetLanguageCanonicalName(int language);
+// wxUILocale::GetPreferredUILanguages() returns a wxVector<wxString>, which cannot cross the
+// C boundary; the wrapper copies it into a wxArrayString the caller owns (delete it with
+// wxArrayString_Delete).  Feed the result to wxJoin(arr, ',') for the one-line form.
+TClassOwned(wxArrayString) wxUILocale_GetPreferredUILanguages();
+// wxUILocale::FindLanguageInfo(locale) -- returns the wxLanguageInfo for a BCP 47 or POSIX
+// locale name, or nullptr when the name is unknown.  Pass the result to the wxLanguageInfo
+// accessors below; wxWidgets owns the object, never delete it.
+void* wxUILocale_FindLanguageInfo(TClass(wxString) locale);
+
+// ---- Phase 6 W0 round 4: the value types wxUILocale returns ----
+// wxLocaleIdent, wxLocaleNumberFormatting and wxLocaleCurrencyInfo are returned by value and are
+// not wrapped classes, so each member below is a scalar component accessor computed by calling
+// the C++ member once (the wxFileName / wxXmlDoctype decomposition rule, docs/expressiveness.md
+// "nested types").  Every string is a dup'ed UTF-8 TString released with wxCFree.
+//
+// GetLocaleId().GetName() is the platform-dependent locale name ("de_DE.UTF-8") and GetTag()
+// the BCP 47-like tag ("de-DE"); together they identify the locale the object was built from.
+// The system variants are the two spellings of GetSystemLocaleId().
+TString wxUILocale_GetLocaleIdName(TSelf(wxUILocale) pObject);
+TString wxUILocale_GetLocaleIdTag(TSelf(wxUILocale) pObject);
+TString wxUILocale_GetSystemLocaleIdName();
+TString wxUILocale_GetSystemLocaleIdTag();
+// GetNumberFormatting(): the separators and the digit layout of the locale's number format.
+// Grouping is a wxVector<int> report; it crosses as the Count/At pair §6.0 prescribes.
+TString wxUILocale_GetNumberFormattingGroupSeparator(TSelf(wxUILocale) pObject);
+TString wxUILocale_GetNumberFormattingDecimalSeparator(TSelf(wxUILocale) pObject);
+int wxUILocale_GetNumberFormattingFractionalDigits(TSelf(wxUILocale) pObject);
+int wxUILocale_GetNumberFormattingGroupingCount(TSelf(wxUILocale) pObject);
+int wxUILocale_GetNumberFormattingGroupingAt(TSelf(wxUILocale) pObject, int index);
+// GetCurrencyInfo(): the currency symbol/code/position already have their own members
+// (GetCurrencySymbol/GetCurrencyCode/GetCurrencySymbolPosition); these four expose the money
+// number format that only the wxLocaleCurrencyInfo value carries.
+TString wxUILocale_GetCurrencyInfoGroupSeparator(TSelf(wxUILocale) pObject);
+TString wxUILocale_GetCurrencyInfoDecimalSeparator(TSelf(wxUILocale) pObject);
+int wxUILocale_GetCurrencyInfoFractionalDigits(TSelf(wxUILocale) pObject);
+int wxUILocale_GetCurrencyInfoGroupingCount(TSelf(wxUILocale) pObject);
+int wxUILocale_GetCurrencyInfoGroupingAt(TSelf(wxUILocale) pObject, int index);
+
+// ---------------------------------------------------------------------------
+// wxLanguageInfo
+// ---------------------------------------------------------------------------
+
+// wxUILocale::GetLanguageInfo() / FindLanguageInfo() return a wxLanguageInfo that wxWidgets
+// owns and that must never be deleted; every accessor here takes that opaque pointer and
+// returns a caller-owned string copy.  GetDescription() is the English name the C++ sample
+// uses in its startup prompt.
+//
+// This block has no wxLanguageInfo_Create and deliberately no wxLanguageInfo_Delete: the
+// only instances are the ones wxWidgets keeps in its language database (the same
+// statics-only shape as the wxNumberFormatter block).
+TClassDef(wxLanguageInfo) TClass(wxString) wxLanguageInfo_GetDescription(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetDescriptionNative(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetCanonicalName(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetLocaleTag(void* pInfo);
+TClass(wxString) wxLanguageInfo_GetLocaleName(void* pInfo);
+int wxLanguageInfo_GetLanguage(void* pInfo);
+int wxLanguageInfo_GetLayoutDirection(void* pInfo);
+
+// ---------------------------------------------------------------------------
+// wxFileTranslationsLoader
+// ---------------------------------------------------------------------------
+
+// wxFileTranslationsLoader::AddCatalogLookupPathPrefix() is a static: the existing
+// wxLocale_AddCatalogLookupPathPrefix() export takes a receiver, so a port had to pass a null
+// wxLocale.  This form needs no object at all.  Call it before AddCatalog().
+TClassDef(wxFileTranslationsLoader) void wxFileTranslationsLoader_AddCatalogLookupPathPrefix(
+    TClass(wxString) prefix);
 
 // ---------------------------------------------------------------------------
 // wxTranslations
@@ -238,6 +346,13 @@ TBool wxTranslations_IsLoaded(TSelf(wxTranslations) pObject, TClass(wxString) do
 TClass(wxString)
     wxTranslations_GetTranslatedString(TSelf(wxTranslations) pObject, TClass(wxString) text,
                                        TClass(wxString) domain, TClass(wxString) context);
+// The plural overload of wxTranslations::GetTranslatedString(): `n` selects the plural form
+// inside the catalog, so the caller does not pass the plural msgid.  Returns nullptr when
+// the catalog has no translation for `text`, exactly like the singular form above.
+TClass(wxString)
+    wxTranslations_GetTranslatedStringPlural(TSelf(wxTranslations) pObject, TClass(wxString) text,
+                                             unsigned int n, TClass(wxString) domain,
+                                             TClass(wxString) context);
 TClass(wxString) wxTranslations_GetHeaderValue(TSelf(wxTranslations) pObject,
                                                TClass(wxString) header, TClass(wxString) domain);
 TClass(wxString) wxTranslations_GetUntranslatedString(TClass(wxString) text);
@@ -270,6 +385,38 @@ TClass(wxString) wxNumberFormatter_RemoveCurrencySymbolOrCode(TClass(wxString) t
 // back into the `gui` profile through the reference closure.
 TClassDefExtend(wxConfigBase, wxObject) void wxConfigBase_DontCreateOnDemand();
 long wxConfigBase_ReadLong(TSelf(wxConfigBase) pObject, TClass(wxString) key, long def_val);
+
+// The Read()/Write() overloads a port needs beyond the typed Read*/Write* accessors above.
+// Each is a distinct C signature (docs/expressiveness.md section 1): a T...Out parameter
+// returns the success flag and writes the value; a nullable pointer is documented per export.
+// The wxString-returning forms hand back a dup'ed UTF-8 TString released with wxCFree.
+TBool wxConfigBase_ReadAsBool(TSelf(wxConfigBase) pObject, TClass(wxString) key, TBoolOut value);
+TBool wxConfigBase_ReadAsBoolDefault(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                     TBoolOut value, TBool def_val);
+TBool wxConfigBase_ReadAsInt(TSelf(wxConfigBase) pObject, TClass(wxString) key, TIntOut value);
+TBool wxConfigBase_ReadAsIntDefault(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                    TIntOut value, int def_val);
+TBool wxConfigBase_ReadAsLongDefault(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                     TLongOut value, long def_val);
+long wxConfigBase_ReadAsLong(TSelf(wxConfigBase) pObject, TClass(wxString) key, long def_val);
+TBool wxConfigBase_ReadAsDouble(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                TDoubleOut value);
+TBool wxConfigBase_ReadAsDoubleDefault(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                       TDoubleOut value, double def_val);
+TBool wxConfigBase_ReadAsLongLong(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                  TInt64Out value);
+TBool wxConfigBase_ReadAsLongLongDefault(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                         TInt64Out value, TInt64 def_val);
+TString wxConfigBase_ReadAsString(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                  TString def_val);
+TString wxConfigBase_ReadWithDefault(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                                     TClass(wxString) def_val);
+TInt64 wxConfigBase_ReadLongLong(TSelf(wxConfigBase) pObject, TClass(wxString) key, TInt64 def_val);
+TBool wxConfigBase_WriteULong(TSelf(wxConfigBase) pObject, TClass(wxString) key,
+                              unsigned long value);
+TBool wxConfigBase_WriteLongLong(TSelf(wxConfigBase) pObject, TClass(wxString) key, TInt64 value);
+TBool wxConfigBase_WriteULongLong(TSelf(wxConfigBase) pObject, TClass(wxString) key, TInt64 value);
+void wxConfigBase_UnShare(TSelf(wxConfigBase) pObject);
 
 // ---------------------------------------------------------------------------
 // wxConfig
@@ -464,3 +611,21 @@ TClassOwned(wxVariant) wxVariant_Item(TSelf(wxVariant) pObject, size_t index);
 // Extracts the wxFont held by a "wxFont" variant; null for any other type.  The
 // caller owns the returned wxFont.
 TClassOwned(wxFont) wxVariant_GetFont(TSelf(wxVariant) pObject);
+// The remaining typed conversions of wxVariant::Convert.  Each returns false when the variant
+// cannot be converted to the requested type.
+TBool wxVariant_ConvertToChar(TSelf(wxVariant) pObject, TCharOut value);
+TBool wxVariant_ConvertToInt64(TSelf(wxVariant) pObject, TInt64Out value);
+TBool wxVariant_ConvertToUInt64(TSelf(wxVariant) pObject, TInt64Out value);
+TBool wxVariant_ConvertToString(TSelf(wxVariant) pObject, TClass(wxString) value);
+// Typed accessors that hand back a value object the caller owns, plus the 64-bit accessors,
+// which cross as a scalar (TInt64): the unsigned value keeps its bit pattern.
+TClassOwned(wxAny) wxVariant_GetAny(TSelf(wxVariant) pObject);
+TClassOwned(wxDateTime) wxVariant_GetDateTime(TSelf(wxVariant) pObject);
+TInt64 wxVariant_GetLongLong(TSelf(wxVariant) pObject);
+TInt64 wxVariant_GetULongLong(TSelf(wxVariant) pObject);
+// GetInteger is the published alias of GetLong.
+long wxVariant_GetInteger(TSelf(wxVariant) pObject);
+// Copy-on-write safety: Unshare() is wxVariant's own (bool) method, UnShare() the wxObject one
+// it derives from.
+TBool wxVariant_Unshare(TSelf(wxVariant) pObject);
+void wxVariant_UnShare(TSelf(wxVariant) pObject);

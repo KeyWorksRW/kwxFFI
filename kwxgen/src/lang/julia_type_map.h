@@ -200,16 +200,18 @@ inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p)
         return result;
     }
 
-    // Output geometry void pointers
+    // Opaque output geometry parameters → Ptr{Cint}: the declarations are void*, but the pointee
+    // is an int and the idiomatic layer passes Ref{Int32}, which must match exactly.
     if (p.macro_name == "TPointOutVoid" || p.macro_name == "TSizeOutVoid" ||
         p.macro_name == "TRectOutVoid" || p.macro_name == "TVectorOutVoid")
     {
         for (auto& n: JuliaSplitMacroArg(p.macro_arg))
-            result.push_back({ "Ptr{Cvoid}", n });
+            result.push_back({ "Ptr{Cint}", n });
         return result;
     }
 
-    if (p.macro_name == "TSizeOutDouble")
+    // Output double geometry parameters → Ptr{Cdouble} pointers
+    if (p.macro_name == "TSizeOutDouble" || p.macro_name == "TPointOutDouble")
     {
         for (auto& n: JuliaSplitMacroArg(p.macro_arg))
             result.push_back({ "Ptr{Cdouble}", n });

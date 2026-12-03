@@ -153,6 +153,15 @@ extern "C"
                                           style);
     }
 
+    // The wxBitmapBundle overload of the constructor; see include/kwx_classes.h for why it
+    // is a separate export from wxStaticBitmap_Create.
+    EXPORT void* wxStaticBitmap_CreateWithBundle(wxWindow* parent, int id, wxBitmapBundle* bitmap,
+                                                 int x, int y, int width, int height, int style)
+    {
+        return static_cast<void*>(
+            new wxStaticBitmap(parent, id, *bitmap, wxPoint(x, y), wxSize(width, height), style));
+    }
+
     EXPORT void wxStaticBitmap_SetIcon(wxStaticBitmap* self, wxIcon* icon)
     {
         self->SetIcon(*icon);

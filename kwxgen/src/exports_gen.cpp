@@ -8,6 +8,7 @@
 #include "exports_gen.h"
 
 #include "file_writer.h"
+#include "lang/lang_cpphost.h"
 
 #include <algorithm>
 #include <format>
@@ -69,6 +70,14 @@ std::vector<std::string> CollectExportSymbols(const ParsedFFI& ffi_data)
         {
             symbols.push_back(func.method_name);
         }
+    }
+
+    // The kwxApp_* application bridge emitted by `generate-app --lang cpp` and compiled into
+    // kwxFFI.  The list comes from the emitter (CppHostBridgeSymbols) rather than being
+    // restated here, so the emitted header/source and the export set cannot drift apart.
+    for (const std::string_view bridge_symbol: CppHostBridgeSymbols())
+    {
+        symbols.emplace_back(bridge_symbol);
     }
 
     // Sort and deduplicate for stable, deterministic output.

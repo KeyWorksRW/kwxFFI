@@ -129,6 +129,10 @@ int exp_wxEVT_DROP_FILES();
 int exp_wxEVT_INIT_DIALOG();
 int exp_wxEVT_IDLE();
 int exp_wxEVT_UPDATE_UI();
+// EVT_UPDATE_UI_RANGE(id1, id2, func) is an event-table macro, not an event type of its
+// own: it registers wxEVT_UPDATE_UI for an id range.  A range bind is
+// Bind(id1, id2, EVT_UPDATE_UI_RANGE, ...), so this accessor answers that event id.
+int exp_wxEVT_UPDATE_UI_RANGE();
 int exp_wxEVT_SIZING();
 int exp_wxEVT_MOVING();
 int exp_wxEVT_MOVE_START();
@@ -435,6 +439,15 @@ int exp_wxEVT_WEBVIEW_CREATED();
 int exp_wxEVT_WEBVIEW_NEWWINDOW_FEATURES();
 int exp_wxEVT_WEBVIEW_PDF_SAVED();
 int exp_wxEVT_WEBVIEW_WINDOW_CLOSE_REQUESTED();
+int exp_wxEVT_BOOKCTRL_PAGE_CHANGED();
+int exp_wxEVT_COMMAND_MENU_SELECTED();
+// The widgets sample aliases this name to whichever book control the build uses
+// (wxEVT_TREEBOOK_PAGE_CHANGED or wxEVT_BOOKCTRL_PAGE_CHANGED); the accessor reports the
+// default book control's page-changed id.
+int exp_wxEVT_COMMAND_WIDGETS_PAGE_CHANGED();
+int exp_wxEVT_STYLUS_DOWN();
+int exp_wxEVT_STYLUS_UP();
+int exp_wxEVT_STYLUS_UPDATE();
 
 /*
  * Sample-defined event types.

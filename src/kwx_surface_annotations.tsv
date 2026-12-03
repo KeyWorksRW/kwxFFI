@@ -1,0 +1,133 @@
+# Surface annotations for `kwxgen surface-gen` (plan §4.3).
+#
+# This file is the ONLY place for a non-mechanical decision. Everything else follows the
+# conservative defaults the generator applies, and every member that has no row here is
+# listed in the `needs-annotation` report the command prints.
+#
+# Columns (TAB separated):
+#
+#   class    member    directive    value    note
+#
+# `member` may be `*` (every member of the class) or `Name#N` (the Nth overload of `Name`,
+# 1-based, in header declaration order).
+#
+# Vocabuary (plan §4.3):
+#
+#   ownership <owned|borrowed>     the returned object: `owned` only with a source-level
+#                                  proof that the body allocates (new/Clone/dup)
+#   nullable <1|0>                 the class-valued parameters may be null; the body then
+#                                  null-tests them instead of dereferencing
+#   default-ctor <1|0>             also emit `<Class>_CreateDefault()` (the generator does
+#                                  this by itself when a C++ constructor has all defaults)
+#   overload-suffix <suffix>       suffix for this overload's export (`Method<suffix>`);
+#                                  the generator's table covers the documented precedents
+#   hook <1|0>                     the member is a public/protected virtual that needs a
+#                                  hook family (Phase 6.2); the call wrapper is still emitted
+#   skip <reason>                  omit the member; reason is the plan §3 vocabulary
+#                                  (language-native | non-portable | internal |
+#                                  deprecated-dead | platform-absent)
+#   string-shape <TClass|TString>  `wxString` params and returns cross as a borrowed
+#                                  `wxString*` (TClass, the default) or as UTF-8 `char*`
+#                                  (TString, caller frees)
+#   receiver <self|static>         force the C++ static/instance distinction when the
+#                                  header's spelling is not what the surface wants
+#   base-fallback <1|0>            the hook family must fall back to the base class
+#                                  implementation (Phase 6.2)
+
+# ---------------------------------------------------------------------------
+# Pilot rows (Phase 2)
+# ---------------------------------------------------------------------------
+# MacClipGrandChildren() is declared inside `#ifdef __WXMAC__` in
+# wx/splitter.h; the header index reads the union of every platform branch, so the
+# member is visible to the generator even though the MSW build has no such function.
+wxSplitterWindow	MacClipGrandChildren	skip	platform-absent	macOS only; the MSW build does not declare a definition
+
+# ---------------------------------------------------------------------------
+# Phase 5: classes whose wx header cannot be compiled on this platform
+# ---------------------------------------------------------------------------
+# `wx/msw/mfc.h` starts with `#error` unless the MFC headers came first, and
+# `wx/unix/glcanvas.h` declares a class that only exists in a unix build. Neither class can
+# have generated bodies, so every member is skipped (`*`): the declaration stays -- a
+# binding still needs the type name -- and the class contributes no exports.
+wxAppWithMFC	*	skip	platform-absent	MFC-only header; wx/msw/mfc.h refuses to compile without MFC
+wxGLCanvasUnix	*	skip	platform-absent	unix-only class; wx/unix/glcanvas.h has no MSW definition
+# The MSW build sets wxUSE_WEBVIEW_EDGE=0, so wx/msw/webview_edge.h declares nothing.
+wxWebViewEdge	*	skip	platform-absent	wxUSE_WEBVIEW_EDGE is 0 in this build
+# The generic MDI window family and the generic time picker are header-only here: the MSW
+# build compiles no definition into any wxWidgets library (the native wxMDI* /
+# wxTimePickerCtrl is used), so a wrapper would not link.
+wxGenericMDIParentFrame	*	skip	platform-absent	generic MDI is not compiled into the MSW libraries
+wxGenericMDIChildFrame	*	skip	platform-absent	generic MDI is not compiled into the MSW libraries
+wxGenericMDIClientWindow	*	skip	platform-absent	generic MDI is not compiled into the MSW libraries
+wxTimePickerCtrlGeneric	*	skip	platform-absent	generic time picker is not compiled into the MSW libraries
+
+# ---------------------------------------------------------------------------
+# Phase 5: members the generator cannot express yet (reported per class)
+# ---------------------------------------------------------------------------
+# Each of these is excluded for a reason from the plan vocabulary, not because the member
+# is unimportant; the member-breadth phase revisits them one at a time.
+#
+# GetTypeInfo() is declared under `#if wxUSE_EXTENDED_RTTI` in wxAnyValueType; the header
+# index reads every preprocessor branch and attributes it to wxAny.
+wxAny	GetTypeInfo	skip	platform-absent	declared only under wxUSE_EXTENDED_RTTI, which is 0 in this build
+# A wxVariant*[] argument array has no C spelling (the element the callee sees is a pointer
+# to a pointer).
+wxAutomationObject	Invoke	skip	non-portable	wxVariant*[] argument array
+wxAutomationObject	CallMethodArray	skip	non-portable	wxVariant*[] argument array
+wxAutomationObject	GetProperty	skip	non-portable	wxVariant*[] argument array
+wxAutomationObject	GetPropertyArray	skip	non-portable	wxVariant*[] argument array
+wxAutomationObject	PutPropertyArray	skip	non-portable	wxVariant*[] argument array
+# A bool* out-parameter crosses as TBoolOut (int*), which is a different pointee type.
+wxBestHelpController	GetFrameParameters	skip	non-portable	bool* out-parameter
+# Constructors that take a wxCharTypeBufferBase template base or an HWND/argv pair.
+wxCharBuffer	wxCharBuffer	skip	non-portable	wxCharTypeBufferBase template base parameter
+wxInitializer	wxInitializer	skip	non-portable	argc/argv constructor
+wxNativeContainerWindow	wxNativeContainerWindow	skip	non-portable	HWND constructor
+wxNativeContainerWindow	Create	skip	non-portable	HWND handle parameter
+# wxEventLoopSource exists only in a unix build (TODO in wx/evtloop.h).
+wxEventLoopBase	AddSourceForFD	skip	platform-absent	wxEventLoopSource is unix-only
+# A function-pointer parameter has no C spelling of its own type.
+wxFileDialogBase	SetExtraControlCreator	skip	non-portable	ExtraControlCreatorFunction parameter
+# STL iterators.
+wxGridBlocks	begin	skip	non-portable	STL iterator return
+wxGridBlocks	end	skip	non-portable	STL iterator return
+# Nested value/proxy types.
+wxUniChar	AsUTF8	skip	non-portable	Utf8CharBuffer proxy return
+wxUniChar	wxUniChar#4	skip	non-portable	nested value_type constructor (macro-generated)
+# The accessibility API uses pointer-to-pointer out-parameters.
+wxWindowAccessible	HitTest	skip	non-portable	wxAccessible** out-parameter
+wxWindowAccessible	Navigate	skip	non-portable	wxAccessible** out-parameter
+wxWindowAccessible	GetChild	skip	non-portable	wxAccessible** out-parameter
+wxWindowAccessible	GetParent	skip	non-portable	wxAccessible** out-parameter
+wxWindowAccessible	GetFocus	skip	non-portable	wxAccessible** out-parameter
+# The class owns a Delete(item) member that collides with the destructor export name.
+wxTaskBarJumpListCategory	Delete	overload-suffix	ByItem	the class also has a Delete(item) member; the destructor keeps _Delete
+# wxFileDialogCustomControl already exposes bool GetValue()/SetValue(bool) and
+# GetTextValue(); the text control's wxString accessors cannot carry the same name in a
+# derived binding class (TypeScript rejects the override), so they get the `Text` suffix.
+wxFileDialogTextCtrl	GetValue	overload-suffix	Text	wxString accessor; the base wrapper's GetValue() is bool
+wxFileDialogTextCtrl	SetValue	overload-suffix	Text	wxString accessor; the base wrapper's SetValue() is bool
+# wxNativeContainerWindow overrides Iconize() with a wxFAIL_MSG stub that returns nothing,
+# while wxWindow::Iconize() returns bool; a same-named override would be a type error.
+wxNativeContainerWindow	Iconize	overload-suffix	NoResult	void override of a bool-returning base method
+#
+# Conservative defaults the generator applies when there is no row (plan §4.3):
+#   * class-valued parameters are borrowed and non-null;
+#   * a return of a class type is borrowed unless annotated `owned`; a by-value class
+#     return additionally has to allocate, so it is emitted as `TClassOwned` and the
+#     upgrade is reported;
+#   * a `wxString*` return is borrowed and the body allocates the `wxString` copy;
+#   * a `char*` return is `TString` (a `::wxStrdup` copy the caller frees with `wxCFree`).
+#
+# Documented precedents encoded in the generator's overload table (not rows here):
+#   wxDC_FromDIP(int) / wxDC_FromDIPSize(wxSize)
+#   wxFile_Create(...) constructor / wxFile_CreateOnDisk(...) member
+#
+# Column order: class <TAB> member <TAB> directive <TAB> value <TAB> note
+# ---------------------------------------------------------------------------
+# Phase 6 residual R8b: the wxInfoDC value-returning GetSizeMM overload.
+# The generator's default ordinal suffix would be "2", and member-inventory can only
+# attribute an export whose suffix starts with an upper-case letter, so the second
+# overload gets the documented word suffix instead.
+wxInfoDC	GetSizeMM#2	overload-suffix	Value	the wxSize-returning overload of wxInfoDC::GetSizeMM (wx/dcclient.h:95)
+wxInfoDC	GetSize#2	overload-suffix	Value	the wxSize-returning overload of wxInfoDC::GetSize (wx/dcclient.h:93)

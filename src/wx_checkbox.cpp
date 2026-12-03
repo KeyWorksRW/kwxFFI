@@ -46,6 +46,11 @@ extern "C"
         return self->GetValue();
     }
 
+    EXPORT int wxCheckBox_IsChecked(wxCheckBox* self)
+    {
+        return self->IsChecked();
+    }
+
     EXPORT int wxCheckBox_Get3StateValue(wxCheckBox* self)
     {
         return static_cast<int>(self->Get3StateValue());

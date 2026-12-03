@@ -67,10 +67,9 @@ extern "C"
         return self->FindMenuItem(*menuString, *itemString);
     }
 
-    EXPORT void* wxMenuBar_FindItem(wxMenuBar* self, int id)
+    EXPORT wxMenuItem* wxMenuBar_FindItem(wxMenuBar* self, int id)
     {
-        wxMenu* foo = new wxMenu;
-        return (void*) self->FindItem(id, &foo);
+        return self->FindItem(id);
     }
 
     EXPORT int wxMenuBar_FindMenu(wxMenuBar* self, wxString* title)
@@ -122,9 +121,9 @@ extern "C"
         return result;
     }
 
-    EXPORT void wxMenuBar_Enable(wxMenuBar* self, bool enable)
+    EXPORT int wxMenuBar_Enable(wxMenuBar* self, bool enable)
     {
-        self->Enable(enable);
+        return self->Enable(enable) ? 1 : 0;
     }
 
     EXPORT void wxMenuBar_SetLabel(wxMenuBar* self, wxString* str)

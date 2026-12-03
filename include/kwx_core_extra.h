@@ -62,6 +62,23 @@ void wxPlatformInfo_SetNativeCpuArchitectureName(TSelf(wxPlatformInfo) pObject,
 void wxPlatformInfo_SetDesktopEnvironment(TSelf(wxPlatformInfo) pObject,
                                           TClass(wxString) desktop_environment);
 
+// ---- Phase 6 W0 round 4: the remaining public members of wxPlatformInfo ----
+// Version tests against the running OS/toolkit.  Both parameters of the C++ signature default
+// to 0 and are explicit here (docs/expressiveness.md §6).
+TBool wxPlatformInfo_CheckOSVersion(TSelf(wxPlatformInfo) pObject, int major, int minor, int micro);
+TBool wxPlatformInfo_CheckToolkitVersion(TSelf(wxPlatformInfo) pObject, int major, int minor,
+                                         int micro);
+// GetLinuxDistributionInfo() returns a wxLinuxDistributionInfo value type that the surface does
+// not wrap; its six fields cross as scalar component accessors (the wxFileName / wxXmlDoctype
+// decomposition rule, docs/expressiveness.md § "nested types").  Every string is a dup'ed UTF-8
+// TString released with wxCFree; all six are empty when the platform has no lsb_release data.
+TString wxPlatformInfo_GetLinuxDistributionInfoId(TSelf(wxPlatformInfo) pObject);
+TString wxPlatformInfo_GetLinuxDistributionInfoRelease(TSelf(wxPlatformInfo) pObject);
+TString wxPlatformInfo_GetLinuxDistributionInfoCodeName(TSelf(wxPlatformInfo) pObject);
+TString wxPlatformInfo_GetLinuxDistributionInfoDescription(TSelf(wxPlatformInfo) pObject);
+TString wxPlatformInfo_GetLinuxDistributionInfoParentName(TSelf(wxPlatformInfo) pObject);
+TString wxPlatformInfo_GetLinuxDistributionInfoParentCodeName(TSelf(wxPlatformInfo) pObject);
+
 // ---------------------------------------------------------------------------
 // wxSecretValue / wxSecretStore
 // ---------------------------------------------------------------------------
@@ -147,6 +164,9 @@ void wxXmlNode_SetParent(TSelf(wxXmlNode) pObject, TClass(wxXmlNode) parent);
 int wxXmlNode_GetLineNumber(TSelf(wxXmlNode) pObject);
 TBool wxXmlNode_GetNoConversion(TSelf(wxXmlNode) pObject);
 void wxXmlNode_SetNoConversion(TSelf(wxXmlNode) pObject, TBool no_conversion);
+// True when the node is a whitespace-only text node (the parser keeps them only when the
+// document was loaded with wxXMLDOC_KEEP_WHITESPACE_NODES).
+TBool wxXmlNode_IsWhitespaceOnly(TSelf(wxXmlNode) pObject);
 
 // ---------------------------------------------------------------------------
 // wxXmlDocument
@@ -340,6 +360,27 @@ TClass(wxString) wxFileName_GetForbiddenChars(int format);
 TClass(wxString) wxFileName_StripExtension(TClass(wxString) full_name);
 TBool wxFileName_IsCaseSensitive(int format);
 
+// Temporary names, long and short paths, shortcut targets and the static size/volume
+// helpers.  AssignTempFileName/AssignTempDirName create the entry on disk and assign its
+// path to the object; the Create-named static spellings of the same two operations are
+// excluded (see docs/non_goals.md).  Every path returned here is a dup'ed UTF-8 TString
+// released with wxCFree.
+void wxFileName_AssignTempFileName(TSelf(wxFileName) pObject, TClass(wxString) prefix);
+void wxFileName_AssignTempDirName(TSelf(wxFileName) pObject, TClass(wxString) prefix);
+TString wxFileName_GetShortPath(TSelf(wxFileName) pObject);
+TString wxFileName_GetLongPath(TSelf(wxFileName) pObject);
+// Reads a Windows .lnk target; `arguments` may be null. Returns false when the path is not
+// a shortcut or the caller is not on a platform with shell shortcuts (MSW + wxUSE_OLE).
+TBool wxFileName_GetShortcutTarget(TSelf(wxFileName) pObject, TClass(wxString) shortcut_path,
+                                   TClass(wxString) target_filename, TClass(wxString) arguments);
+// Static form of GetSize(): the size of `file` in bytes, or -1 when it cannot be
+// determined (wxFileName::GetSize returns wxInvalidSize, whose bit pattern is -1).
+TInt64 wxFileName_GetSizeForPath(TClass(wxString) file);
+// Needs a file-system-volume platform (MSW); an empty string elsewhere.
+TString wxFileName_GetVolumeString(char drive, int flags);
+// Static form of the instance SetCwd(): same operation, path instead of receiver.
+TBool wxFileName_SetCwd(TClass(wxString) cwd_path);
+
 // ---------------------------------------------------------------------------
 // wxDir / wxDirTraverser
 // ---------------------------------------------------------------------------
@@ -420,6 +461,7 @@ TClass(wxString) wxStandardPaths_MakeConfigFileName(TSelf(wxStandardPaths) pObje
 int wxStandardPaths_GetFileLayout(TSelf(wxStandardPaths) pObject);
 void wxStandardPaths_SetFileLayout(TSelf(wxStandardPaths) pObject, int layout);
 void wxStandardPaths_UseAppInfo(TSelf(wxStandardPaths) pObject, int info);
+TBool wxStandardPaths_UsesAppInfo(TSelf(wxStandardPaths) pObject, int info);
 
 // Both groups below are exported on every platform; a platform that does not
 // implement a wrapper returns an empty string or performs no operation.

@@ -12,8 +12,22 @@
 // every configuration.
 #include <wx/dvrenderers.h>
 
+// NMHDR, RECT and BCN_DROPDOWN for the kwxNativeWindow WM_NOTIFY decoders below.
+// The widgets sample includes the same header for the same reason
+// (wxSamples/src/widgets/native.cpp:61).
+#ifdef __WXMSW__
+    #include "wx/msw/wrapcctl.h"
+#endif
+
 #include <cstdint>
+#include <istream>
+#include <memory>
+#include <ostream>
 #include <unordered_set>
+
+// wxThread, wxMutex, wxMutexLocker and wxSemaphore: wxTextCompleterSimple has
+// to hand its callback over to the main thread (see GetCompletions() below).
+#include <wx/thread.h>
 
 // The class definitions live in include/kwx_helper_hooks.h; that header now
 // carries no export declarations, so it needs no suppression macro.  The
@@ -43,6 +57,7 @@
 kwxAppConsole::kwxAppConsole(void* pObject) : wxAppConsole()
 {
     m_object = pObject;
+    m_on_init_func = nullptr;
     m_on_cmd_line_parsed_func = nullptr;
     m_on_init_cmd_line_func = nullptr;
     m_on_exit_func = nullptr;
@@ -55,6 +70,15 @@ kwxAppConsole::kwxAppConsole(void* pObject) : wxAppConsole()
     m_on_unhandled_exception_func = nullptr;
     m_rethrow_stored_exception_func = nullptr;
     m_create_traits_func = nullptr;
+}
+
+bool kwxAppConsole::OnInit()
+{
+    if (!m_on_init_func)
+    {
+        return wxAppConsole::OnInit();
+    }
+    return m_on_init_func(m_object) != 0;
 }
 
 bool kwxAppConsole::OnCmdLineParsed(wxCmdLineParser& parser)
@@ -194,9 +218,11 @@ wxAppTraits* kwxAppConsole::CreateTraits()
 kwxApp::kwxApp(void* pObject) : wxApp()
 {
     m_object = pObject;
+    m_on_init_func = nullptr;
     m_on_cmd_line_parsed_func = nullptr;
     m_on_init_cmd_line_func = nullptr;
     m_on_exit_func = nullptr;
+    m_on_run_func = nullptr;
     m_filter_event_func = nullptr;
     m_get_class_info_func = nullptr;
     m_on_assert_failure_func = nullptr;
@@ -206,6 +232,24 @@ kwxApp::kwxApp(void* pObject) : wxApp()
     m_store_current_exception_func = nullptr;
     m_on_exception_in_main_loop_func = nullptr;
     m_rethrow_stored_exception_func = nullptr;
+}
+
+bool kwxApp::OnInit()
+{
+    if (!m_on_init_func)
+    {
+        return wxApp::OnInit();
+    }
+    return m_on_init_func(m_object) != 0;
+}
+
+int kwxApp::OnRun()
+{
+    if (!m_on_run_func)
+    {
+        return wxApp::OnRun();
+    }
+    return m_on_run_func(m_object);
 }
 
 bool kwxApp::OnCmdLineParsed(wxCmdLineParser& parser)
@@ -405,6 +449,30 @@ bool kwxEvtHandler::ProcessEvent(wxEvent& event)
 }
 
 // ---------------------------------------------------------------------------
+// wxWindow
+// ---------------------------------------------------------------------------
+
+kwxWindow::kwxWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
+                     const wxSize& size, long style) : wxWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_do_get_best_client_size_func = nullptr;
+}
+
+wxSize kwxWindow::DoGetBestClientSize() const
+{
+    if (!m_do_get_best_client_size_func)
+    {
+        return wxWindow::DoGetBestClientSize();
+    }
+
+    int width = 0;
+    int height = 0;
+    m_do_get_best_client_size_func(m_object, &width, &height);
+    return wxSize(width, height);
+}
+
+// ---------------------------------------------------------------------------
 // wxPanel
 // ---------------------------------------------------------------------------
 
@@ -416,6 +484,9 @@ kwxPanel::kwxPanel(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint
     m_transfer_data_to_window_func = nullptr;
     m_do_get_best_client_size_func = nullptr;
     m_scroll_window_func = nullptr;
+    m_last_dx = 0;
+    m_last_dy = 0;
+    m_has_last_rect = false;
 }
 
 bool kwxPanel::TransferDataFromWindow()
@@ -451,12 +522,96 @@ wxSize kwxPanel::DoGetBestClientSize() const
 
 void kwxPanel::ScrollWindow(int dx, int dy, const wxRect* rect)
 {
+    m_last_dx = dx;
+    m_last_dy = dy;
+    m_has_last_rect = (rect != nullptr);
+    if (rect != nullptr)
+    {
+        m_last_rect = *rect;
+    }
+
     if (!m_scroll_window_func)
     {
         wxPanel::ScrollWindow(dx, dy, rect);
         return;
     }
     m_scroll_window_func(m_object, dx, dy, (void*) rect);
+}
+
+void kwxPanel::ScrollWindowBase()
+{
+    wxPanel::ScrollWindow(m_last_dx, m_last_dy, m_has_last_rect ? &m_last_rect : nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// kwxScrolledWindow
+// ---------------------------------------------------------------------------
+
+kwxScrolledWindow::kwxScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                     const wxPoint& pos, const wxSize& size, long style) :
+    wxScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_draw_func = nullptr;
+    m_get_size_available_func = nullptr;
+    m_should_scroll_to_child_func = nullptr;
+    m_scroll_window_func = nullptr;
+    m_last_dx = 0;
+    m_last_dy = 0;
+    m_has_last_rect = false;
+}
+
+void kwxScrolledWindow::OnDraw(wxDC& dc)
+{
+    if (!m_on_draw_func)
+    {
+        wxScrolledWindow::OnDraw(dc);
+        return;
+    }
+    m_on_draw_func(m_object, (void*) &dc);
+}
+
+wxSize kwxScrolledWindow::GetSizeAvailableForScrollTarget(const wxSize& size)
+{
+    wxSize available = wxScrolledWindow::GetSizeAvailableForScrollTarget(size);
+    if (!m_get_size_available_func)
+    {
+        return available;
+    }
+    m_get_size_available_func(m_object, &available.x, &available.y);
+    return available;
+}
+
+bool kwxScrolledWindow::ShouldScrollToChildOnFocus(wxWindow* child)
+{
+    if (!m_should_scroll_to_child_func)
+    {
+        return wxScrolledWindow::ShouldScrollToChildOnFocus(child);
+    }
+    return m_should_scroll_to_child_func(m_object, (void*) child) != 0;
+}
+
+void kwxScrolledWindow::ScrollWindow(int dx, int dy, const wxRect* rect)
+{
+    m_last_dx = dx;
+    m_last_dy = dy;
+    m_has_last_rect = (rect != nullptr);
+    if (rect != nullptr)
+    {
+        m_last_rect = *rect;
+    }
+
+    if (!m_scroll_window_func)
+    {
+        wxScrolledWindow::ScrollWindow(dx, dy, rect);
+        return;
+    }
+    m_scroll_window_func(m_object, dx, dy);
+}
+
+void kwxScrolledWindow::ScrollWindowBase()
+{
+    wxScrolledWindow::ScrollWindow(m_last_dx, m_last_dy, m_has_last_rect ? &m_last_rect : nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -647,15 +802,26 @@ kwxVarHScrollHelper::kwxVarHScrollHelper(wxWindow* winToScroll, void* pObject) :
 {
     m_object = pObject;
     m_on_get_column_width_func = nullptr;
+    m_on_get_column_width_data_func = nullptr;
+    m_on_get_column_width_data = nullptr;
+    m_pending_column = 0;
+    m_result = 0;
 }
 
 wxCoord kwxVarHScrollHelper::OnGetColumnWidth(size_t n) const
 {
-    if (!m_on_get_column_width_func)
+    m_pending_column = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_column_width_data_func)
     {
-        return 0;
+        m_on_get_column_width_data_func(m_on_get_column_width_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
     }
-    return m_on_get_column_width_func(m_object, n);
+    if (m_on_get_column_width_func)
+    {
+        return (wxCoord) m_on_get_column_width_func(m_object, n);
+    }
+    return 0;
 }
 
 kwxVarVScrollHelper::kwxVarVScrollHelper(wxWindow* winToScroll, void* pObject) :
@@ -663,15 +829,138 @@ kwxVarVScrollHelper::kwxVarVScrollHelper(wxWindow* winToScroll, void* pObject) :
 {
     m_object = pObject;
     m_on_get_row_height_func = nullptr;
+    m_on_get_row_height_data_func = nullptr;
+    m_on_get_row_height_data = nullptr;
+    m_pending_row = 0;
+    m_result = 0;
 }
 
 wxCoord kwxVarVScrollHelper::OnGetRowHeight(size_t n) const
 {
-    if (!m_on_get_row_height_func)
+    m_pending_row = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_row_height_data_func)
     {
-        return 0;
+        m_on_get_row_height_data_func(m_on_get_row_height_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
     }
-    return m_on_get_row_height_func(m_object, n);
+    if (m_on_get_row_height_func)
+    {
+        return (wxCoord) m_on_get_row_height_func(m_object, n);
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// wxVScrolledWindow / wxHScrolledWindow / wxHVScrolledWindow
+//
+// The wx classes are abstract only because of the pure size virtual(s) a
+// foreign language cannot implement (include/kwx_helper_hooks.h).
+// ---------------------------------------------------------------------------
+
+kwxVScrolledWindow::kwxVScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                       const wxPoint& pos, const wxSize& size, long style) :
+    wxVScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_get_row_height_func = nullptr;
+    m_on_get_row_height_data_func = nullptr;
+    m_on_get_row_height_data = nullptr;
+    m_pending_row = 0;
+    m_result = 0;
+}
+
+wxCoord kwxVScrolledWindow::OnGetRowHeight(size_t n) const
+{
+    m_pending_row = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_row_height_data_func)
+    {
+        m_on_get_row_height_data_func(m_on_get_row_height_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
+    }
+    if (m_on_get_row_height_func)
+    {
+        return (wxCoord) m_on_get_row_height_func(m_object, n);
+    }
+    return 0;
+}
+
+kwxHScrolledWindow::kwxHScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                       const wxPoint& pos, const wxSize& size, long style) :
+    wxHScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_get_column_width_func = nullptr;
+    m_on_get_column_width_data_func = nullptr;
+    m_on_get_column_width_data = nullptr;
+    m_pending_column = 0;
+    m_result = 0;
+}
+
+wxCoord kwxHScrolledWindow::OnGetColumnWidth(size_t n) const
+{
+    m_pending_column = (unsigned int) n;
+    m_result = 0;
+    if (m_on_get_column_width_data_func)
+    {
+        m_on_get_column_width_data_func(m_on_get_column_width_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_result;
+    }
+    if (m_on_get_column_width_func)
+    {
+        return (wxCoord) m_on_get_column_width_func(m_object, n);
+    }
+    return 0;
+}
+
+kwxHVScrolledWindow::kwxHVScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id,
+                                         const wxPoint& pos, const wxSize& size, long style) :
+    wxHVScrolledWindow(parent, id, pos, size, style)
+{
+    m_object = pObject;
+    m_on_get_row_height_func = nullptr;
+    m_on_get_row_height_data_func = nullptr;
+    m_on_get_row_height_data = nullptr;
+    m_on_get_column_width_func = nullptr;
+    m_on_get_column_width_data_func = nullptr;
+    m_on_get_column_width_data = nullptr;
+    m_pending_row = 0;
+    m_pending_column = 0;
+    m_row_result = 0;
+    m_column_result = 0;
+}
+
+wxCoord kwxHVScrolledWindow::OnGetRowHeight(size_t n) const
+{
+    m_pending_row = (unsigned int) n;
+    m_row_result = 0;
+    if (m_on_get_row_height_data_func)
+    {
+        m_on_get_row_height_data_func(m_on_get_row_height_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_row_result;
+    }
+    if (m_on_get_row_height_func)
+    {
+        return (wxCoord) m_on_get_row_height_func(m_object, n);
+    }
+    return 0;
+}
+
+wxCoord kwxHVScrolledWindow::OnGetColumnWidth(size_t n) const
+{
+    m_pending_column = (unsigned int) n;
+    m_column_result = 0;
+    if (m_on_get_column_width_data_func)
+    {
+        m_on_get_column_width_data_func(m_on_get_column_width_data, (void*) (intptr_t) n, nullptr);
+        return (wxCoord) m_column_result;
+    }
+    if (m_on_get_column_width_func)
+    {
+        return (wxCoord) m_on_get_column_width_func(m_object, n);
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,6 +1379,77 @@ void kwxAddRemoveAdaptor::OnRemove()
 // wxTextCompleterSimple
 // ---------------------------------------------------------------------------
 
+// wxWidgets asks for completions from IAutoComplete's own thread, not from the
+// main thread: wxTextAutoCompleteData::DoRefresh() (main thread) only resets the
+// enumerator, and wxIEnumString::Next() calls Start()/GetNext() from the thread
+// IAutoComplete runs on (wxWidgets src/msw/textentry.cpp: "Notice that Next()
+// method of this class is called by IAutoComplete background thread").  A
+// foreign runtime may only be entered from the thread that created it - QuickJS
+// rejects any other thread at JS entry, because its stack guard compares the
+// calling thread's stack address against a limit measured on the main thread,
+// so the callback aborted with "Maximum call stack size exceeded" before its
+// first statement and produced no completions.  The dispatch is therefore moved
+// to the main thread and this thread waits for it, so GetCompletions() still
+// returns a complete array.
+namespace
+{
+    // Bound on the wait for the main thread.  A running GUI application serves
+    // the dispatch within one event-loop iteration; the bound only keeps a
+    // blocked or already-finished main loop from hanging the completion thread.
+    constexpr unsigned long KWX_COMPLETION_DISPATCH_TIMEOUT_MS = 5000UL;
+
+    class kwxCompletionDispatch
+    {
+    public:
+        kwxCompletionDispatch(kwxTextCompleterFunc callback, void* object, const wxString& prefix,
+                              wxArrayString& completions) :
+            m_callback(callback), m_object(object), m_prefix(&prefix), m_completions(&completions)
+        {
+        }
+
+        // Main thread: run the foreign callback.  m_prefix and m_completions
+        // belong to the waiting GetCompletions() frame and stay valid until
+        // Wait() returns.
+        void Run()
+        {
+            {
+                wxMutexLocker lock(m_guard);
+                if (m_abandoned)
+                {
+                    return;
+                }
+                m_callback(m_object, const_cast<wxString*>(m_prefix), m_completions);
+            }
+            m_done.Post();
+        }
+
+        // Worker thread: true when the main thread ran the callback.
+        bool Wait()
+        {
+            if (m_done.WaitTimeout(KWX_COMPLETION_DISPATCH_TIMEOUT_MS) == wxSEMA_NO_ERROR)
+            {
+                return true;
+            }
+
+            // The main thread never got to it: take the guard so a dispatch that
+            // starts now finishes before the caller's prefix and array are gone.
+            wxMutexLocker lock(m_guard);
+            m_abandoned = true;
+            return false;
+        }
+
+    private:
+        kwxTextCompleterFunc m_callback;
+        void* m_object;
+        const wxString* m_prefix;
+        wxArrayString* m_completions;
+
+        wxMutex m_guard;
+        wxSemaphore m_done;  // initial count 0: the first Wait() blocks
+        bool m_abandoned = false;
+    };
+}  // namespace
+
 kwxTextCompleterSimple::kwxTextCompleterSimple(void* pObject) : wxTextCompleterSimple()
 {
     m_object = pObject;
@@ -1102,7 +1462,46 @@ void kwxTextCompleterSimple::GetCompletions(const wxString& prefix, wxArrayStrin
     {
         return;
     }
-    m_get_completions_func(m_object, (void*) &prefix, &result);
+
+    // Already on the main thread, or no event loop to defer to (console host):
+    // dispatch in place, which is what a main-thread caller expects.
+    if (wxThread::IsMain() || wxTheApp == nullptr || !wxTheApp->IsMainLoopRunning())
+    {
+        m_get_completions_func(m_object, const_cast<wxString*>(&prefix), &result);
+        return;
+    }
+
+    std::shared_ptr<kwxCompletionDispatch> dispatch =
+        std::make_shared<kwxCompletionDispatch>(m_get_completions_func, m_object, prefix, result);
+    wxTheApp->CallAfter(
+        [dispatch]()
+        {
+            dispatch->Run();
+        });
+
+    if (!dispatch->Wait())
+    {
+        wxLogDebug("kwxTextCompleterSimple: the main thread did not run GetCompletions()");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// wxClientData
+// ---------------------------------------------------------------------------
+
+kwxClientData::kwxClientData(void* pObject) : wxClientData()
+{
+    m_object = pObject;
+    m_on_delete_func = nullptr;
+}
+
+kwxClientData::~kwxClientData()
+{
+    if (!m_on_delete_func)
+    {
+        return;
+    }
+    m_on_delete_func(m_object);
 }
 
 // ---------------------------------------------------------------------------
@@ -1120,6 +1519,21 @@ kwxNativeWindow::kwxNativeWindow(void* pObject, wxWindow* parent, wxWindowID id,
 #ifdef __WXMSW__
 namespace
 {
+    // BS_SPLITBUTTON comes from commctrl.h, which not every SDK header set defines;
+    // wxSamples/src/widgets/native.cpp carries the same fallback for its split button.
+    #ifndef BS_SPLITBUTTON
+        #define BS_SPLITBUTTON 0x000CU
+    #endif
+
+    // Some MinGW-w64 headers define BCN_DROPDOWN but not NMBCDROPDOWN (the
+    // widgets sample works around the same gap, wxSamples/src/widgets/native.cpp:71),
+    // so the decoders below use this local copy of the structure.
+    struct kwxNMBCDROPDOWN
+    {
+        NMHDR hdr;
+        RECT rcButton;
+    };
+
     // MSWOnNotify() takes WXLPARAM, which exists only on MSW, so the override
     // cannot be declared in the public header.  kwxNativeWindow_Create below
     // instantiates this subclass; the bindings only ever see kwxNativeWindow*.
@@ -1592,6 +2006,10 @@ kwxDocument::kwxDocument(void* pObject, wxDocument* parent) : wxDocument(parent)
     m_on_create_hook_data = nullptr;
     m_on_open_document_hook = nullptr;
     m_on_open_document_hook_data = nullptr;
+    m_load_object_hook = nullptr;
+    m_load_object_hook_data = nullptr;
+    m_save_object_hook = nullptr;
+    m_save_object_hook_data = nullptr;
     m_published = false;
     m_result_bool = false;
 }
@@ -1694,6 +2112,26 @@ bool kwxDocument::OnOpenDocument(const wxString& filename)
         return wxDocument::OnOpenDocument(filename);
     }
     return m_on_open_document_func(m_object, (void*) &filename) != 0;
+}
+
+std::istream& kwxDocument::LoadObject(std::istream& stream)
+{
+    if (m_load_object_hook)
+    {
+        m_load_object_hook(m_load_object_hook_data, &stream, nullptr);
+        return stream;
+    }
+    return wxDocument::LoadObject(stream);
+}
+
+std::ostream& kwxDocument::SaveObject(std::ostream& stream)
+{
+    if (m_save_object_hook)
+    {
+        m_save_object_hook(m_save_object_hook_data, &stream, nullptr);
+        return stream;
+    }
+    return wxDocument::SaveObject(stream);
 }
 
 // ---------------------------------------------------------------------------
@@ -1802,10 +2240,17 @@ kwxHtmlTagHandler::kwxHtmlTagHandler(void* pObject) : wxHtmlTagHandler()
     m_object = pObject;
     m_get_supported_tags_func = nullptr;
     m_handle_tag_func = nullptr;
+    m_handle_tag_data = nullptr;
+    m_handle_tag_with_data_func = nullptr;
+    m_handle_tag_result = 0;
 }
 
 wxString kwxHtmlTagHandler::GetSupportedTags()
 {
+    if (!m_supported_tags.empty())
+    {
+        return m_supported_tags;
+    }
     if (!m_get_supported_tags_func)
     {
         // GetSupportedTags() is pure virtual, so there is no base value to
@@ -1819,6 +2264,14 @@ wxString kwxHtmlTagHandler::GetSupportedTags()
 
 bool kwxHtmlTagHandler::HandleTag(const wxHtmlTag& tag)
 {
+    if (m_handle_tag_with_data_func)
+    {
+        // The thunk cannot return a value: the callback publishes through
+        // SetHandleTagResult, and the result is per-call, so it is cleared first.
+        m_handle_tag_result = 0;
+        m_handle_tag_with_data_func(m_handle_tag_data, (void*) &tag, nullptr);
+        return m_handle_tag_result != 0;
+    }
     if (!m_handle_tag_func)
     {
         // HandleTag() is pure virtual as well; not handling the tag is what
@@ -2391,6 +2844,11 @@ extern "C"
         delete self;
     }
 
+    EXPORT void kwxAppConsole_SetOnOnInit(kwxAppConsole* self, void* pFunction)
+    {
+        self->SetOnOnInit(pFunction);
+    }
+
     EXPORT void kwxAppConsole_SetOnOnCmdLineParsed(kwxAppConsole* self, void* pFunction)
     {
         self->SetOnOnCmdLineParsed(pFunction);
@@ -2459,6 +2917,14 @@ extern "C"
     // a kwxAppConsole, so the checked cast below does nothing when the receiver is
     // the wrong helper -- the unchecked cast it replaces wrote the callback pointer
     // into unrelated memory, which crashed the process during shutdown.
+
+    EXPORT void wxAppConsole_SetOnOnInit(wxAppConsole* self, void* pFunction)
+    {
+        if (kwxAppConsole* helper = dynamic_cast<kwxAppConsole*>(self))
+        {
+            helper->SetOnOnInit(pFunction);
+        }
+    }
 
     EXPORT void wxAppConsole_SetOnOnCmdLineParsed(wxAppConsole* self, void* pFunction)
     {
@@ -2601,6 +3067,96 @@ extern "C"
         return self->Yield();
     }
 
+    // Callable base implementations (plan section 6.2).  A port that overrides one
+    // of these virtuals writes the sample's `wxApp::OnInit()` base call; the
+    // exports below run the wxWidgets implementation through a qualified call, so a
+    // kwxAppConsole override (the callback plumbing) is not re-entered.  The same
+    // implementation is exported under the base-class name, matching the dual
+    // <Base>_/kwx<Base>_ spelling the portability matrix resolves an override row
+    // to.
+
+    EXPORT int wxAppConsole_OnInit(wxAppConsole* self)
+    {
+        return self->wxAppConsole::OnInit();
+    }
+
+    EXPORT int wxAppConsole_OnExit(wxAppConsole* self)
+    {
+        return self->wxAppConsole::OnExit();
+    }
+
+    EXPORT int wxAppConsole_OnRun(wxAppConsole* self)
+    {
+        return self->wxAppConsole::OnRun();
+    }
+
+    EXPORT int wxAppConsole_OnCmdLineParsed(wxAppConsole* self, wxCmdLineParser* parser)
+    {
+        return self->wxAppConsole::OnCmdLineParsed(*parser);
+    }
+
+    EXPORT void wxAppConsole_OnInitCmdLine(wxAppConsole* self, wxCmdLineParser* parser)
+    {
+        self->wxAppConsole::OnInitCmdLine(*parser);
+    }
+
+    EXPORT int wxAppConsole_FilterEvent(wxAppConsole* self, wxEvent* event)
+    {
+        return self->wxAppConsole::FilterEvent(*event);
+    }
+
+    EXPORT void wxAppConsole_OnAssertFailure(wxAppConsole* self, char* file, int line, char* func,
+                                             char* cond, char* msg)
+    {
+        const wxString file_text = file != nullptr ? wxString::FromUTF8(file) : wxString();
+        const wxString func_text = func != nullptr ? wxString::FromUTF8(func) : wxString();
+        const wxString cond_text = cond != nullptr ? wxString::FromUTF8(cond) : wxString();
+        const wxString msg_text = msg != nullptr ? wxString::FromUTF8(msg) : wxString();
+        self->wxAppConsole::OnAssertFailure(file_text.c_str(), line, func_text.c_str(),
+                                            cond_text.c_str(), msg_text.c_str());
+    }
+
+    EXPORT int wxAppConsoleBase_OnInit(wxAppConsoleBase* self)
+    {
+        return self->wxAppConsoleBase::OnInit();
+    }
+
+    EXPORT int wxAppConsoleBase_OnExit(wxAppConsoleBase* self)
+    {
+        return self->wxAppConsoleBase::OnExit();
+    }
+
+    EXPORT int wxAppConsoleBase_OnRun(wxAppConsoleBase* self)
+    {
+        return self->wxAppConsoleBase::OnRun();
+    }
+
+    EXPORT int wxAppConsoleBase_OnCmdLineParsed(wxAppConsoleBase* self, wxCmdLineParser* parser)
+    {
+        return self->wxAppConsoleBase::OnCmdLineParsed(*parser);
+    }
+
+    EXPORT void wxAppConsoleBase_OnInitCmdLine(wxAppConsoleBase* self, wxCmdLineParser* parser)
+    {
+        self->wxAppConsoleBase::OnInitCmdLine(*parser);
+    }
+
+    EXPORT int wxAppConsoleBase_FilterEvent(wxAppConsoleBase* self, wxEvent* event)
+    {
+        return self->wxAppConsoleBase::FilterEvent(*event);
+    }
+
+    EXPORT void wxAppConsoleBase_OnAssertFailure(wxAppConsoleBase* self, char* file, int line,
+                                                 char* func, char* cond, char* msg)
+    {
+        const wxString file_text = file != nullptr ? wxString::FromUTF8(file) : wxString();
+        const wxString func_text = func != nullptr ? wxString::FromUTF8(func) : wxString();
+        const wxString cond_text = cond != nullptr ? wxString::FromUTF8(cond) : wxString();
+        const wxString msg_text = msg != nullptr ? wxString::FromUTF8(msg) : wxString();
+        self->wxAppConsoleBase::OnAssertFailure(file_text.c_str(), line, func_text.c_str(),
+                                                cond_text.c_str(), msg_text.c_str());
+    }
+
     // kwxApp ------------------------------------------------------------------
 
 #if KWX_HAVE_APP_HOOK
@@ -2613,6 +3169,16 @@ extern "C"
     EXPORT void kwxApp_Delete(kwxApp* self)
     {
         delete self;
+    }
+
+    EXPORT void kwxApp_SetOnOnInit(kwxApp* self, void* pFunction)
+    {
+        self->SetOnOnInit(pFunction);
+    }
+
+    EXPORT void kwxApp_SetOnOnRun(kwxApp* self, void* pFunction)
+    {
+        self->SetOnOnRun(pFunction);
     }
 
     EXPORT void kwxApp_SetOnOnCmdLineParsed(kwxApp* self, void* pFunction)
@@ -2691,6 +3257,18 @@ extern "C"
     EXPORT void kwxApp_Delete(kwxApp* self)
     {
         wxUnusedVar(self);
+    }
+
+    EXPORT void kwxApp_SetOnOnInit(kwxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
+    }
+
+    EXPORT void kwxApp_SetOnOnRun(kwxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
     }
 
     EXPORT void kwxApp_SetOnOnCmdLineParsed(kwxApp* self, void* pFunction)
@@ -2829,6 +3407,31 @@ extern "C"
         self->SetOnProcessEvent(pFunction);
     }
 
+    // kwxWindow ---------------------------------------------------------------
+
+    EXPORT void* kwxWindow_Create(void* pObject, wxWindow* parent, int id, int x, int y, int width,
+                                  int height, long style)
+    {
+        return (void*) new kwxWindow(pObject, parent, id, wxPoint(x, y), wxSize(width, height),
+                                     style);
+    }
+
+    EXPORT void kwxWindow_Delete(kwxWindow* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxWindow_SetOnDoGetBestClientSize(kwxWindow* self, void* pFunction)
+    {
+        self->SetOnDoGetBestClientSize(pFunction);
+    }
+
+    // The <Base>_SetOn alias the portability matrix also resolves ovh rows to.
+    EXPORT void wxWindow_SetOnDoGetBestClientSize(wxWindow* self, void* pFunction)
+    {
+        static_cast<kwxWindow*>(self)->SetOnDoGetBestClientSize(pFunction);
+    }
+
     // kwxPanel ----------------------------------------------------------------
 
     EXPORT void* kwxPanel_Create(void* pObject, wxWindow* parent, int id, int x, int y, int width,
@@ -2882,6 +3485,62 @@ extern "C"
     EXPORT void wxPanel_SetOnScrollWindow(wxPanel* self, void* pFunction)
     {
         static_cast<kwxPanel*>(self)->SetOnScrollWindow(pFunction);
+    }
+
+    EXPORT void kwxPanelScrollWindowBase(kwxPanel* self)
+    {
+        if (!self)
+            return;
+        self->ScrollWindowBase();
+    }
+
+    // kwxScrolledWindow ------------------------------------------------------
+
+    EXPORT void* kwxScrolledWindow_Create(void* pObject, wxWindow* parent, int id, int x, int y,
+                                          int width, int height, long style)
+    {
+        return (void*) new kwxScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                             wxSize(width, height), style);
+    }
+
+    EXPORT void* kwxScrolledWindow_CreateDefault(void* pObject, wxWindow* parent, int id)
+    {
+        return (void*) new kwxScrolledWindow(pObject, parent, id, wxDefaultPosition, wxDefaultSize,
+                                             wxScrolledWindowStyle);
+    }
+
+    EXPORT void kwxScrolledWindow_Delete(kwxScrolledWindow* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnOnDraw(kwxScrolledWindow* self, void* pFunction)
+    {
+        self->SetOnOnDraw(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnGetSizeAvailableForScrollTarget(kwxScrolledWindow* self,
+                                                                       void* pFunction)
+    {
+        self->SetOnGetSizeAvailableForScrollTarget(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnShouldScrollToChildOnFocus(kwxScrolledWindow* self,
+                                                                  void* pFunction)
+    {
+        self->SetOnShouldScrollToChildOnFocus(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindow_SetOnScrollWindow(kwxScrolledWindow* self, void* pFunction)
+    {
+        self->SetOnScrollWindow(pFunction);
+    }
+
+    EXPORT void kwxScrolledWindowScrollWindowBase(kwxScrolledWindow* self)
+    {
+        if (!self)
+            return;
+        self->ScrollWindowBase();
     }
 
     // kwxDialog ---------------------------------------------------------------
@@ -2996,6 +3655,144 @@ extern "C"
         static_cast<kwxVarHScrollHelper*>(self)->SetOnOnGetColumnWidth(pFunction);
     }
 
+    // wxVarHScrollHelper storage / single-thunk hook accessors ---------------
+
+    EXPORT void wxVarHScrollHelper_SetOnOnGetColumnWidthWithData(wxVarHScrollHelper* self,
+                                                                 void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarHScrollHelper*>(self)->SetOnOnGetColumnWidthWithData(pFunction, data);
+    }
+
+    EXPORT void wxVarHScrollHelper_SetOnGetColumnWidthResult(wxVarHScrollHelper* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarHScrollHelper*>(self)->SetOnGetColumnWidthResult(result);
+    }
+
+    EXPORT unsigned int wxVarHScrollHelper_GetPendingColumn(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxVarHScrollHelper*>(self)->GetPendingColumn();
+    }
+
+    EXPORT void wxVarHScrollHelper_SetColumnCount(wxVarHScrollHelper* self, size_t columnCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetColumnCount(columnCount);
+    }
+
+    EXPORT size_t wxVarHScrollHelper_GetColumnCount(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetColumnCount();
+    }
+
+    EXPORT size_t wxVarHScrollHelper_GetVisibleBegin(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxVarHScrollHelper_GetVisibleEnd(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    EXPORT int wxVarHScrollHelper_IsColumnVisible(wxVarHScrollHelper* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsColumnVisible(column);
+    }
+
+    EXPORT void wxVarHScrollHelper_RefreshColumn(wxVarHScrollHelper* self, size_t column)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshColumn(column);
+    }
+
+    EXPORT void wxVarHScrollHelper_RefreshColumns(wxVarHScrollHelper* self, size_t from, size_t to)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshColumns(from, to);
+    }
+
+    EXPORT int wxVarHScrollHelper_ScrollColumns(wxVarHScrollHelper* self, int columns)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollColumns(columns);
+    }
+
+    EXPORT int wxVarHScrollHelper_ScrollColumnPages(wxVarHScrollHelper* self, int pages)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollColumnPages(pages);
+    }
+
+    EXPORT int wxVarHScrollHelper_ScrollToColumn(wxVarHScrollHelper* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToColumn(column);
+    }
+
+    EXPORT void wxVarHScrollHelper_RefreshAll(wxVarHScrollHelper* self)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshAll();
+    }
+
+    EXPORT void wxVarHScrollHelper_EnablePhysicalScrolling(wxVarHScrollHelper* self, int scrolling)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->EnablePhysicalScrolling(scrolling != 0);
+    }
+
     // kwxVarVScrollHelper -----------------------------------------------------
 
     EXPORT void* kwxVarVScrollHelper_Create(wxWindow* winToScroll, void* pObject)
@@ -3016,6 +3813,523 @@ extern "C"
     EXPORT void wxVarVScrollHelper_SetOnOnGetRowHeight(wxVarVScrollHelper* self, void* pFunction)
     {
         static_cast<kwxVarVScrollHelper*>(self)->SetOnOnGetRowHeight(pFunction);
+    }
+
+    // wxVarVScrollHelper storage / single-thunk hook accessors ---------------
+
+    EXPORT void wxVarVScrollHelper_SetOnOnGetRowHeightWithData(wxVarVScrollHelper* self,
+                                                               void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarVScrollHelper*>(self)->SetOnOnGetRowHeightWithData(pFunction, data);
+    }
+
+    EXPORT void wxVarVScrollHelper_SetOnGetRowHeightResult(wxVarVScrollHelper* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVarVScrollHelper*>(self)->SetOnGetRowHeightResult(result);
+    }
+
+    EXPORT unsigned int wxVarVScrollHelper_GetPendingRow(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxVarVScrollHelper*>(self)->GetPendingRow();
+    }
+
+    EXPORT void wxVarVScrollHelper_SetRowCount(wxVarVScrollHelper* self, size_t rowCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetRowCount(rowCount);
+    }
+
+    EXPORT size_t wxVarVScrollHelper_GetRowCount(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetRowCount();
+    }
+
+    EXPORT size_t wxVarVScrollHelper_GetVisibleBegin(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxVarVScrollHelper_GetVisibleEnd(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    EXPORT int wxVarVScrollHelper_IsRowVisible(wxVarVScrollHelper* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsRowVisible(row);
+    }
+
+    EXPORT void wxVarVScrollHelper_RefreshRow(wxVarVScrollHelper* self, size_t row)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshRow(row);
+    }
+
+    EXPORT void wxVarVScrollHelper_RefreshRows(wxVarVScrollHelper* self, size_t from, size_t to)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshRows(from, to);
+    }
+
+    EXPORT int wxVarVScrollHelper_ScrollRows(wxVarVScrollHelper* self, int rows)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollRows(rows);
+    }
+
+    EXPORT int wxVarVScrollHelper_ScrollRowPages(wxVarVScrollHelper* self, int pages)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollRowPages(pages);
+    }
+
+    EXPORT int wxVarVScrollHelper_ScrollToRow(wxVarVScrollHelper* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToRow(row);
+    }
+
+    EXPORT void wxVarVScrollHelper_RefreshAll(wxVarVScrollHelper* self)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshAll();
+    }
+
+    EXPORT void wxVarVScrollHelper_EnablePhysicalScrolling(wxVarVScrollHelper* self, int scrolling)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->EnablePhysicalScrolling(scrolling != 0);
+    }
+
+    // wxVScrolledWindow with hooks -------------------------------------------
+
+    EXPORT void* wxVScrolledWindow_CreateWithHooks(void* pObject, wxWindow* parent, int id, int x,
+                                                   int y, int width, int height, long style)
+    {
+        if (!parent)
+        {
+            return nullptr;
+        }
+        return (void*) new kwxVScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                              wxSize(width, height), style);
+    }
+
+    EXPORT void wxVScrolledWindow_SetOnOnGetRowHeight(wxVScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVScrolledWindow*>(self)->SetOnOnGetRowHeight(pFunction);
+    }
+
+    EXPORT void wxVScrolledWindow_SetOnOnGetRowHeightWithData(wxVScrolledWindow* self,
+                                                              void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVScrolledWindow*>(self)->SetOnOnGetRowHeightWithData(pFunction, data);
+    }
+
+    EXPORT void wxVScrolledWindow_SetOnGetRowHeightResult(wxVScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxVScrolledWindow*>(self)->SetOnGetRowHeightResult(result);
+    }
+
+    EXPORT unsigned int wxVScrolledWindow_GetPendingRow(wxVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxVScrolledWindow*>(self)->GetPendingRow();
+    }
+
+    EXPORT size_t wxVScrolledWindow_GetVisibleBegin(wxVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxVScrolledWindow_GetVisibleEnd(wxVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    // wxHScrolledWindow with hooks -------------------------------------------
+
+    EXPORT void* wxHScrolledWindow_CreateWithHooks(void* pObject, wxWindow* parent, int id, int x,
+                                                   int y, int width, int height, long style)
+    {
+        if (!parent)
+        {
+            return nullptr;
+        }
+        return (void*) new kwxHScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                              wxSize(width, height), style);
+    }
+
+    EXPORT void wxHScrolledWindow_SetOnOnGetColumnWidth(wxHScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHScrolledWindow*>(self)->SetOnOnGetColumnWidth(pFunction);
+    }
+
+    EXPORT void wxHScrolledWindow_SetOnOnGetColumnWidthWithData(wxHScrolledWindow* self,
+                                                                void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHScrolledWindow*>(self)->SetOnOnGetColumnWidthWithData(pFunction, data);
+    }
+
+    EXPORT void wxHScrolledWindow_SetOnGetColumnWidthResult(wxHScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHScrolledWindow*>(self)->SetOnGetColumnWidthResult(result);
+    }
+
+    EXPORT unsigned int wxHScrolledWindow_GetPendingColumn(wxHScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxHScrolledWindow*>(self)->GetPendingColumn();
+    }
+
+    EXPORT size_t wxHScrolledWindow_GetVisibleBegin(wxHScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleBegin();
+    }
+
+    EXPORT size_t wxHScrolledWindow_GetVisibleEnd(wxHScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleEnd();
+    }
+
+    // wxHVScrolledWindow with hooks ------------------------------------------
+
+    EXPORT void* wxHVScrolledWindow_CreateWithHooks(void* pObject, wxWindow* parent, int id, int x,
+                                                    int y, int width, int height, long style)
+    {
+        if (!parent)
+        {
+            return nullptr;
+        }
+        return (void*) new kwxHVScrolledWindow(pObject, parent, id, wxPoint(x, y),
+                                               wxSize(width, height), style);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetRowHeight(wxHVScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetRowHeight(pFunction);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetRowHeightWithData(wxHVScrolledWindow* self,
+                                                               void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetRowHeightWithData(pFunction, data);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnGetRowHeightResult(wxHVScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnGetRowHeightResult(result);
+    }
+
+    EXPORT unsigned int wxHVScrolledWindow_GetPendingRow(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxHVScrolledWindow*>(self)->GetPendingRow();
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetColumnWidth(wxHVScrolledWindow* self, void* pFunction)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetColumnWidth(pFunction);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnOnGetColumnWidthWithData(wxHVScrolledWindow* self,
+                                                                 void* pFunction, void* data)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnOnGetColumnWidthWithData(pFunction, data);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetOnGetColumnWidthResult(wxHVScrolledWindow* self, int result)
+    {
+        if (!self)
+        {
+            return;
+        }
+        static_cast<kwxHVScrolledWindow*>(self)->SetOnGetColumnWidthResult(result);
+    }
+
+    EXPORT unsigned int wxHVScrolledWindow_GetPendingColumn(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return static_cast<kwxHVScrolledWindow*>(self)->GetPendingColumn();
+    }
+
+    // wxHVScrolledWindow var-scroll API (members inherited through the mixin)
+
+    EXPORT void wxHVScrolledWindow_SetRowColumnCount(wxHVScrolledWindow* self, size_t rowCount,
+                                                     size_t columnCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetRowColumnCount(rowCount, columnCount);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetRowCount(wxHVScrolledWindow* self, size_t rowCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetRowCount(rowCount);
+    }
+
+    EXPORT void wxHVScrolledWindow_SetColumnCount(wxHVScrolledWindow* self, size_t columnCount)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->SetColumnCount(columnCount);
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetRowCount(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetRowCount();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetColumnCount(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetColumnCount();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleRowsBegin(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleRowsBegin();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleRowsEnd(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleRowsEnd();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleColumnsBegin(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleColumnsBegin();
+    }
+
+    EXPORT size_t wxHVScrolledWindow_GetVisibleColumnsEnd(wxHVScrolledWindow* self)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->GetVisibleColumnsEnd();
+    }
+
+    EXPORT int wxHVScrolledWindow_IsRowVisible(wxHVScrolledWindow* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsRowVisible(row);
+    }
+
+    EXPORT int wxHVScrolledWindow_IsColumnVisible(wxHVScrolledWindow* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->IsColumnVisible(column);
+    }
+
+    EXPORT void wxHVScrolledWindow_RefreshRow(wxHVScrolledWindow* self, size_t row)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshRow(row);
+    }
+
+    EXPORT void wxHVScrolledWindow_RefreshColumn(wxHVScrolledWindow* self, size_t column)
+    {
+        if (!self)
+        {
+            return;
+        }
+        self->RefreshColumn(column);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollRows(wxHVScrolledWindow* self, int rows)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollRows(rows);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollColumns(wxHVScrolledWindow* self, int columns)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollColumns(columns);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollToRow(wxHVScrolledWindow* self, size_t row)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToRow(row);
+    }
+
+    EXPORT int wxHVScrolledWindow_ScrollToColumn(wxHVScrolledWindow* self, size_t column)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+        return self->ScrollToColumn(column);
     }
 
     // kwxTimer ----------------------------------------------------------------
@@ -3388,6 +4702,137 @@ extern "C"
         static_cast<kwxRendererNative*>(self)->SetOnGetVersion(pFunction);
     }
 
+    // Callable renderer methods (plan section 6.2).  The render sample obtains the
+    // renderer from wxRendererNative::Get() and calls these public virtuals on it, so
+    // the receiver is wxRendererNative -- the declaring class -- and each export is a
+    // direct call on self.  It dispatches to whatever renderer is installed; it is not
+    // the kwxRendererNative delegate.  The override mechanism for the renderer stays
+    // the SetOnDrawHeaderButton/SetOnGetVersion family plus wxDelegateRendererNative
+    // (plan section 6.2), which is why no SetOn* is added for these.
+
+    EXPORT int wxRendererNative_DrawHeaderButton(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                 int left, int top, int width, int height,
+                                                 int flags, int sort_arrow,
+                                                 wxHeaderButtonParams* params)
+    {
+        return self->DrawHeaderButton(win, *dc, wxRect(left, top, width, height), flags,
+                                      static_cast<wxHeaderSortIconType>(sort_arrow), params);
+    }
+
+    EXPORT int wxRendererNative_GetHeaderButtonHeight(wxRendererNative* self, wxWindow* win)
+    {
+        return self->GetHeaderButtonHeight(win);
+    }
+
+    EXPORT void wxRendererNative_DrawTreeItemButton(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                    int left, int top, int width, int height,
+                                                    int flags)
+    {
+        self->DrawTreeItemButton(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawCheckBox(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                              int left, int top, int width, int height, int flags)
+    {
+        self->DrawCheckBox(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawCheckMark(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                               int left, int top, int width, int height, int flags)
+    {
+        self->DrawCheckMark(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT wxSize* wxRendererNative_GetCheckBoxSize(wxRendererNative* self, wxWindow* win,
+                                                    int flags)
+    {
+        return new wxSize(self->GetCheckBoxSize(win, flags));
+    }
+
+    EXPORT wxSize* wxRendererNative_GetCheckMarkSize(wxRendererNative* self, wxWindow* win)
+    {
+        return new wxSize(self->GetCheckMarkSize(win));
+    }
+
+    EXPORT wxSize* wxRendererNative_GetExpanderSize(wxRendererNative* self, wxWindow* win)
+    {
+        return new wxSize(self->GetExpanderSize(win));
+    }
+
+    EXPORT void wxRendererNative_DrawCollapseButton(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                    int left, int top, int width, int height,
+                                                    int flags)
+    {
+        self->DrawCollapseButton(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT wxSize* wxRendererNative_GetCollapseButtonSize(wxRendererNative* self, wxWindow* win,
+                                                          wxReadOnlyDC* dc)
+    {
+        return new wxSize(self->GetCollapseButtonSize(win, *dc));
+    }
+
+    EXPORT void wxRendererNative_DrawItemSelectionRect(wxRendererNative* self, wxWindow* win,
+                                                       wxDC* dc, int left, int top, int width,
+                                                       int height, int flags)
+    {
+        self->DrawItemSelectionRect(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawChoice(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                            int left, int top, int width, int height, int flags)
+    {
+        self->DrawChoice(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawTextCtrl(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                              int left, int top, int width, int height, int flags)
+    {
+        self->DrawTextCtrl(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawRadioBitmap(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                 int left, int top, int width, int height,
+                                                 int flags)
+    {
+        self->DrawRadioBitmap(win, *dc, wxRect(left, top, width, height), flags);
+    }
+
+    EXPORT void wxRendererNative_DrawTitleBarBitmap(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                                    int left, int top, int width, int height,
+                                                    int button, int flags)
+    {
+#ifdef wxHAS_DRAW_TITLE_BAR_BITMAP
+        self->DrawTitleBarBitmap(win, *dc, wxRect(left, top, width, height),
+                                 static_cast<wxTitleBarButton>(button), flags);
+#else
+        wxUnusedVar(self);
+        wxUnusedVar(win);
+        wxUnusedVar(dc);
+        wxUnusedVar(left);
+        wxUnusedVar(top);
+        wxUnusedVar(width);
+        wxUnusedVar(height);
+        wxUnusedVar(button);
+        wxUnusedVar(flags);
+#endif
+    }
+
+    EXPORT void wxRendererNative_DrawGauge(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                           int left, int top, int width, int height, int value,
+                                           int max_value, int flags)
+    {
+        self->DrawGauge(win, *dc, wxRect(left, top, width, height), value, max_value, flags);
+    }
+
+    EXPORT void wxRendererNative_DrawItemText(wxRendererNative* self, wxWindow* win, wxDC* dc,
+                                              wxString* text, int left, int top, int width,
+                                              int height, int align, int flags, int ellipsize_mode)
+    {
+        self->DrawItemText(win, *dc, *text, wxRect(left, top, width, height), align, flags,
+                           static_cast<wxEllipsizeMode>(ellipsize_mode));
+    }
+
     // kwxModalDialogHook -----------------------------------------------------
 
     EXPORT void* kwxModalDialogHook_Create(void* pObject)
@@ -3521,6 +4966,32 @@ extern "C"
         static_cast<kwxTextCompleterSimple*>(self)->SetOnGetCompletions(pFunction);
     }
 
+    // kwxClientData ----------------------------------------------------------
+
+    EXPORT void* kwxClientData_CreateTracked(void* pObject)
+    {
+        return (void*) new kwxClientData(pObject);
+    }
+
+    EXPORT void kwxClientData_SetOnDelete(kwxClientData* self, void* pFunction)
+    {
+        self->SetOnDelete(pFunction);
+    }
+
+    // Only for tracked data that was never handed to wxWidgets: once attached, the
+    // container owns the object and deletes it, which runs the destruction hook.
+    EXPORT void kwxClientData_DeleteTracked(kwxClientData* self)
+    {
+        delete self;
+    }
+
+    // Base-typed spelling of kwxClientData_SetOnDelete; valid only for a receiver
+    // created by kwxClientData_CreateTracked.
+    EXPORT void wxClientData_SetOnDelete(wxClientData* self, void* pFunction)
+    {
+        static_cast<kwxClientData*>(self)->SetOnDelete(pFunction);
+    }
+
     // kwxNativeWindow --------------------------------------------------------
 
     EXPORT void* kwxNativeWindow_Create(void* pObject, wxWindow* parent, int id, void* handle)
@@ -3532,6 +5003,112 @@ extern "C"
 #endif
     }
 
+    // Creates the platform control itself instead of wrapping one the caller had to make:
+    // kwxNativeWindow_Create() is unusable from a binding, because no language surface
+    // exposes ::CreateWindowEx() and nothing else produces the handle it needs.
+    EXPORT void* kwxNativeWindow_CreateWithSplitButton(void* pObject, wxWindow* parent, int id,
+                                                       wxString* text, int width, int height)
+    {
+        if (!parent || !text)
+        {
+            return nullptr;
+        }
+
+#ifdef __WXMSW__
+        const wxSize size = parent->FromDIP(wxSize(width, height));
+
+        // wc_str() converts to wchar_t in this UTF-8 build; the buffer it returns lives to
+        // the end of the statement, which is all CreateWindowExW() reads it for.
+        const HWND handle = ::CreateWindowExW(
+            0, L"BUTTON", text->wc_str().data(), WS_CHILD | WS_VISIBLE | BS_SPLITBUTTON, 0, 0,
+            size.x, size.y, static_cast<HWND>(parent->GetHandle()), nullptr, nullptr, nullptr);
+        if (!handle)
+        {
+            return nullptr;
+        }
+
+        // wxNativeWindow::Create() asserts that the handle's control id equals the wx id it
+        // is given, and CreateWindowExW() takes that id as an HMENU the int cannot be cast to,
+        // so set it on the handle before wrapping it.
+        if (id != wxID_ANY)
+        {
+            ::SetWindowLongPtrW(handle, GWLP_ID, static_cast<LONG_PTR>(id));
+        }
+
+        kwxNativeWindowMSW* native_window = new kwxNativeWindowMSW(pObject, parent, id, handle);
+        if (!native_window->GetHandle())
+        {
+            ::DestroyWindow(handle);
+            delete native_window;
+            return nullptr;
+        }
+
+        // Hand the control to the wrapper: otherwise the only way to destroy it would be
+        // ::DestroyWindow(), which no binding exposes.  A port must not call Disown() again.
+        native_window->Disown();
+        return native_window;
+#else
+        // No portable equivalent of a native split button exists.
+        return nullptr;
+#endif
+    }
+
+    // The platform call no binding can express: ::CreateWindowEx with a caller-chosen window
+    // class, caption, style and rectangle.  _CreateWithSplitButton above hard-wires one widget;
+    // this returns the bare handle so a port can build any native child control and wrap it.
+    EXPORT void*
+        kwxNativeWindow_MakeNativeHandle(wxWindow* parent, wxString* class_name, wxString* caption,
+                                         [[maybe_unused]] int x, [[maybe_unused]] int y,
+                                         [[maybe_unused]] int width, [[maybe_unused]] int height,
+                                         [[maybe_unused]] int style, [[maybe_unused]] int id)
+    {
+        if (!parent || !class_name || !caption)
+        {
+            return nullptr;
+        }
+
+#ifdef __WXMSW__
+        const wxPoint position = parent->FromDIP(wxPoint(x, y));
+        const wxSize size = parent->FromDIP(wxSize(width, height));
+
+        // wc_str() converts to wchar_t in this UTF-8 build; the buffers live to the end of the
+        // statement, which is all CreateWindowExW() reads them for.
+        const HWND handle =
+            ::CreateWindowExW(0, class_name->wc_str(), caption->wc_str(), static_cast<DWORD>(style),
+                              position.x, position.y, size.x, size.y,
+                              static_cast<HWND>(parent->GetHandle()), nullptr, nullptr, nullptr);
+        if (!handle)
+        {
+            return nullptr;
+        }
+
+        // wxNativeWindow::Create() asserts that the handle's control id equals the wx id it is
+        // given, and CreateWindowExW() takes that id as an HMENU the int cannot be cast to, so set
+        // it on the handle before it is wrapped.
+        if (id != wxID_ANY)
+        {
+            ::SetWindowLongPtrW(handle, GWLP_ID, static_cast<LONG_PTR>(id));
+        }
+
+        return static_cast<void*>(handle);
+#else
+        // No portable equivalent of a native child window exists.
+        return nullptr;
+#endif
+    }
+
+    // Only for a handle no wrapper adopted, or one that was disowned: wxNativeWindow destroys the
+    // handle itself on destruction unless Disown() was called.
+    EXPORT void kwxNativeWindow_DestroyNativeHandle([[maybe_unused]] void* handle)
+    {
+#ifdef __WXMSW__
+        if (handle != nullptr)
+        {
+            ::DestroyWindow(static_cast<HWND>(handle));
+        }
+#endif
+    }
+
     EXPORT void kwxNativeWindow_Delete(kwxNativeWindow* self)
     {
         delete self;
@@ -3540,6 +5117,65 @@ extern "C"
     EXPORT void kwxNativeWindow_SetOnMSWNotify(kwxNativeWindow* self, void* pFunction)
     {
         self->SetOnMSWNotify(pFunction);
+    }
+
+    // lParam is the NMHDR* wxWidgets handed to MSWOnNotify; off MSW there is no
+    // notification, hence the unused-parameter marker and the inert result.
+    EXPORT int kwxNativeWindow_GetNotifyCode(kwxNativeWindow* self, [[maybe_unused]] void* lParam)
+    {
+        if (!self)
+        {
+            return 0;
+        }
+#ifdef __WXMSW__
+        if (lParam != nullptr)
+        {
+            return static_cast<int>(static_cast<NMHDR*>(lParam)->code);
+        }
+#endif
+        return 0;
+    }
+
+    // The RECT is converted to the (x, y, width, height) shape the rest of the
+    // surface uses for rectangles; both are int, so the width and height are
+    // computed here rather than by the caller.
+    EXPORT void kwxNativeWindow_GetNotifyButtonRect(kwxNativeWindow* self,
+                                                    [[maybe_unused]] void* lParam, int* x, int* y,
+                                                    int* width, int* height)
+    {
+        if (!self || !x || !y || !width || !height)
+        {
+            return;
+        }
+#ifdef __WXMSW__
+        if (lParam != nullptr)
+        {
+            const RECT& button = static_cast<kwxNMBCDROPDOWN*>(lParam)->rcButton;
+            *x = static_cast<int>(button.left);
+            *y = static_cast<int>(button.top);
+            *width = static_cast<int>(button.right - button.left);
+            *height = static_cast<int>(button.bottom - button.top);
+        }
+#endif
+    }
+
+    // result is the WXLPARAM* MSWOnNotify received, which aliases the LRESULT
+    // wxWidgets reports to Windows; it is pointer-sized, so uintptr_t carries the
+    // value unchanged.
+    EXPORT void kwxNativeWindow_SetNotifyResult(kwxNativeWindow* self,
+                                                [[maybe_unused]] void* result,
+                                                [[maybe_unused]] uintptr_t value)
+    {
+        if (!self)
+        {
+            return;
+        }
+#ifdef __WXMSW__
+        if (result != nullptr)
+        {
+            *static_cast<WXLPARAM*>(result) = static_cast<WXLPARAM>(value);
+        }
+#endif
     }
 
     // kwxHtmlTagsModule ------------------------------------------------------
@@ -3702,6 +5338,16 @@ extern "C"
         self->SetOnOpenDocumentResult(result != 0);
     }
 
+    EXPORT void kwxDocument_SetOnLoadObjectWithData(kwxDocument* self, void* pFunction, void* data)
+    {
+        self->SetOnLoadObjectWithData(pFunction, data);
+    }
+
+    EXPORT void kwxDocument_SetOnSaveObjectWithData(kwxDocument* self, void* pFunction, void* data)
+    {
+        self->SetOnSaveObjectWithData(pFunction, data);
+    }
+
     // Chaining exports: qualified calls, because a plain virtual call would re-enter
     // the override above and recurse.
 
@@ -3826,6 +5472,16 @@ extern "C"
         static_cast<kwxDocument*>(self)->SetOnOpenDocumentResult(result != 0);
     }
 
+    EXPORT void wxDocument_SetOnLoadObjectWithData(wxDocument* self, void* pFunction, void* data)
+    {
+        static_cast<kwxDocument*>(self)->SetOnLoadObjectWithData(pFunction, data);
+    }
+
+    EXPORT void wxDocument_SetOnSaveObjectWithData(wxDocument* self, void* pFunction, void* data)
+    {
+        static_cast<kwxDocument*>(self)->SetOnSaveObjectWithData(pFunction, data);
+    }
+
     EXPORT int wxDocument_OnCreateBase(wxDocument* self, wxString* path, long flags)
     {
         return self->wxDocument::OnCreate(*path, flags);
@@ -3849,6 +5505,37 @@ extern "C"
     EXPORT void* wxDocument_CreateWithParent(void* pObject, wxDocument* parent)
     {
         return (void*) new kwxDocument(pObject, parent);
+    }
+
+    // Callable base implementations under the wxDocument names the sample uses
+    // (`wxDocument::LoadObject(...)`).  Each is a qualified call, so neither a
+    // kwxDocument override nor an installed hook is re-entered.
+
+    EXPORT int wxDocument_OnCreate(wxDocument* self, wxString* path, long flags)
+    {
+        return self->wxDocument::OnCreate(*path, flags);
+    }
+
+    EXPORT int wxDocument_OnOpenDocument(wxDocument* self, wxString* filename)
+    {
+        return self->wxDocument::OnOpenDocument(*filename);
+    }
+
+    EXPORT void wxDocument_Modify(wxDocument* self, int modified)
+    {
+        self->wxDocument::Modify(modified != 0);
+    }
+
+    EXPORT void* wxDocument_LoadObject(wxDocument* self, void* stream)
+    {
+        return static_cast<void*>(
+            &self->wxDocument::LoadObject(*static_cast<std::istream*>(stream)));
+    }
+
+    EXPORT void* wxDocument_SaveObject(wxDocument* self, void* stream)
+    {
+        return static_cast<void*>(
+            &self->wxDocument::SaveObject(*static_cast<std::ostream*>(stream)));
     }
 
     // kwxView ----------------------------------------------------------------
@@ -3949,6 +5636,23 @@ extern "C"
         static_cast<kwxView*>(self)->SetOnCloseResult(result != 0);
     }
 
+    // Callable base implementations under the wxView names the sample uses.  Both are
+    // qualified, so a kwxView override (and its hook) is bypassed.
+    EXPORT int wxView_OnClose(wxView* self, int deleteWindow)
+    {
+        return self->wxView::OnClose(deleteWindow != 0);
+    }
+
+    EXPORT int wxView_OnCreate(wxView* self, wxDocument* document, long flags)
+    {
+        return self->wxView::OnCreate(document, flags) ? 1 : 0;
+    }
+
+    EXPORT void wxView_OnUpdate(wxView* self, wxView* sender, wxObject* hint)
+    {
+        self->wxView::OnUpdate(sender, hint);
+    }
+
     // kwxFileSystemHandler ---------------------------------------------------
 
     EXPORT void* kwxFileSystemHandler_Create(void* pObject)
@@ -4001,6 +5705,29 @@ extern "C"
     EXPORT void kwxHtmlTagHandler_SetOnHandleTag(kwxHtmlTagHandler* self, void* pFunction)
     {
         self->SetOnHandleTag(pFunction);
+    }
+
+    // This file never includes kwx_hook_exports.h, so the TClass(wxString) parameter
+    // (a void* in C) is written by hand as wxString*.
+    EXPORT void kwxHtmlTagHandler_SetSupportedTags(kwxHtmlTagHandler* self, wxString* tags)
+    {
+        self->SetSupportedTags(tags);
+    }
+
+    EXPORT void kwxHtmlTagHandler_SetOnHandleTagWithData(kwxHtmlTagHandler* self, void* pFunction,
+                                                         void* data)
+    {
+        self->SetOnHandleTagWithData(pFunction, data);
+    }
+
+    EXPORT void kwxHtmlTagHandler_SetHandleTagResult(kwxHtmlTagHandler* self, int result)
+    {
+        self->SetHandleTagResult(result);
+    }
+
+    EXPORT void* kwxHtmlTagHandler_GetParser(kwxHtmlTagHandler* self)
+    {
+        return self->GetParser();
     }
 
     EXPORT void wxHtmlTagHandler_SetOnGetSupportedTags(wxHtmlTagHandler* self, void* pFunction)
@@ -4354,6 +6081,14 @@ extern "C"
                                                                wxMouseEvent* event)
     {
         return self->CallBaseProcessLeftDown(*event);
+    }
+
+    // The wxPopupTransientWindow name the sample uses.  Qualified, so an override in
+    // any derived object (including kwxPopupTransientWindow) is bypassed.
+    EXPORT int wxPopupTransientWindow_ProcessLeftDown(wxPopupTransientWindow* self,
+                                                      wxMouseEvent* event)
+    {
+        return self->wxPopupTransientWindow::ProcessLeftDown(*event) ? 1 : 0;
     }
 
     EXPORT void kwxPopupTransientWindow_CallBaseOnDismiss(kwxPopupTransientWindow* self)
@@ -5246,89 +6981,93 @@ extern "C"
         return new kwxDataViewListStore(pObject);
     }
 
+    // The receiver is normally a kwxDataViewListStore: wxDataViewListStore_Create()
+    // returns one and wxDataViewListCtrl_Create() installs one as the control's model.
+    // A plain wxDataViewListStore can still reach these exports (a model obtained from
+    // wxDataViewCtrl_GetModel() or wxDataViewEvent_GetModel()), and static_cast'ing
+    // that would write the kwx fields past the end of the object -- the heap overflow
+    // that surfaced as a sizer crash in samples/dataview.  A receiver of any other
+    // type is therefore ignored instead of corrupted.
     EXPORT void wxDataViewListStore_SetOnHasValueWithData(wxDataViewListStore* self,
                                                           void* pFunction, void* data)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetOnHasValueWithData(pFunction, data);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetOnHasValueWithData(pFunction, data);
     }
 
     EXPORT void wxDataViewListStore_SetOnIsEnabledByRowWithData(wxDataViewListStore* self,
                                                                 void* pFunction, void* data)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetOnIsEnabledByRowWithData(pFunction, data);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetOnIsEnabledByRowWithData(pFunction, data);
     }
 
     EXPORT void wxDataViewListStore_SetOnGetAttrByRowWithData(wxDataViewListStore* self,
                                                               void* pFunction, void* data)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetOnGetAttrByRowWithData(pFunction, data);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetOnGetAttrByRowWithData(pFunction, data);
     }
 
     EXPORT void wxDataViewListStore_SetHasValueResult(wxDataViewListStore* self, int result)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetHasValueResult(result != 0);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetHasValueResult(result != 0);
     }
 
     EXPORT void wxDataViewListStore_SetIsEnabledByRowResult(wxDataViewListStore* self, int result)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetIsEnabledByRowResult(result != 0);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetIsEnabledByRowResult(result != 0);
     }
 
     EXPORT void wxDataViewListStore_SetGetAttrByRowResult(wxDataViewListStore* self, int result)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return;
+            store->SetGetAttrByRowResult(result != 0);
         }
-        static_cast<kwxDataViewListStore*>(self)->SetGetAttrByRowResult(result != 0);
     }
 
     EXPORT void wxDataViewListStore_SetGetAttrByRowAttr(wxDataViewListStore* self,
                                                         wxDataViewItemAttr* attr)
     {
-        if (!self || !attr)
+        if (!attr)
         {
             return;
         }
-        static_cast<kwxDataViewListStore*>(self)->SetGetAttrByRowAttr(*attr);
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
+        {
+            store->SetGetAttrByRowAttr(*attr);
+        }
     }
 
     EXPORT unsigned int wxDataViewListStore_GetPendingRow(wxDataViewListStore* self)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return 0;
+            return store->GetPendingRow();
         }
-        return static_cast<kwxDataViewListStore*>(self)->GetPendingRow();
+        return 0;
     }
 
     EXPORT unsigned int wxDataViewListStore_GetPendingColumn(wxDataViewListStore* self)
     {
-        if (!self)
+        if (kwxDataViewListStore* store = dynamic_cast<kwxDataViewListStore*>(self))
         {
-            return 0;
+            return store->GetPendingColumn();
         }
-        return static_cast<kwxDataViewListStore*>(self)->GetPendingColumn();
+        return 0;
     }
 
     // Both of these are virtual, so the scripted override is reached through the base

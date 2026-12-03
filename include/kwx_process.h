@@ -30,6 +30,10 @@ TClass(wxProcess) wxProcess_Open(TClass(wxString) cmd, int flags);
 TBool wxProcess_IsInputAvailable(TSelf(wxProcess) pObject);
 TBool wxProcess_IsErrorAvailable(TSelf(wxProcess) pObject);
 TBool wxProcess_IsInputOpened(TSelf(wxProcess) pObject);
+// Phase 6 residual wave R8a: the public SetPid() accessor (wx/process.h).  OnTerminate() is
+// a virtual with no callable base export and stays a plan section 6.2 hook candidate in the
+// exclusion ledger.
+void wxProcess_SetPid(TSelf(wxProcess) pObject, long pid);
 
 // ---------------------------------------------------------------------------
 // wxProcessEx — callback helper derived from wxProcess

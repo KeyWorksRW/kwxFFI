@@ -10,6 +10,8 @@ src/version.rc
 
 # created by kwxgeen to test creating language files
 %TEMP%/
+tests/
+samples/
 
 # cmake
 CMakeFiles/

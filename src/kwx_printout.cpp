@@ -404,4 +404,11 @@ extern "C"
     {
         return pObject->IsPreview();
     }
+
+    // Callable base implementation under the wxPrintout name the sample uses.
+    // Qualified, so the kwxPrintout override (which also runs its callback) is bypassed.
+    EXPORT int wxPrintout_OnBeginDocument(wxPrintout* pObject, int startPage, int endPage)
+    {
+        return pObject->wxPrintout::OnBeginDocument(startPage, endPage) ? 1 : 0;
+    }
 }

@@ -50,6 +50,36 @@ extern "C"
         self->SetString(index, *str);
     }
 
+    // wxListBox has no Sort() or SetStrings(): a live reorder is GetStrings + Clear + Append.
+    EXPORT void wxListBox_Sort(wxListBox* self)
+    {
+        wxArrayString items = self->GetStrings();
+        items.Sort();
+        self->Clear();
+        for (const wxString& item: items)
+        {
+            self->Append(item);
+        }
+    }
+
+    EXPORT void wxListBox_SetStrings(wxListBox* self, wxArrayString* strings)
+    {
+        if (self == nullptr || strings == nullptr)
+        {
+            return;
+        }
+        self->Clear();
+        for (const wxString& item: *strings)
+        {
+            self->Append(item);
+        }
+    }
+
+    EXPORT void wxListBox_Set(wxListBox* self, wxArrayString* items)
+    {
+        wxListBox_SetStrings(self, items);
+    }
+
     EXPORT int wxListBox_FindString(wxListBox* self, wxString* str)
     {
         return self->FindString(*str);

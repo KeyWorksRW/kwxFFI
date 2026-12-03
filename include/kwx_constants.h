@@ -3,6 +3,9 @@
 #include "kwx_types.h"
 // WXFFI_EXPORT is used by the constant declarations further down.
 #include "kwx_def.h"
+// The integer constants `kwxgen surface-gen` emits from the wx headers (plan Phase 4).
+// Generated -- never edit by hand.
+#include "gen/kwx_defs_gen.h"
 
 TClass(wxAcceleratorTable) Null_AcceleratorTable();
 TClass(wxBitmap) Null_Bitmap();
@@ -240,9 +243,31 @@ WXFFI_EXPORT(int, expWEBVIEW_NAV_ACTION_OTHER)();
 WXFFI_EXPORT(int, expWEBVIEW_RELOAD_DEFAULT)();
 WXFFI_EXPORT(int, expWEBVIEW_RELOAD_NO_CACHE)();
 
+// wxTimePickerCtrl default style (wx/timectrl.h).  wxTP_DEFAULT is an enumerator declared
+// inside `#if wxUSE_TIMEPICKCTRL`, so surface-gen cannot emit it; the accessor is hand-written
+// so a binding can name the mandatory style argument instead of passing the literal 0.
+WXFFI_EXPORT(int, expwxTP_DEFAULT)();
+
 // wxPopupWindow style flag (wx/popupwin.h:23).  Popup samples OR it with
 // wxBORDER_NONE so the controls inside the popup receive mouse input.
 WXFFI_EXPORT(int, expPU_CONTAINS_CONTROLS)();
+
+// wxLogLevelValues enumerators (wx/log.h:98-111).  A DoLogRecord / DoLogTextAtLevel
+// hook receives the record's level as an int, so these values must be reachable to
+// tell a trace record from a message.  Exported by hand (`exp` + the surface name,
+// like expTab_Stop) because wxLog is declared in include/kwx_classes.h instead of
+// being generated, so `surface-gen` never reads wx/log.h and never emits them.
+WXFFI_EXPORT(int, expLOG_FatalError)();
+WXFFI_EXPORT(int, expLOG_Error)();
+WXFFI_EXPORT(int, expLOG_Warning)();
+WXFFI_EXPORT(int, expLOG_Message)();
+WXFFI_EXPORT(int, expLOG_Status)();
+WXFFI_EXPORT(int, expLOG_Info)();
+WXFFI_EXPORT(int, expLOG_Debug)();
+WXFFI_EXPORT(int, expLOG_Trace)();
+WXFFI_EXPORT(int, expLOG_Progress)();
+WXFFI_EXPORT(int, expLOG_User)();
+WXFFI_EXPORT(int, expLOG_Max)();
 
 // Legacy wxLog free functions (Phase 13); implementations live in src/kwx_extra.cpp.
 void LogError(TClass(wxString) message);
@@ -270,11 +295,15 @@ void LogTrace(TClass(wxString) mask, TClass(wxString) message);
 
 void* wxCheckDynamicCast(TClass(wxObject) obj, TClass(wxClassInfo) class_info);
 void* wxCheckCast(TClass(wxObject) obj, TClass(wxClassInfo) class_info);
+// wxDynamicCast(obj, TYPE) as a callable: resolves the class by name and returns obj when
+// it is an instance of it, else null.  The C++ macro has no C form, and a binding cannot
+// build the wxClassInfo* the check above needs from a type name.
+TClass(wxObject) wxDynamicCast(TClass(wxObject) obj, TString class_name);
 void* wxGetApp();
 void wxInitAllImageHandlers();
 void wxUnusedVar(void* value);
 int wxGetSingleChoiceIndex(TClass(wxString) message, TClass(wxString) caption,
-                           TClass(wxString) choices, int count, TClass(wxWindow) parent);
+                           TArrayString(count, choices), TClass(wxWindow) parent);
 // wxGetSingleChoiceIndex() with a wxArrayString of choices and every remaining
 // argument at its C++ default.  wxGetSingleChoiceIndexEx takes the ten-argument
 // form; this is the four-argument one the wxWidgets sample uses.
@@ -337,6 +366,18 @@ void* wxGetSingleChoiceDataEx(TClass(wxString) message, TClass(wxString) caption
                               TClass(wxWindow) parent, int x, int y, TBool centre, int width,
                               int height, int initialSelection);
 TClass(wxString) wxGetTranslation(TClass(wxString) str);
+// The two remaining global wxGetTranslation() overloads: the context form (wxGETTEXT_IN_CONTEXT)
+// and the plural form (wxPLURAL / wxGETTEXT_IN_CONTEXT_PLURAL).  `str1` is the singular msgid,
+// `str2` the plural one and `n` the count; both fall back to str1/str2 when no catalog answers.
+// Like wxGetTranslation(str) above, the result is a caller-owned copy.
+TClass(wxString) wxGetTranslationInContext(TClass(wxString) str, TClass(wxString) domain,
+                                           TClass(wxString) context);
+TClass(wxString) wxGetTranslationPlural(TClass(wxString) str1, TClass(wxString) str2, int n,
+                                        TClass(wxString) domain, TClass(wxString) context);
+// The C runtime's current LC_ALL name -- setlocale(LC_ALL, nullptr) -- as a caller-owned
+// UTF-8 copy (release it with wxCFree).  The C++ internat sample prints it next to the UI
+// locale name; a process that never called setlocale() answers "C".  Never null.
+TString kwxGetCLocaleName();
 TClass(wxString) wxGetZlibVersionInfo();
 void* wxGet_wxConvLibc();
 void* wxGet_wxConvLocal();
@@ -344,16 +385,25 @@ void* wxGet_wxConvUTF8();
 TBool wxIsalnum(int character);
 TBool wxIsdigit(int character);
 TBool wxIslower(int character);
-void* wxMakeFloatingPointValidator(TDoubleInOut value, int style);
 // wxFloatingPointValidator<T> is a template, so it is created by a factory and then
-// addressed as an opaque pointer. The two-argument factory above mirrors the
+// addressed as an opaque wxValidator handle. The two-argument factory mirrors the
 // (value, style) constructor and uses the maximal precision for wxDouble;
 // WithPrecision mirrors (precision, value, style), i.e. the number of digits kept
-// after the decimal point. The result is caller-owned: attach it with
-// wxWindow_SetValidator (which clones it, and the window deletes its clone), then
-// release the original with wxValidator_Delete. The accessors below accept only a
-// pointer returned by one of these two factories.
-void* wxMakeFloatingPointValidatorWithPrecision(int precision, TDoubleInOut value, int style);
+// after the decimal point. `value` is the address of a caller-owned scalar: the
+// validator retains that pointer and reads and writes it from TransferToWindow and
+// TransferFromWindow, so the pointee must outlive the validator.
+//
+// TClassOwned is load-bearing here, not decoration: wxWindowBase::SetValidator
+// clones the validator it is handed (src/common/wincmn.cpp:1944), so the object
+// returned here is never the object the window owns. Attach it with
+// wxWindow_SetValidator, then release this original with wxValidator_Delete; a
+// borrowed return would make a binding's Delete() a no-op and leak one validator
+// per dialog open. The double accessors below accept only a pointer returned by one of
+// these two factories; the Float_* accessors take a pointer from
+// wxFloatingPointValidatorFloat_Create.
+TClassOwned(wxValidator) wxMakeFloatingPointValidator(TDoubleInOut value, int style);
+TClassOwned(wxValidator)
+    wxMakeFloatingPointValidatorWithPrecision(int precision, TDoubleInOut value, int style);
 void wxFloatingPointValidator_SetPrecision(void* validator, int precision);
 void wxFloatingPointValidator_SetFactor(void* validator, double factor);
 void wxFloatingPointValidator_SetStyle(void* validator, int style);
@@ -362,6 +412,14 @@ double wxFloatingPointValidator_GetMin(void* validator);
 void wxFloatingPointValidator_SetMax(void* validator, double max);
 double wxFloatingPointValidator_GetMax(void* validator);
 void wxFloatingPointValidator_SetRange(void* validator, double min, double max);
+// wxFloatingPointValidator<float> — the float instantiation of the same template. `value` is
+// the address of a caller-owned float that the validator reads and writes; the accessors are
+// separate from the double ones because a float handle must not be cast to
+// wxFloatingPointValidator<double>. Like the double factory, the return is caller-owned and
+// has to be released with wxValidator_Delete once the window took its clone.
+TClassOwned(wxValidator) wxFloatingPointValidatorFloat_Create(float* value, int style);
+void wxFloatingPointValidatorFloat_SetPrecision(void* validator, int precision);
+void wxFloatingPointValidatorFloat_SetFactor(void* validator, double factor);
 void wxMutexGuiEnter();
 void wxMutexGuiLeave();
 TBool wxPlatformIs(int platform);

@@ -12,6 +12,45 @@
 // for the remaining narrowed surfaces.
 
 // ---------------------------------------------------------------------------
+// wxFile
+// ---------------------------------------------------------------------------
+
+// The C++ constructor opens the file, so `wxFile_Create(name, wxFile::read)` is what
+// `wxFile file("NOTEXIST.ING")` does: on failure the object reports IsOpened() == 0 and
+// wxWidgets has already logged a (translatable) error message.  The member Create() is
+// spelled CreateOnDisk.  Read()/Write()/Seek()/Tell()/Length() use TInt64 because
+// wxFileOffset is 64 bits; Read() returns -1 (wxInvalidOffset) on error.
+TClassDef(wxFile) TClass(wxFile) wxFile_Create(TClass(wxString) file_name, int mode);
+TClass(wxFile) wxFile_CreateDefault();
+void wxFile_Delete(TSelf(wxFile) pObject);
+TBool wxFile_Open(TSelf(wxFile) pObject, TClass(wxString) file_name, int mode);
+TBool wxFile_CreateOnDisk(TSelf(wxFile) pObject, TClass(wxString) file_name, TBool overwrite);
+TBool wxFile_Close(TSelf(wxFile) pObject);
+TBool wxFile_IsOpened(TSelf(wxFile) pObject);
+TBool wxFile_Eof(TSelf(wxFile) pObject);
+TBool wxFile_Error(TSelf(wxFile) pObject);
+TBool wxFile_Flush(TSelf(wxFile) pObject);
+int wxFile_GetLastError(TSelf(wxFile) pObject);
+TInt64 wxFile_Read(TSelf(wxFile) pObject, void* buffer, size_t count);
+size_t wxFile_Write(TSelf(wxFile) pObject, void* buffer, size_t count);
+TInt64 wxFile_Seek(TSelf(wxFile) pObject, TInt64 offset, int mode);
+TInt64 wxFile_Tell(TSelf(wxFile) pObject);
+TInt64 wxFile_Length(TSelf(wxFile) pObject);
+TBool wxFile_Exists(TClass(wxString) file_name);
+TBool wxFile_Access(TClass(wxString) file_name, int mode);
+
+// ---- Phase 6 W0 round 4: the remaining public members of wxFile ----
+// Attach()/Detach() move an already-open OS file descriptor in and out of the object without
+// closing it; fd() reports the current descriptor (or -1 when not opened).  ClearLastError()
+// resets the sticky errno value GetLastError() reports.  GetKind() is the wxFileKind of the
+// descriptor (wxFILE_KIND_DISK / _PIPE / _TERMINAL / _UNKNOWN).
+void wxFile_Attach(TSelf(wxFile) pObject, int file_descriptor);
+int wxFile_Detach(TSelf(wxFile) pObject);
+int wxFile_fd(TSelf(wxFile) pObject);
+void wxFile_ClearLastError(TSelf(wxFile) pObject);
+int wxFile_GetKind(TSelf(wxFile) pObject);
+
+// ---------------------------------------------------------------------------
 // wxTextFile (and the inherited wxTextBuffer surface)
 // ---------------------------------------------------------------------------
 
@@ -82,7 +121,10 @@ void wxTempFileOutputStream_Delete(TSelf(wxTempFileOutputStream) pObject);
 TBool wxTempFileOutputStream_Commit(TSelf(wxTempFileOutputStream) pObject);
 void wxTempFileOutputStream_Discard(TSelf(wxTempFileOutputStream) pObject);
 TBool wxTempFileOutputStream_Close(TSelf(wxTempFileOutputStream) pObject);
-int wxTempFileOutputStream_GetLength(TSelf(wxTempFileOutputStream) pObject);
+// 64 bit, like every other stream length: wxFileOffset is 64 bits on every supported platform,
+// and wxOutputStream now inherits wxStreamBase_GetLength(), so a narrow int override here would
+// disagree with its own base in the generated bindings.
+TInt64 wxTempFileOutputStream_GetLength(TSelf(wxTempFileOutputStream) pObject);
 TBool wxTempFileOutputStream_IsSeekable(TSelf(wxTempFileOutputStream) pObject);
 
 // ---------------------------------------------------------------------------
@@ -94,6 +136,12 @@ TBool wxTempFileOutputStream_IsSeekable(TSelf(wxTempFileOutputStream) pObject);
 TClassDefExtend(wxStringTokenizer, wxObject) TClass(wxStringTokenizer) wxStringTokenizer_Create();
 TClass(wxStringTokenizer)
     wxStringTokenizer_CreateFor(TClass(wxString) str, TClass(wxString) delimiters, int mode);
+// Copy constructor and the deprecated (string, delimiters, ret_delim) constructor: a non-zero
+// ret_delim means wxTOKEN_RET_DELIMS.  Both return an object the caller owns.
+TClass(wxStringTokenizer) wxStringTokenizer_CreateFromTokenizer(TClass(wxStringTokenizer) src);
+TClass(wxStringTokenizer)
+    wxStringTokenizer_CreateRetDelims(TClass(wxString) to_tokenize, TClass(wxString) delims,
+                                      TBool ret_delim);
 void wxStringTokenizer_Delete(TSelf(wxStringTokenizer) pObject);
 void wxStringTokenizer_SetString(TSelf(wxStringTokenizer) pObject, TClass(wxString) str,
                                  TClass(wxString) delimiters, int mode);
@@ -101,6 +149,9 @@ void wxStringTokenizer_Reinit(TSelf(wxStringTokenizer) pObject, TClass(wxString)
 int wxStringTokenizer_CountTokens(TSelf(wxStringTokenizer) pObject);
 TBool wxStringTokenizer_HasMoreTokens(TSelf(wxStringTokenizer) pObject);
 TClass(wxString) wxStringTokenizer_GetNextToken(TSelf(wxStringTokenizer) pObject);
+// Deprecated alias of GetNextToken(); kept because wx 3.3 still declares it.
+TString wxStringTokenizer_NextToken(TSelf(wxStringTokenizer) pObject);
+void wxStringTokenizer_UnShare(TSelf(wxStringTokenizer) pObject);
 TChar wxStringTokenizer_GetLastDelimiter(TSelf(wxStringTokenizer) pObject);
 TClass(wxString) wxStringTokenizer_GetString(TSelf(wxStringTokenizer) pObject);
 int wxStringTokenizer_GetPosition(TSelf(wxStringTokenizer) pObject);
@@ -145,9 +196,51 @@ TBool wxStreamBuffer_FillBuffer(TSelf(wxStreamBuffer) pObject);
 int wxStreamBuffer_GetDataLeft(TSelf(wxStreamBuffer) pObject);
 // Returns the stream the buffer is associated with; the buffer does not own it.
 TClass(wxStreamBase) wxStreamBuffer_GetStream(TSelf(wxStreamBuffer) pObject);
+// Only one of the two is non-null: an input buffer reports its wxInputStream, an output buffer
+// its wxOutputStream.  Both are borrowed.
+TClass(wxInputStream) wxStreamBuffer_GetInputStream(TSelf(wxStreamBuffer) pObject);
+TClass(wxOutputStream) wxStreamBuffer_GetOutputStream(TSelf(wxStreamBuffer) pObject);
 TBool wxStreamBuffer_HasBuffer(TSelf(wxStreamBuffer) pObject);
 TBool wxStreamBuffer_IsFixed(TSelf(wxStreamBuffer) pObject);
 TBool wxStreamBuffer_IsFlushable(TSelf(wxStreamBuffer) pObject);
+
+// ---------------------------------------------------------------------------
+// Phase 6 W0 round 4: the remaining wxStream* surface
+// ---------------------------------------------------------------------------
+// The base stream classes declare the length/seekability/close/tell virtuals that the derived
+// classes override, so the export belongs on the base and every derived class inherits it.
+// Offsets are 64 bit (wxFileOffset) and cross as TInt64; a bool crosses as TBool.
+TClassDefExtend(wxStreamBase, wxObject) TInt64 wxStreamBase_GetLength(TSelf(wxStreamBase) pObject);
+TBool wxStreamBase_IsSeekable(TSelf(wxStreamBase) pObject);
+
+TClassDefExtend(wxOutputStream, wxStreamBase) TBool
+    wxOutputStream_Close(TSelf(wxOutputStream) pObject);
+TInt64 wxOutputStream_TellO(TSelf(wxOutputStream) pObject);
+
+// wxFileInputStream::Ok() is the shorthand for IsOk(); GetFile() exposes the wxFile the stream
+// reads from (borrowed -- the stream owns it) so a port can seek or stat the descriptor.
+TClassDefExtend(wxFileInputStream, wxInputStream) TClass(wxFileInputStream)
+    wxFileInputStream_CreateFromFd(int file_descriptor);
+TBool wxFileInputStream_Ok(TSelf(wxFileInputStream) pObject);
+TClass(wxFile) wxFileInputStream_GetFile(TSelf(wxFileInputStream) pObject);
+
+TClassDefExtend(wxFileOutputStream, wxOutputStream) TClass(wxFileOutputStream)
+    wxFileOutputStream_CreateFromFd(int file_descriptor);
+TBool wxFileOutputStream_Ok(TSelf(wxFileOutputStream) pObject);
+TClass(wxFile) wxFileOutputStream_GetFile(TSelf(wxFileOutputStream) pObject);
+
+// wxMemoryInputStream reads from a buffer the caller still owns; the buffer object below is
+// wxWidgets' internal stream buffer, borrowed like every other Get*Buffer() result.
+TClassDefExtend(wxMemoryInputStream, wxInputStream) TClass(wxStreamBuffer)
+    wxMemoryInputStream_GetInputStreamBuffer(TSelf(wxMemoryInputStream) pObject);
+
+// A wxMemoryOutputStream starts empty and grows; CopyTo() would hand the bytes back into a
+// caller buffer, which is the exported wxStreamBuffer_Read() on GetOutputStreamBuffer().
+TClassDefExtend(wxMemoryOutputStream, wxOutputStream) TClass(wxMemoryOutputStream)
+    wxMemoryOutputStream_Create();
+void wxMemoryOutputStream_Delete(TSelf(wxMemoryOutputStream) pObject);
+TClass(wxStreamBuffer)
+    wxMemoryOutputStream_GetOutputStreamBuffer(TSelf(wxMemoryOutputStream) pObject);
 
 // ---------------------------------------------------------------------------
 // wxFilterInputStream / wxFilterOutputStream

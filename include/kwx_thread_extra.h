@@ -81,6 +81,11 @@ TBool wxDynamicLibrary_HasSymbol(TSelf(wxDynamicLibrary) pObject, TClass(wxStrin
 void* wxDynamicLibrary_GetSymbol(TSelf(wxDynamicLibrary) pObject, TClass(wxString) name);
 void* wxDynamicLibrary_Detach(TSelf(wxDynamicLibrary) pObject);
 TClass(wxString) wxDynamicLibrary_GetName(TSelf(wxDynamicLibrary) pObject);
+// ListLoaded() returns a wxDynamicLibraryDetailsArray by value; the owning helper is declared
+// below and is the returned object.
+TClassOwned(kwxDynamicLibraryList) wxDynamicLibrary_ListLoaded();
+// MSW-only in wxWidgets; the body is guarded and returns null on the other platforms.
+void* wxDynamicLibrary_MSWGetModuleHandle(TClass(wxString) name, void* address);
 
 // ---------------------------------------------------------------------------
 // wxDynamicLibraryDetails / kwxDynamicLibraryList
@@ -134,3 +139,41 @@ TClassDef(wxCriticalSection) TBool wxCriticalSection_TryEnter(TSelf(wxCriticalSe
 // wxCondError value.
 TClassDef(wxCondition) TBool wxCondition_IsOk(TSelf(wxCondition) pObject);
 int wxCondition_WaitTimeout(TSelf(wxCondition) pObject, int milliseconds);
+
+// ---------------------------------------------------------------------------
+// Phase 6 residual wave R8a: the remaining public wxThread members.  The instance factory
+// Create(unsigned stackSize) cannot cross under its own name (C has no overloads, and the
+// constructor export wxThread_Create already owns that C name), so a port starts a thread
+// with the existing wxThread_Start / wxThread_Run exports.
+// ---------------------------------------------------------------------------
+int wxThread_GetKind(TSelf(wxThread) pObject);
+TBool wxThread_IsDetached(TSelf(wxThread) pObject);
+int wxThread_Kill(TSelf(wxThread) pObject);
+// MSW-only in wxWidgets; the body is guarded and returns null on the other platforms.
+void* wxThread_MSWGetHandle(TSelf(wxThread) pObject);
+TBool wxThread_IsMain();
+TBool wxThread_SetConcurrency(size_t level);
+TBool wxThread_SetNameForCurrent(TClass(wxString) name);
+TClass(wxThread) wxThread_This();
+void wxThread_Yield();
+
+// ---------------------------------------------------------------------------
+// Phase 6 residual wave R8a: the remaining wxSemaphore members.
+// ---------------------------------------------------------------------------
+TBool wxSemaphore_IsOk(TSelf(wxSemaphore) pObject);
+int wxSemaphore_TryWait(TSelf(wxSemaphore) pObject);
+
+// ---------------------------------------------------------------------------
+// Phase 6 residual wave R8a: the remaining wxDynamicLibrary members.  CreateFromName takes
+// the library name and the wxDLFlags combination the constructor defaults to wxDL_DEFAULT.
+// The raw handle/symbol accessors return opaque addresses; GetPluginsDirectory returns the
+// platform plugin directory as a dup'ed UTF-8 string.
+// ---------------------------------------------------------------------------
+TClass(wxDynamicLibrary) wxDynamicLibrary_CreateFromName(TClass(wxString) libname, int flags);
+void* wxDynamicLibrary_GetByOrdinal(TSelf(wxDynamicLibrary) pObject, int ordinal);
+void* wxDynamicLibrary_GetLibHandle(TSelf(wxDynamicLibrary) pObject);
+void* wxDynamicLibrary_GetSymbolAorW(TSelf(wxDynamicLibrary) pObject, TClass(wxString) name);
+void* wxDynamicLibrary_RawGetSymbol(TSelf(wxDynamicLibrary) pObject, TClass(wxString) name);
+TString wxDynamicLibrary_GetPluginsDirectory();
+void* wxDynamicLibrary_GetProgramHandle();
+void* wxDynamicLibrary_RawLoad(TClass(wxString) libname, int flags);

@@ -43,6 +43,15 @@ extern "C"
         ((wxRadioBoxBase*) pObject)->SetString(item, *label);
     }
 
+    EXPORT void wxRadioBox_SetString(wxRadioBox* pObject, int item, wxString* label)
+    {
+        if (pObject == nullptr || label == nullptr)
+        {
+            return;
+        }
+        static_cast<wxRadioBoxBase*>(pObject)->SetString(item, *label);
+    }
+
     EXPORT wxString* wxRadioBox_GetItemLabel(wxRadioBox* pObject, int item)
     {
         wxString* result = new wxString();

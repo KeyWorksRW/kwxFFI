@@ -128,4 +128,30 @@ extern "C"
     {
         ((kwxClient*) self)->MakeConnection(*host, *server, *topic);
     }
+
+    // The wxConnection names the sample uses, declared on wxConnectionBase (the model
+    // links wxConnection to it, so the receiver chain resolves).  Disconnect/Request are
+    // pure on the base: the virtual call dispatches to the concrete connection.
+    // OnPoke has a base default and is qualified, so a kwxConnection override is not
+    // re-entered from inside its own callback.
+    EXPORT int wxConnectionBase_Disconnect(wxConnectionBase* self)
+    {
+        return self->Disconnect() ? 1 : 0;
+    }
+
+    EXPORT void* wxConnectionBase_Request(wxConnectionBase* self, wxString* item, void* size,
+                                          int format)
+    {
+        return const_cast<void*>(
+            self->Request(*item, static_cast<size_t*>(size), static_cast<wxIPCFormat>(format)));
+    }
+
+    EXPORT int wxConnectionBase_OnPoke(wxConnectionBase* self, wxString* topic, wxString* item,
+                                       void* data, int size, int format)
+    {
+        return self->wxConnectionBase::OnPoke(*topic, *item, data, static_cast<size_t>(size),
+                                              static_cast<wxIPCFormat>(format)) ?
+                   1 :
+                   0;
+    }
 }

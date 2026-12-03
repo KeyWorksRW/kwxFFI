@@ -219,7 +219,10 @@ TClass(wxOverlayDC) wxOverlayDC_CreateWithRect(TClass(wxOverlay) overlay, TClass
                                                TRect(x, y, width, height));
 // Wrap an existing overlay DC in a wxGCDC so that brush/pen alpha is honoured.
 // The returned wxGCDC must be deleted before the wxOverlayDC.
-TClass(wxGCDC) wxOverlayDC_CreateGCDC(TSelf(wxOverlayDC) pObject);
+// The result is a newly allocated wxGCDC that the caller owns and must release with
+// wxGCDC_Delete before the overlay DC goes away; wxGCDC_GetGraphicsContext stays borrowed
+// because that DC owns its graphics context.
+TClassOwned(wxGCDC) wxOverlayDC_CreateGCDC(TSelf(wxOverlayDC) pObject);
 void wxOverlayDC_Delete(TSelf(wxOverlayDC) pObject);
 
 // ---------------------------------------------------------------------------
@@ -244,6 +247,23 @@ void wxAffineMatrix2D_TransformPoint(TSelf(wxAffineMatrix2D) pObject, TDoubleInO
                                      TDoubleInOut y);
 void wxAffineMatrix2D_TransformDistance(TSelf(wxAffineMatrix2D) pObject, TDoubleInOut x,
                                         TDoubleInOut y);
+// `wxAffineMatrix2D copy(matrix);` — the C++ copy constructor, which the
+// sample uses to invert a copy without disturbing the member it copies.
+TClass(wxAffineMatrix2D) wxAffineMatrix2D_CreateCopy(TClass(wxAffineMatrix2D) other);
+// `Get(&matrix, &translation)` / `Set(matrix, translation)` over the real
+// wxMatrix2D value type.  Either out parameter of GetMatrix may be null, which
+// is how `Get(&matrix, nullptr)` reads the linear part alone; SetMatrix treats
+// a null matrix as the identity and a null translation as (0, 0).
+void wxAffineMatrix2D_GetMatrix(TSelf(wxAffineMatrix2D) pObject, TClass(wxMatrix2D) matrix,
+                                TClass(wxPoint2DDouble) translation);
+void wxAffineMatrix2D_SetMatrix(TSelf(wxAffineMatrix2D) pObject, TClass(wxMatrix2D) matrix,
+                                TClass(wxPoint2DDouble) translation);
+// The by-value wxPoint2DDouble overloads of TransformPoint / TransformDistance.
+// dst may be the same object as src, so a translation can be updated in place.
+void wxAffineMatrix2D_TransformPointTo(TSelf(wxAffineMatrix2D) pObject, TClass(wxPoint2DDouble) src,
+                                       TClass(wxPoint2DDouble) dst);
+void wxAffineMatrix2D_TransformDistanceTo(TSelf(wxAffineMatrix2D) pObject,
+                                          TClass(wxPoint2DDouble) src, TClass(wxPoint2DDouble) dst);
 
 // ---------------------------------------------------------------------------
 // wxArtProvider

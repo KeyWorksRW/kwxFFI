@@ -5,6 +5,17 @@
 #include <wx/combo.h>
 #include <wx/odcombo.h>
 
+#include <bit>
+#include <cstdint>
+
+// The pointer-only item hooks carry the row index as a pointer-sized value, the same
+// convention as kwxVarVScrollHelper (include/kwx_helper_hooks.h), so a runtime whose
+// callback trampoline only forwards pointers still sees which item is being handled.
+static void* ComboItemPointer(size_t item)
+{
+    return std::bit_cast<void*>(static_cast<std::uintptr_t>(item));
+}
+
 // wxComboCtrl inherits from wxControl and wxTextEntry.
 // Additional methods available via:
 //   wxWindow_*    — base window methods (see wx_window.cpp)
@@ -220,14 +231,20 @@ extern "C"
                                                 wxSize(width, height), wxArrayString(), style);
     }
 
+    // The choices arrive as a `const char*[]` -- the same shape wxComboBox_Create takes
+    // (src/wx_combobox.cpp:15-21) -- because no script can own an array of wxString*.
+    // Passing a char* array into a `wxString**` parameter dereferenced each string buffer as
+    // a wxString and crashed the host with 0xC0000005, so the wxStrings are built here.
     EXPORT void* wxOwnerDrawnComboBox_CreateWithChoices(wxWindow* parent, int id, wxString* value,
                                                         int x, int y, int width, int height,
-                                                        int count, wxString** choices, long style)
+                                                        int count, char** choices, long style)
     {
         wxString val = value ? *value : wxString();
         wxArrayString arr;
         for (int i = 0; i < count; i++)
-            arr.Add(*choices[i]);
+        {
+            arr.Add(choices[i] ? wxString::FromUTF8(choices[i]) : wxString());
+        }
         return (void*) new wxOwnerDrawnComboBox(parent, id, val, wxPoint(x, y),
                                                 wxSize(width, height), arr, style);
     }
@@ -323,6 +340,32 @@ extern "C"
                                                    void* data)
     {
         self->SetClientData(index, data);
+    }
+
+    // Object-typed client data: wxItemContainer stores the wxClientData* and owns it from then
+    // on, which is what lets a tracked kwxClientData subclass report its destruction.
+    EXPORT int wxOwnerDrawnComboBox_AppendWithClientObject(wxOwnerDrawnComboBox* self,
+                                                           wxString* item,
+                                                           wxClientData* clientObject)
+    {
+        return self->Append(*item, clientObject);
+    }
+
+    EXPORT wxClientData* wxOwnerDrawnComboBox_GetClientObject(wxOwnerDrawnComboBox* self,
+                                                              unsigned int index)
+    {
+        return self->GetClientObject(index);
+    }
+
+    EXPORT int wxOwnerDrawnComboBox_HasClientObjectData(wxOwnerDrawnComboBox* self)
+    {
+        return self->HasClientObjectData();
+    }
+
+    EXPORT void wxOwnerDrawnComboBox_SetClientObject(wxOwnerDrawnComboBox* self, unsigned int index,
+                                                     wxClientData* data)
+    {
+        self->SetClientObject(index, data);
     }
 
     EXPORT int wxOwnerDrawnComboBox_IsListEmpty(wxOwnerDrawnComboBox* self)
@@ -623,6 +666,39 @@ extern "C"
         self->SetOnMeasureItemWidth(pFunction);
     }
 
+    EXPORT void kwxOwnerDrawnComboBox_SetOnDrawItemWithData(kwxOwnerDrawnComboBox* self,
+                                                            void* pFunction, void* data)
+    {
+        self->SetOnDrawItemWithData(pFunction, data);
+    }
+
+    EXPORT void kwxOwnerDrawnComboBox_SetOnDrawBackgroundWithData(kwxOwnerDrawnComboBox* self,
+                                                                  void* pFunction, void* data)
+    {
+        self->SetOnDrawBackgroundWithData(pFunction, data);
+    }
+
+    EXPORT int kwxOwnerDrawnComboBox_GetPendingItem(kwxOwnerDrawnComboBox* self)
+    {
+        return self->GetPendingItem();
+    }
+
+    EXPORT int kwxOwnerDrawnComboBox_GetPendingFlags(kwxOwnerDrawnComboBox* self)
+    {
+        return self->GetPendingFlags();
+    }
+
+    // The background hook replaces the base painter, so the callback needs a way to draw the
+    // rows it leaves alone: this runs wxOwnerDrawnComboBox::OnDrawBackground for the pending
+    // item/flags instead of re-entering the callback.
+    EXPORT void kwxOwnerDrawnComboBox_CallBaseOnDrawBackground(kwxOwnerDrawnComboBox* self,
+                                                               wxDC* dc, int x, int y, int width,
+                                                               int height)
+    {
+        const wxRect rect(x, y, width, height);
+        self->CallBaseOnDrawBackground(*dc, rect);
+    }
+
     // Popups ------------------------------------------------------------------
 
     EXPORT void* kwxListViewComboPopup_Create()
@@ -655,6 +731,169 @@ extern "C"
                                                  wxString* text, void* result)
     {
         *((wxTreeItemId*) result) = self->AppendItem(*parent, *text);
+    }
+
+    // wxOwnerDrawnComboBox overrides SetPopupControl() with a wxVListBoxComboPopup*
+    // parameter (wx/odcombo.h:318), which hides the wxComboCtrl overload.
+    EXPORT void wxOwnerDrawnComboBox_SetPopupControl(wxOwnerDrawnComboBox* self,
+                                                     wxVListBoxComboPopup* popup)
+    {
+        self->SetPopupControl(popup);
+    }
+
+    // wxVListBoxComboPopup — the popup wxOwnerDrawnComboBox creates for itself, exposed so
+    // a port can populate it directly or replace it with the hooked subclass below.
+    EXPORT void* wxVListBoxComboPopup_Create()
+    {
+        return static_cast<void*>(new wxVListBoxComboPopup());
+    }
+
+    EXPORT void wxVListBoxComboPopup_Delete(wxVListBoxComboPopup* self)
+    {
+        delete self;
+    }
+
+    EXPORT int wxVListBoxComboPopup_Append(wxVListBoxComboPopup* self, wxString* item)
+    {
+        return self->Append(*item);
+    }
+
+    EXPORT void wxVListBoxComboPopup_Insert(wxVListBoxComboPopup* self, wxString* item, int pos)
+    {
+        self->Insert(*item, pos);
+    }
+
+    EXPORT void wxVListBoxComboPopup_Clear(wxVListBoxComboPopup* self)
+    {
+        self->Clear();
+    }
+
+    // The item-removal member is Delete() in wx; the export cannot carry that name because
+    // `Delete` is the class destructor of this ABI.
+    EXPORT void wxVListBoxComboPopup_Remove(wxVListBoxComboPopup* self, unsigned int item)
+    {
+        self->Delete(item);
+    }
+
+    EXPORT unsigned int wxVListBoxComboPopup_GetCount(wxVListBoxComboPopup* self)
+    {
+        return self->GetCount();
+    }
+
+    EXPORT wxString* wxVListBoxComboPopup_GetString(wxVListBoxComboPopup* self, unsigned int item)
+    {
+        return new wxString(self->GetString(static_cast<int>(item)));
+    }
+
+    EXPORT void wxVListBoxComboPopup_SetString(wxVListBoxComboPopup* self, unsigned int item,
+                                               wxString* text)
+    {
+        self->SetString(static_cast<int>(item), *text);
+    }
+
+    EXPORT int wxVListBoxComboPopup_FindString(wxVListBoxComboPopup* self, wxString* item,
+                                               int case_sensitive)
+    {
+        return self->FindString(*item, case_sensitive != 0);
+    }
+
+    EXPORT void wxVListBoxComboPopup_SetSelection(wxVListBoxComboPopup* self, int item)
+    {
+        self->SetSelection(item);
+    }
+
+    EXPORT int wxVListBoxComboPopup_GetSelection(wxVListBoxComboPopup* self)
+    {
+        return self->GetSelection();
+    }
+
+    EXPORT void wxVListBoxComboPopup_SetStringValue(wxVListBoxComboPopup* self, wxString* value)
+    {
+        self->SetStringValue(*value);
+    }
+
+    EXPORT wxString* wxVListBoxComboPopup_GetStringValue(wxVListBoxComboPopup* self)
+    {
+        return new wxString(self->GetStringValue());
+    }
+
+    // kwxVListBoxComboPopup -----------------------------------------------------
+
+    EXPORT void* kwxVListBoxComboPopup_Create(void* pObject)
+    {
+        return static_cast<void*>(new kwxVListBoxComboPopup(pObject));
+    }
+
+    EXPORT void kwxVListBoxComboPopup_Delete(kwxVListBoxComboPopup* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnDrawItem(kwxVListBoxComboPopup* self, void* pFunction)
+    {
+        self->SetOnDrawItem(pFunction);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnDrawBackground(kwxVListBoxComboPopup* self,
+                                                          void* pFunction)
+    {
+        self->SetOnDrawBackground(pFunction);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnMeasureItem(kwxVListBoxComboPopup* self, void* pFunction)
+    {
+        self->SetOnMeasureItem(pFunction);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnMeasureItemWidth(kwxVListBoxComboPopup* self,
+                                                            void* pFunction)
+    {
+        self->SetOnMeasureItemWidth(pFunction);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnDrawItemWithData(kwxVListBoxComboPopup* self,
+                                                            void* pFunction, void* data)
+    {
+        self->SetOnDrawItemWithData(pFunction, data);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnDrawBackgroundWithData(kwxVListBoxComboPopup* self,
+                                                                  void* pFunction, void* data)
+    {
+        self->SetOnDrawBackgroundWithData(pFunction, data);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnMeasureItemWithData(kwxVListBoxComboPopup* self,
+                                                               void* pFunction, void* data)
+    {
+        self->SetOnMeasureItemWithData(pFunction, data);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetOnMeasureItemWidthWithData(kwxVListBoxComboPopup* self,
+                                                                    void* pFunction, void* data)
+    {
+        self->SetOnMeasureItemWidthWithData(pFunction, data);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetMeasureItemResult(kwxVListBoxComboPopup* self, int height)
+    {
+        self->SetMeasureItemResult(height);
+    }
+
+    EXPORT void kwxVListBoxComboPopup_SetMeasureItemWidthResult(kwxVListBoxComboPopup* self,
+                                                                int width)
+    {
+        self->SetMeasureItemWidthResult(width);
+    }
+
+    EXPORT int kwxVListBoxComboPopup_GetPendingItem(kwxVListBoxComboPopup* self)
+    {
+        return self->GetPendingItem();
+    }
+
+    EXPORT int kwxVListBoxComboPopup_GetPendingFlags(kwxVListBoxComboPopup* self)
+    {
+        return self->GetPendingFlags();
     }
 }
 
@@ -724,6 +963,18 @@ kwxOwnerDrawnComboBox::kwxOwnerDrawnComboBox(void* pObject) : wxOwnerDrawnComboB
     m_draw_background_func = nullptr;
     m_measure_item_func = nullptr;
     m_measure_item_width_func = nullptr;
+    m_draw_item_data_func = nullptr;
+    m_draw_background_data_func = nullptr;
+    m_measure_item_data_func = nullptr;
+    m_measure_item_width_data_func = nullptr;
+    m_draw_item_data = nullptr;
+    m_draw_background_data = nullptr;
+    m_measure_item_data = nullptr;
+    m_measure_item_width_data = nullptr;
+    m_pending_item = wxNOT_FOUND;
+    m_pending_flags = 0;
+    m_measure_item_result = -1;
+    m_measure_item_width_result = -1;
 }
 
 kwxOwnerDrawnComboBox::kwxOwnerDrawnComboBox(void* pObject, wxWindow* parent, wxWindowID id,
@@ -736,31 +987,78 @@ kwxOwnerDrawnComboBox::kwxOwnerDrawnComboBox(void* pObject, wxWindow* parent, wx
     m_draw_background_func = nullptr;
     m_measure_item_func = nullptr;
     m_measure_item_width_func = nullptr;
+    m_draw_item_data_func = nullptr;
+    m_draw_background_data_func = nullptr;
+    m_measure_item_data_func = nullptr;
+    m_measure_item_width_data_func = nullptr;
+    m_draw_item_data = nullptr;
+    m_draw_background_data = nullptr;
+    m_measure_item_data = nullptr;
+    m_measure_item_width_data = nullptr;
+    m_pending_item = wxNOT_FOUND;
+    m_pending_flags = 0;
+    m_measure_item_result = -1;
+    m_measure_item_width_result = -1;
 }
 
-void kwxOwnerDrawnComboBox::OnDrawItem(wxDC& dc, const wxRect& rect, int item, int flags) const
+void kwxOwnerDrawnComboBox::OnDrawItem(wxDC& dc_target, const wxRect& rect, int item,
+                                       int flags) const
 {
+    m_pending_item = item;
+    m_pending_flags = flags;
+
+    // The callback receives a writable rect, so the const reference is copied: a callback
+    // that modifies it cannot corrupt the caller's rectangle.
+    wxRect mutable_rect = rect;
+    if (m_draw_item_data_func)
+    {
+        m_draw_item_data_func(m_draw_item_data, &dc_target, &mutable_rect);
+        return;
+    }
     if (m_draw_item_func)
     {
-        m_draw_item_func(m_object, &dc, const_cast<wxRect*>(&rect), item, flags);
+        m_draw_item_func(m_object, &dc_target, &mutable_rect, item, flags);
         return;
     }
-    wxOwnerDrawnComboBox::OnDrawItem(dc, rect, item, flags);
+    wxOwnerDrawnComboBox::OnDrawItem(dc_target, rect, item, flags);
 }
 
-void kwxOwnerDrawnComboBox::OnDrawBackground(wxDC& dc, const wxRect& rect, int item,
+void kwxOwnerDrawnComboBox::OnDrawBackground(wxDC& dc_target, const wxRect& rect, int item,
                                              int flags) const
 {
-    if (m_draw_background_func)
+    m_pending_item = item;
+    m_pending_flags = flags;
+
+    wxRect mutable_rect = rect;
+    if (m_draw_background_data_func)
     {
-        m_draw_background_func(m_object, &dc, const_cast<wxRect*>(&rect), item, flags);
+        m_draw_background_data_func(m_draw_background_data, &dc_target, &mutable_rect);
         return;
     }
-    wxOwnerDrawnComboBox::OnDrawBackground(dc, rect, item, flags);
+    if (m_draw_background_func)
+    {
+        m_draw_background_func(m_object, &dc_target, &mutable_rect, item, flags);
+        return;
+    }
+    wxOwnerDrawnComboBox::OnDrawBackground(dc_target, rect, item, flags);
 }
 
 wxCoord kwxOwnerDrawnComboBox::OnMeasureItem(size_t item) const
 {
+    m_pending_item = static_cast<int>(item);
+    m_pending_flags = 0;
+
+    if (m_measure_item_data_func)
+    {
+        // Cleared first: a callback that publishes nothing answers -1, i.e. "use the
+        // wxWidgets default".
+        m_measure_item_result = -1;
+        m_measure_item_data_func(m_measure_item_data, ComboItemPointer(item), nullptr);
+        if (m_measure_item_result >= 0)
+        {
+            return m_measure_item_result;
+        }
+    }
     if (m_measure_item_func)
     {
         return m_measure_item_func(m_object, item);
@@ -770,11 +1068,125 @@ wxCoord kwxOwnerDrawnComboBox::OnMeasureItem(size_t item) const
 
 wxCoord kwxOwnerDrawnComboBox::OnMeasureItemWidth(size_t item) const
 {
+    m_pending_item = static_cast<int>(item);
+    m_pending_flags = 0;
+
+    if (m_measure_item_width_data_func)
+    {
+        m_measure_item_width_result = -1;
+        m_measure_item_width_data_func(m_measure_item_width_data, ComboItemPointer(item), nullptr);
+        if (m_measure_item_width_result >= 0)
+        {
+            return m_measure_item_width_result;
+        }
+    }
     if (m_measure_item_width_func)
     {
         return m_measure_item_width_func(m_object, item);
     }
     return wxOwnerDrawnComboBox::OnMeasureItemWidth(item);
+}
+
+kwxVListBoxComboPopup::kwxVListBoxComboPopup(void* pObject) : wxVListBoxComboPopup()
+{
+    m_object = pObject;
+    m_draw_item_func = nullptr;
+    m_draw_background_func = nullptr;
+    m_measure_item_func = nullptr;
+    m_measure_item_width_func = nullptr;
+    m_draw_item_data_func = nullptr;
+    m_draw_background_data_func = nullptr;
+    m_measure_item_data_func = nullptr;
+    m_measure_item_width_data_func = nullptr;
+    m_draw_item_data = nullptr;
+    m_draw_background_data = nullptr;
+    m_measure_item_data = nullptr;
+    m_measure_item_width_data = nullptr;
+    m_pending_item = wxNOT_FOUND;
+    m_pending_flags = 0;
+    m_measure_item_result = -1;
+    m_measure_item_width_result = -1;
+}
+
+void kwxVListBoxComboPopup::OnDrawItem(wxDC& dc_target, const wxRect& rect, int item,
+                                       int flags) const
+{
+    m_pending_item = item;
+    m_pending_flags = flags;
+
+    wxRect mutable_rect = rect;
+    if (m_draw_item_data_func)
+    {
+        m_draw_item_data_func(m_draw_item_data, &dc_target, &mutable_rect);
+        return;
+    }
+    if (m_draw_item_func)
+    {
+        m_draw_item_func(m_object, &dc_target, &mutable_rect, item, flags);
+        return;
+    }
+    wxVListBoxComboPopup::OnDrawItem(dc_target, rect, item, flags);
+}
+
+void kwxVListBoxComboPopup::OnDrawBg(wxDC& dc_target, const wxRect& rect, int item, int flags) const
+{
+    m_pending_item = item;
+    m_pending_flags = flags;
+
+    wxRect mutable_rect = rect;
+    if (m_draw_background_data_func)
+    {
+        m_draw_background_data_func(m_draw_background_data, &dc_target, &mutable_rect);
+        return;
+    }
+    if (m_draw_background_func)
+    {
+        m_draw_background_func(m_object, &dc_target, &mutable_rect, item, flags);
+        return;
+    }
+    wxVListBoxComboPopup::OnDrawBg(dc_target, rect, item, flags);
+}
+
+wxCoord kwxVListBoxComboPopup::OnMeasureItem(size_t item) const
+{
+    m_pending_item = static_cast<int>(item);
+    m_pending_flags = 0;
+
+    if (m_measure_item_data_func)
+    {
+        m_measure_item_result = -1;
+        m_measure_item_data_func(m_measure_item_data, ComboItemPointer(item), nullptr);
+        if (m_measure_item_result >= 0)
+        {
+            return m_measure_item_result;
+        }
+    }
+    if (m_measure_item_func)
+    {
+        return m_measure_item_func(m_object, item);
+    }
+    return wxVListBoxComboPopup::OnMeasureItem(item);
+}
+
+wxCoord kwxVListBoxComboPopup::OnMeasureItemWidth(size_t item) const
+{
+    m_pending_item = static_cast<int>(item);
+    m_pending_flags = 0;
+
+    if (m_measure_item_width_data_func)
+    {
+        m_measure_item_width_result = -1;
+        m_measure_item_width_data_func(m_measure_item_width_data, ComboItemPointer(item), nullptr);
+        if (m_measure_item_width_result >= 0)
+        {
+            return m_measure_item_width_result;
+        }
+    }
+    if (m_measure_item_width_func)
+    {
+        return m_measure_item_width_func(m_object, item);
+    }
+    return wxVListBoxComboPopup::OnMeasureItemWidth(item);
 }
 
 kwxListViewComboPopup::kwxListViewComboPopup() :

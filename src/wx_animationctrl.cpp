@@ -3,6 +3,8 @@
 
 #include "kwx_wrapper.h"
 
+#include <wx/generic/animate.h>
+
 // wxAnimationCtrl inherits from wxControl.
 // Additional methods available via:
 //   wxWindow_*  — base window methods (see wx_window.cpp)
@@ -22,6 +24,17 @@ extern "C"
                                                                 int width, int height, int style)
     {
         return new wxAnimationCtrl(parent, id, *anim, wxPoint(x, y), wxSize(width, height), style);
+    }
+
+    // The allocating counterpart of wxGenericAnimationCtrl_Create, which needs an object
+    // that already exists; see include/kwx_methods_window.h for why it is hand-written.
+    EXPORT wxGenericAnimationCtrl*
+        wxGenericAnimationCtrl_CreateWithAnimation(wxWindow* parent, int id, wxAnimation* anim,
+                                                   int x, int y, int width, int height, long style,
+                                                   wxString* name)
+    {
+        return new wxGenericAnimationCtrl(parent, id, *anim, wxPoint(x, y), wxSize(width, height),
+                                          style, name ? *name : wxString());
     }
 
     EXPORT void wxAnimationCtrl_GetAnimation(wxAnimationCtrl* self, wxAnimation* anim)

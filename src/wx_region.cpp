@@ -15,6 +15,20 @@ extern "C"
         return (void*) new wxRegion((wxCoord) x, (wxCoord) y, (wxCoord) width, (wxCoord) height);
     }
 
+    EXPORT void* wxRegion_CreateFromBitmap(wxBitmap* bmp, wxColour* transColour, int tolerance)
+    {
+        if (!bmp || !transColour)
+            return nullptr;
+        return (void*) new wxRegion(*bmp, *transColour, tolerance);
+    }
+
+    EXPORT void* wxRegion_CreateFromBitmapMask(wxBitmap* bmp)
+    {
+        if (!bmp)
+            return nullptr;
+        return (void*) new wxRegion(*bmp);
+    }
+
     EXPORT void wxRegion_Delete(wxRegion* self)
     {
         delete self;
@@ -78,6 +92,11 @@ extern "C"
     EXPORT int wxRegion_IsEmpty(wxRegion* self)
     {
         return self->IsEmpty();
+    }
+
+    EXPORT int wxRegion_Offset(wxRegion* self, int x, int y)
+    {
+        return self->Offset(x, y);
     }
 
     EXPORT int wxRegion_ContainsPoint(wxRegion* self, int x, int y)

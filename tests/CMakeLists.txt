@@ -79,6 +79,12 @@ target_link_libraries(kwx_parser_tests PRIVATE kwxgen_core)
 # The parser tests and the checker scripts assume kwxgen exists alongside them.
 add_dependencies(kwx_parser_tests kwxgen)
 
+add_executable(kwx_sample_scan_tests unit/sample_scan_test.cpp)
+
+target_link_libraries(kwx_sample_scan_tests PRIVATE kwxgen_core)
+
+add_dependencies(kwx_sample_scan_tests kwxgen)
+
 # ###################### Test registration #######################
 
 enable_testing()
@@ -87,6 +93,11 @@ add_test(NAME parser_tests
     COMMAND kwx_parser_tests "${CMAKE_CURRENT_LIST_DIR}/fixtures"
 )
 set_tests_properties(parser_tests PROPERTIES LABELS cheap)
+
+add_test(NAME sample_scan_tests
+    COMMAND kwx_sample_scan_tests
+)
+set_tests_properties(sample_scan_tests PROPERTIES LABELS cheap)
 
 add_test(NAME guard_lint
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/guard_lint.py"
@@ -99,6 +110,18 @@ add_test(NAME guard_parity
         --root "${KWXFFI_ROOT}"
 )
 set_tests_properties(guard_parity PROPERTIES LABELS cheap)
+
+# Every sibling repository's kwxgen.config.json must declare app_out_path, which is
+# where bare `kwxgen generate-app` writes its app module. The checker exits 77
+# (CTest SKIP) when no sibling checkout is present.
+add_test(NAME app_config
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/app_config.py"
+        --root "${KWXFFI_ROOT}"
+)
+set_tests_properties(app_config PROPERTIES
+    LABELS cheap
+    SKIP_RETURN_CODE 77
+)
 
 add_test(NAME checker_self_test
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/checker_self_test.py"
@@ -134,6 +157,15 @@ set_tests_properties(binding_coverage PROPERTIES
     LABELS cheap
     SKIP_RETURN_CODE 77
 )
+
+# The --wx_surface manifests are the artifact under test: the checker exits 77
+# (CTest SKIP) when no kwxgen binary is available.
+add_test(NAME surface_manifest
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/surface_manifest.py"
+        --root "${KWXFFI_ROOT}"
+        --kwxgen "$<TARGET_FILE:kwxgen>"
+)
+set_tests_properties(surface_manifest PROPERTIES LABELS cheap SKIP_RETURN_CODE 77)
 
 add_test(NAME export_snapshot
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/export_snapshot.py"

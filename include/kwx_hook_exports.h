@@ -25,6 +25,7 @@
 
 TClassDefExtend(kwxAppConsole, wxAppConsole) EXPORT void* kwxAppConsole_Create(void* pObject);
 EXPORT void kwxAppConsole_Delete(TSelf(kwxAppConsole) pObject);
+EXPORT void kwxAppConsole_SetOnOnInit(TSelf(kwxAppConsole) pObject, void* pFunction);
 EXPORT void kwxAppConsole_SetOnOnCmdLineParsed(TSelf(kwxAppConsole) pObject, void* pFunction);
 EXPORT void kwxAppConsole_SetOnOnInitCmdLine(TSelf(kwxAppConsole) pObject, void* pFunction);
 EXPORT void kwxAppConsole_SetOnOnExit(TSelf(kwxAppConsole) pObject, void* pFunction);
@@ -39,8 +40,22 @@ EXPORT void kwxAppConsole_SetOnRethrowStoredException(TSelf(kwxAppConsole) pObje
                                                       void* pFunction);
 EXPORT void kwxAppConsole_SetOnCreateTraits(TSelf(kwxAppConsole) pObject, void* pFunction);
 
-TClassDef(wxAppConsole) EXPORT
-    void wxAppConsole_SetOnOnCmdLineParsed(TSelf(wxAppConsole) pObject, void* pFunction);
+TClassDefExtend(wxAppConsole, wxAppConsoleBase) EXPORT
+    void wxAppConsole_SetOnOnInit(TSelf(wxAppConsole) pObject, void* pFunction);
+EXPORT void wxAppConsole_SetOnOnCmdLineParsed(TSelf(wxAppConsole) pObject, void* pFunction);
+// Callable base implementations (plan section 6.2): the port writes the sample's
+// `wxApp::OnInit()` base call from inside its own override.  Each runs the
+// wxWidgets implementation directly (qualified in src/kwx_hooks.cpp), not the
+// callback.  The wxAppConsoleBase_* spellings live in kwx_surface_residual_extra.h.
+EXPORT int wxAppConsole_OnInit(TSelf(wxAppConsole) pObject);
+EXPORT int wxAppConsole_OnExit(TSelf(wxAppConsole) pObject);
+EXPORT int wxAppConsole_OnRun(TSelf(wxAppConsole) pObject);
+EXPORT int wxAppConsole_OnCmdLineParsed(TSelf(wxAppConsole) pObject,
+                                        TClass(wxCmdLineParser) parser);
+EXPORT void wxAppConsole_OnInitCmdLine(TSelf(wxAppConsole) pObject, TClass(wxCmdLineParser) parser);
+EXPORT int wxAppConsole_FilterEvent(TSelf(wxAppConsole) pObject, TClass(wxEvent) event);
+EXPORT void wxAppConsole_OnAssertFailure(TSelf(wxAppConsole) pObject, TString file, int line,
+                                         TString func, TString cond, TString msg);
 EXPORT void wxAppConsole_SetOnOnInitCmdLine(TSelf(wxAppConsole) pObject, void* pFunction);
 EXPORT void wxAppConsole_SetOnOnExit(TSelf(wxAppConsole) pObject, void* pFunction);
 EXPORT void wxAppConsole_SetOnOnRun(TSelf(wxAppConsole) pObject, void* pFunction);
@@ -64,6 +79,8 @@ EXPORT TBool wxAppConsole_Yield(TSelf(wxAppConsole) pObject);
 
 TClassDefExtend(kwxApp, wxApp) EXPORT void* kwxApp_Create(void* pObject);
 EXPORT void kwxApp_Delete(TSelf(kwxApp) pObject);
+EXPORT void kwxApp_SetOnOnInit(TSelf(kwxApp) pObject, void* pFunction);
+EXPORT void kwxApp_SetOnOnRun(TSelf(kwxApp) pObject, void* pFunction);
 EXPORT void kwxApp_SetOnOnCmdLineParsed(TSelf(kwxApp) pObject, void* pFunction);
 EXPORT void kwxApp_SetOnOnInitCmdLine(TSelf(kwxApp) pObject, void* pFunction);
 EXPORT void kwxApp_SetOnOnExit(TSelf(kwxApp) pObject, void* pFunction);
@@ -98,6 +115,20 @@ TClassDefExtend(kwxObject, wxObject) EXPORT void* kwxObject_Create(void* pObject
 EXPORT void kwxObject_Delete(TSelf(kwxObject) pObject);
 EXPORT void kwxObject_SetOnGetClassInfo(TSelf(kwxObject) pObject, void* pFunction);
 
+// kwxWindow -- a plain wxWindow whose DoGetBestClientSize() override is a hook, for
+// the samples that subclass wxWindow only to size themselves (font.cpp:154-156).
+// Like every kwx* helper it must be CREATED through this factory: the setter is
+// valid on a kwxWindow, never on a window made by wxWindow_Create.  The
+// wxWindow_SetOnDoGetBestClientSize spelling below is the <Base>_SetOn twin the
+// portability matrix also resolves the override row to.
+TClassDefExtend(kwxWindow, wxWindow) EXPORT TClass(kwxWindow)
+    kwxWindow_Create(void* pObject, TClass(wxWindow) parent, int id, TRect(x, y, width, height),
+                     long style);
+EXPORT void kwxWindow_Delete(TSelf(kwxWindow) pObject);
+// The best-size callback receives two int* outputs (width, height) so no wxSize
+// crosses the boundary; an unset hook keeps the wxWindow answer.
+EXPORT void kwxWindow_SetOnDoGetBestClientSize(TSelf(kwxWindow) pObject, void* pFunction);
+
 TClassDefExtend(kwxPanel, wxPanel) EXPORT TClass(kwxPanel)
     kwxPanel_Create(void* pObject, TClass(wxWindow) parent, int id, TRect(x, y, width, height),
                     long style);
@@ -109,6 +140,47 @@ EXPORT void kwxPanel_SetOnTransferDataToWindow(TSelf(kwxPanel) pObject, void* pF
 // const wxRect* that is null when the caller passed no rectangle.
 EXPORT void kwxPanel_SetOnDoGetBestClientSize(TSelf(kwxPanel) pObject, void* pFunction);
 EXPORT void kwxPanel_SetOnScrollWindow(TSelf(kwxPanel) pObject, void* pFunction);
+// wxPanel does not override ScrollWindow, so a hooked override that must also perform
+// the real scroll (the scroll sample syncs its label windows) chains with this: it
+// replays wxWindow::ScrollWindow for the deltas of the call being dispatched.  A plain
+// virtual call would re-enter the hook.
+// The receiver is spelled TClass because this chaining call is emitted as a module-scope
+// free function, not a class member; TSelf would make the TypeScript emitter write
+// this._ptr inside a free function.
+EXPORT void kwxPanelScrollWindowBase(TClass(kwxPanel) pObject);
+
+// kwxScrolledWindow -- wxScrolled<wxWindow> / wxScrolled<wxPanel> with the virtuals
+// wxWidgets calls on a scrolled window exposed as hooks.  wxScrolled<T> is a C++
+// template, so (like kwxCustomBackgroundWindow) the wxScrolledWindow instantiation is
+// wrapped under its own name.  It derives from wxScrolledWindow, so every
+// wxScrolledWindow_*/wxWindow_* wrapper applies to the returned object.
+//
+// Hook callback shapes: OnDraw                           void (*)(void*, void* dc)
+//                       GetSizeAvailableForScrollTarget  void (*)(void*, int* w, int* h)  in/out
+//                       ShouldScrollToChildOnFocus       int  (*)(void*, void* child)
+//                       ScrollWindow                     void (*)(void*, int dx, int dy)
+// An unset hook keeps the wxScrolledWindow behaviour, so an unhooked helper is exactly
+// a plain wxScrolledWindow.
+TClassDefExtend(kwxScrolledWindow, wxScrolledWindow) EXPORT TClassOwned(kwxScrolledWindow)
+    kwxScrolledWindow_Create(void* pObject, TClass(wxWindow) parent, int id,
+                             TRect(x, y, width, height), long style);
+// Same constructor with wxWidgets' defaults: unset position and size, style =
+// wxHSCROLL | wxVSCROLL (wxScrolledWindow::Create's default).
+TClassOwned(kwxScrolledWindow)
+    kwxScrolledWindow_CreateDefault(void* pObject, TClass(wxWindow) parent, int id);
+EXPORT void kwxScrolledWindow_Delete(TSelf(kwxScrolledWindow) pObject);
+EXPORT void kwxScrolledWindow_SetOnOnDraw(TSelf(kwxScrolledWindow) pObject, void* pFunction);
+EXPORT void kwxScrolledWindow_SetOnGetSizeAvailableForScrollTarget(TSelf(kwxScrolledWindow) pObject,
+                                                                   void* pFunction);
+EXPORT void kwxScrolledWindow_SetOnShouldScrollToChildOnFocus(TSelf(kwxScrolledWindow) pObject,
+                                                              void* pFunction);
+EXPORT void kwxScrolledWindow_SetOnScrollWindow(TSelf(kwxScrolledWindow) pObject, void* pFunction);
+// Run the wxWidgets scroll for the call currently being dispatched to the ScrollWindow
+// hook (the rect is replayed too).  Only meaningful inside that hook.
+// The receiver is spelled TClass because this chaining call is emitted as a module-scope
+// free function, not a class member; TSelf would make the TypeScript emitter write
+// this._ptr inside a free function.
+EXPORT void kwxScrolledWindowScrollWindowBase(TClass(kwxScrolledWindow) pObject);
 
 // A dialog a port can override TransferDataFromWindow / TransferDataToWindow on
 // (drawing.cpp:2472-2550: TransformDataDialog rejects out-of-range values from its
@@ -129,10 +201,56 @@ EXPORT TBool kwxDialogOnTransferDataToWindowBase(TClass(kwxDialog) pObject);
 // handle is the platform-native child window (HWND / GtkWidget* / NSView*);
 // kwxNativeWindow neither creates nor destroys it.  The notify callback is
 // MSW-only but is accepted and stored on every platform.
+//
+// The lParam that callback receives is the native NMHDR of a WM_NOTIFY
+// notification, which no port can read: no wx value type carries it and the
+// NMBCDROPDOWN beside it is a native struct (include/gen/kwx_exclusions.tsv).
+// The three calls below decode it instead of making a port parse raw memory.
+// GetNotifyCode is the notification code -- BCN_DROPDOWN (-1248, the arrow of a
+// split button) for the widgets sample, NM_*/LVN_*/... for other controls.
+// GetNotifyButtonRect is NMBCDROPDOWN::rcButton in the window's client
+// coordinates, as (x, y, width, height).  SetNotifyResult publishes the LRESULT
+// through the callback's result argument; wxWidgets starts that LRESULT at 0, so
+// a handler that only suppresses the notification may skip it.  Off MSW all
+// three are inert (code 0, rect outputs untouched, no result written), so a port
+// may call them unconditionally.
 TClassDefExtend(kwxNativeWindow, wxNativeWindow) EXPORT TClass(kwxNativeWindow)
     kwxNativeWindow_Create(void* pObject, TClass(wxWindow) parent, int id, void* handle);
+// Creates the platform control as well as wrapping it: _Create above can only wrap a handle
+// the caller already has, and no binding surface exposes the platform call that creates one.
+// Under MSW this is the split button of wxSamples/src/widgets/native.cpp, whose drop-down is
+// what the native-notify hook replays; width/height are DIPs.  The wrapper OWNS the control
+// (Disown() has already been applied), so wxWindow_Destroy destroys it and Disown() must not
+// be called again.  Null means the platform has no native child support, which is how a port
+// detects that the page cannot be built.
+EXPORT TClass(kwxNativeWindow)
+    kwxNativeWindow_CreateWithSplitButton(void* pObject, TClass(wxWindow) parent, int id,
+                                          TClass(wxString) text, TSize(width, height));
+// Builds the platform control on its own and returns its handle for _Create /
+// _CreateWithSplitButton style callers that want to decide the widget class, caption and style
+// themselves ("BUTTON" with WS_CHILD | WS_VISIBLE | BS_SPLITBUTTON is
+// wxSamples/src/widgets/native.cpp:92).  class_name and style are platform identifiers no language
+// surface can spell, which is why they are parameters here rather than a second hard-wired factory.
+// x, y, width and height are DIPs.  When id is not wxID_ANY the handle's GWLP_ID is set here,
+// because wxNativeWindow::Create asserts the handle's control id equals the wx id it is given.  The
+// handle is unowned: wxNativeWindow::Create makes the wrapper destroy it on destruction unless
+// Disown() was called, so DestroyNativeHandle is for a handle no wrapper adopted (or one that was
+// disowned).  Null means the platform has no native child window support or creation failed, which
+// is how a port detects that the page cannot be built.
+//
+// Not named CreateNativeHandle: kwxgen treats any member name starting with "Create" as an
+// allocating constructor and would wrap the returned HWND in the kwxNativeWindow it is not.
+EXPORT void* kwxNativeWindow_MakeNativeHandle(TClass(wxWindow) parent, TClass(wxString) class_name,
+                                              TClass(wxString) caption, TRect(x, y, width, height),
+                                              int style, int id);
+EXPORT void kwxNativeWindow_DestroyNativeHandle(void* handle);
 EXPORT void kwxNativeWindow_Delete(TSelf(kwxNativeWindow) pObject);
 EXPORT void kwxNativeWindow_SetOnMSWNotify(TSelf(kwxNativeWindow) pObject, void* pFunction);
+EXPORT int kwxNativeWindow_GetNotifyCode(TSelf(kwxNativeWindow) pObject, void* lParam);
+EXPORT void kwxNativeWindow_GetNotifyButtonRect(TSelf(kwxNativeWindow) pObject, void* lParam,
+                                                TRectOut(x, y, width, height));
+EXPORT void kwxNativeWindow_SetNotifyResult(TSelf(kwxNativeWindow) pObject, void* result,
+                                            uintptr_t value);
 
 TClassDefExtend(kwxEvtHandler, wxEvtHandler) EXPORT void* kwxEvtHandler_Create(void* pObject);
 EXPORT void kwxEvtHandler_Delete(TSelf(kwxEvtHandler) pObject);
@@ -179,6 +297,23 @@ EXPORT void kwxVarHScrollHelper_SetOnOnGetColumnWidth(TSelf(kwxVarHScrollHelper)
 TClassDef(wxVarHScrollHelper) EXPORT
     void wxVarHScrollHelper_SetOnOnGetColumnWidth(TSelf(wxVarHScrollHelper) pObject,
                                                   void* pFunction);
+EXPORT void wxVarHScrollHelper_SetOnOnGetColumnWidthWithData(TSelf(wxVarHScrollHelper) pObject,
+                                                             void* pFunction, void* data);
+EXPORT void wxVarHScrollHelper_SetOnGetColumnWidthResult(TSelf(wxVarHScrollHelper) pObject,
+                                                         int result);
+EXPORT unsigned int wxVarHScrollHelper_GetPendingColumn(TSelf(wxVarHScrollHelper) pObject);
+void wxVarHScrollHelper_SetColumnCount(TSelf(wxVarHScrollHelper) pObject, size_t columnCount);
+size_t wxVarHScrollHelper_GetColumnCount(TSelf(wxVarHScrollHelper) pObject);
+size_t wxVarHScrollHelper_GetVisibleBegin(TSelf(wxVarHScrollHelper) pObject);
+size_t wxVarHScrollHelper_GetVisibleEnd(TSelf(wxVarHScrollHelper) pObject);
+TBool wxVarHScrollHelper_IsColumnVisible(TSelf(wxVarHScrollHelper) pObject, size_t column);
+void wxVarHScrollHelper_RefreshColumn(TSelf(wxVarHScrollHelper) pObject, size_t column);
+void wxVarHScrollHelper_RefreshColumns(TSelf(wxVarHScrollHelper) pObject, size_t from, size_t to);
+TBool wxVarHScrollHelper_ScrollColumns(TSelf(wxVarHScrollHelper) pObject, int columns);
+TBool wxVarHScrollHelper_ScrollColumnPages(TSelf(wxVarHScrollHelper) pObject, int pages);
+TBool wxVarHScrollHelper_ScrollToColumn(TSelf(wxVarHScrollHelper) pObject, size_t column);
+void wxVarHScrollHelper_RefreshAll(TSelf(wxVarHScrollHelper) pObject);
+void wxVarHScrollHelper_EnablePhysicalScrolling(TSelf(wxVarHScrollHelper) pObject, TBool scrolling);
 
 TClassDefExtend(kwxVarVScrollHelper, wxVarVScrollHelper) EXPORT TClass(kwxVarVScrollHelper)
     kwxVarVScrollHelper_Create(TClass(wxWindow) winToScroll, void* pObject);
@@ -186,8 +321,30 @@ EXPORT void kwxVarVScrollHelper_Delete(TSelf(kwxVarVScrollHelper) pObject);
 EXPORT void kwxVarVScrollHelper_SetOnOnGetRowHeight(TSelf(kwxVarVScrollHelper) pObject,
                                                     void* pFunction);
 
+// These are the storage accessors (unit counts, visible ranges, refresh and
+// scroll operations) a mixin user needs: wxVarVScrollHelper / wxVarHScrollHelper
+// expose them only through the protected wxVarScrollHelperBase.  They are also
+// inherited by kwxVarVScrollHelper / kwxVarHScrollHelper, so the ...WithData
+// form below pairs with the kwx<Base>_Create object.
 TClassDef(wxVarVScrollHelper) EXPORT
     void wxVarVScrollHelper_SetOnOnGetRowHeight(TSelf(wxVarVScrollHelper) pObject, void* pFunction);
+EXPORT void wxVarVScrollHelper_SetOnOnGetRowHeightWithData(TSelf(wxVarVScrollHelper) pObject,
+                                                           void* pFunction, void* data);
+EXPORT void wxVarVScrollHelper_SetOnGetRowHeightResult(TSelf(wxVarVScrollHelper) pObject,
+                                                       int result);
+EXPORT unsigned int wxVarVScrollHelper_GetPendingRow(TSelf(wxVarVScrollHelper) pObject);
+void wxVarVScrollHelper_SetRowCount(TSelf(wxVarVScrollHelper) pObject, size_t rowCount);
+size_t wxVarVScrollHelper_GetRowCount(TSelf(wxVarVScrollHelper) pObject);
+size_t wxVarVScrollHelper_GetVisibleBegin(TSelf(wxVarVScrollHelper) pObject);
+size_t wxVarVScrollHelper_GetVisibleEnd(TSelf(wxVarVScrollHelper) pObject);
+TBool wxVarVScrollHelper_IsRowVisible(TSelf(wxVarVScrollHelper) pObject, size_t row);
+void wxVarVScrollHelper_RefreshRow(TSelf(wxVarVScrollHelper) pObject, size_t row);
+void wxVarVScrollHelper_RefreshRows(TSelf(wxVarVScrollHelper) pObject, size_t from, size_t to);
+TBool wxVarVScrollHelper_ScrollRows(TSelf(wxVarVScrollHelper) pObject, int rows);
+TBool wxVarVScrollHelper_ScrollRowPages(TSelf(wxVarVScrollHelper) pObject, int pages);
+TBool wxVarVScrollHelper_ScrollToRow(TSelf(wxVarVScrollHelper) pObject, size_t row);
+void wxVarVScrollHelper_RefreshAll(TSelf(wxVarVScrollHelper) pObject);
+void wxVarVScrollHelper_EnablePhysicalScrolling(TSelf(wxVarVScrollHelper) pObject, TBool scrolling);
 
 TClassDefExtend(kwxTimer, wxTimer) EXPORT TClass(kwxTimer) kwxTimer_Create(void* pObject);
 EXPORT void kwxTimer_Delete(TSelf(kwxTimer) pObject);
@@ -320,6 +477,60 @@ EXPORT void kwxRendererNative_SetOnGetVersion(TSelf(kwxRendererNative) pObject, 
 TClassDef(wxRendererNative) EXPORT
     void wxRendererNative_SetOnDrawHeaderButton(TSelf(wxRendererNative) pObject, void* pFunction);
 EXPORT void wxRendererNative_SetOnGetVersion(TSelf(wxRendererNative) pObject, void* pFunction);
+// Callable methods (plan section 6.2): a sample obtains the renderer from
+// wxRendererNative::Get() and calls these public virtuals on it, so the receiver is
+// wxRendererNative -- the declaring class -- and not the kwxRendererNative delegate.
+// wxRect crosses by value as the declared signature has it; wxSize results are owned.
+EXPORT int wxRendererNative_DrawHeaderButton(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                             TClass(wxDC) dc, TRect(left, top, width, height),
+                                             int flags, int sortArrow,
+                                             TClass(wxHeaderButtonParams) params);
+EXPORT int wxRendererNative_GetHeaderButtonHeight(TSelf(wxRendererNative) pObject,
+                                                  TClass(wxWindow) win);
+EXPORT void wxRendererNative_DrawTreeItemButton(TSelf(wxRendererNative) pObject,
+                                                TClass(wxWindow) win, TClass(wxDC) dc,
+                                                TRect(left, top, width, height), int flags);
+EXPORT void wxRendererNative_DrawCheckBox(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                          TClass(wxDC) dc, TRect(left, top, width, height),
+                                          int flags);
+EXPORT void wxRendererNative_DrawCheckMark(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                           TClass(wxDC) dc, TRect(left, top, width, height),
+                                           int flags);
+EXPORT TClassOwned(wxSize) wxRendererNative_GetCheckBoxSize(TSelf(wxRendererNative) pObject,
+                                                            TClass(wxWindow) win, int flags);
+EXPORT TClassOwned(wxSize)
+    wxRendererNative_GetCheckMarkSize(TSelf(wxRendererNative) pObject, TClass(wxWindow) win);
+EXPORT TClassOwned(wxSize)
+    wxRendererNative_GetExpanderSize(TSelf(wxRendererNative) pObject, TClass(wxWindow) win);
+EXPORT void wxRendererNative_DrawCollapseButton(TSelf(wxRendererNative) pObject,
+                                                TClass(wxWindow) win, TClass(wxDC) dc,
+                                                TRect(left, top, width, height), int flags);
+EXPORT TClassOwned(wxSize)
+    wxRendererNative_GetCollapseButtonSize(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                           TClass(wxReadOnlyDC) dc);
+EXPORT void wxRendererNative_DrawItemSelectionRect(TSelf(wxRendererNative) pObject,
+                                                   TClass(wxWindow) win, TClass(wxDC) dc,
+                                                   TRect(left, top, width, height), int flags);
+EXPORT void wxRendererNative_DrawChoice(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                        TClass(wxDC) dc, TRect(left, top, width, height),
+                                        int flags);
+EXPORT void wxRendererNative_DrawTextCtrl(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                          TClass(wxDC) dc, TRect(left, top, width, height),
+                                          int flags);
+EXPORT void wxRendererNative_DrawRadioBitmap(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                             TClass(wxDC) dc, TRect(left, top, width, height),
+                                             int flags);
+EXPORT void wxRendererNative_DrawTitleBarBitmap(TSelf(wxRendererNative) pObject,
+                                                TClass(wxWindow) win, TClass(wxDC) dc,
+                                                TRect(left, top, width, height), int button,
+                                                int flags);
+EXPORT void wxRendererNative_DrawGauge(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                       TClass(wxDC) dc, TRect(left, top, width, height), int value,
+                                       int maxValue, int flags);
+EXPORT void wxRendererNative_DrawItemText(TSelf(wxRendererNative) pObject, TClass(wxWindow) win,
+                                          TClass(wxDC) dc, TClass(wxString) text,
+                                          TRect(left, top, width, height), int align, int flags,
+                                          int ellipsizeMode);
 
 TClassDefExtend(kwxModalDialogHook, wxModalDialogHook) EXPORT
     void* kwxModalDialogHook_Create(void* pObject);
@@ -365,6 +576,21 @@ TClassDef(wxTextCompleterSimple) EXPORT
     void wxTextCompleterSimple_SetOnGetCompletions(TSelf(wxTextCompleterSimple) pObject,
                                                    void* pFunction);
 
+// wxClientData's own block (include/kwx_classes.h) publishes only Create/Delete, so the
+// tracked subclass and its exports form its block here.  A language installs the hook on
+// the object kwxClientData_CreateTracked returns, then hands it to any wxClientData-taking
+// API; from that point wxWidgets owns it and deleting it runs the hook.
+// kwxClientData_DeleteTracked is only for data that was never attached.  The
+// wxClientData_SetOnDelete alias reaches the same hook from a base-typed pointer, the
+// same way the wxTextCompleterSimple alias above does.
+TClassDefExtend(kwxClientData, wxClientData) EXPORT TClass(wxClientData)
+    kwxClientData_CreateTracked(void* pObject);
+EXPORT void kwxClientData_SetOnDelete(TSelf(kwxClientData) pObject, void* pFunction);
+EXPORT void kwxClientData_DeleteTracked(TSelf(kwxClientData) pObject);
+
+TClassDef(wxClientData) EXPORT
+    void wxClientData_SetOnDelete(TSelf(wxClientData) pObject, void* pFunction);
+
 TClassDefExtend(kwxHtmlTagsModule, wxHtmlTagsModule) EXPORT
     void* kwxHtmlTagsModule_Create(void* pObject);
 EXPORT void kwxHtmlTagsModule_Delete(TSelf(kwxHtmlTagsModule) pObject);
@@ -384,7 +610,7 @@ EXPORT void kwxAppTraits_SetOnCreateLogTarget(TSelf(kwxAppTraits) pObject, void*
 EXPORT void kwxAppTraits_SetOnCreateRenderer(TSelf(kwxAppTraits) pObject, void* pFunction);
 EXPORT TClass(wxLog) kwxAppTraits_SetLogTarget(TSelf(kwxAppTraits) pObject, TClass(wxLog) target);
 
-TClassDef(wxAppTraits) EXPORT
+TClassDefExtend(wxAppTraits, wxAppTraitsBase) EXPORT
     void wxAppTraits_SetOnCreateLogTarget(TSelf(wxAppTraits) pObject, void* pFunction);
 EXPORT void wxAppTraits_SetOnCreateRenderer(TSelf(wxAppTraits) pObject, void* pFunction);
 EXPORT TClass(wxLog) wxAppTraits_SetLogTarget(TSelf(wxAppTraits) pObject, TClass(wxLog) target);
@@ -431,6 +657,13 @@ EXPORT void kwxDocument_SetOnCreateResult(TSelf(kwxDocument) pObject, TBool resu
 EXPORT void kwxDocument_SetOnOnOpenDocumentWithData(TSelf(kwxDocument) pObject, void* pFunction,
                                                     void* data);
 EXPORT void kwxDocument_SetOnOpenDocumentResult(TSelf(kwxDocument) pObject, TBool result);
+// LoadObject/SaveObject installers (plan section 6.2).  The stream is arg1; a hook
+// that installs one replaces the base implementation.  Chain back to wxWidgets with
+// wxDocument_LoadObject / wxDocument_SaveObject (include/kwx_classes.h).
+EXPORT void kwxDocument_SetOnLoadObjectWithData(TSelf(kwxDocument) pObject, void* pFunction,
+                                                void* data);
+EXPORT void kwxDocument_SetOnSaveObjectWithData(TSelf(kwxDocument) pObject, void* pFunction,
+                                                void* data);
 
 // Chaining exports: a hook replaces the base implementation, so a hook that must keep
 // the base behaviour calls these.  They perform a QUALIFIED call -- a plain virtual call
@@ -524,6 +757,16 @@ EXPORT void kwxHtmlTagHandler_Delete(TSelf(kwxHtmlTagHandler) pObject);
 EXPORT void kwxHtmlTagHandler_SetOnGetSupportedTags(TSelf(kwxHtmlTagHandler) pObject,
                                                     void* pFunction);
 EXPORT void kwxHtmlTagHandler_SetOnHandleTag(TSelf(kwxHtmlTagHandler) pObject, void* pFunction);
+// The TypeScript runtime exposes one fixed `void (*)(void*, void*, void*)` thunk, so a
+// string return cannot cross it: the supported-tag list ("A,B,C" — wxWidgets tokenizes
+// on ", ") is a plain setter, and HandleTag's bool result is published through
+// SetHandleTagResult. See include/kwx_helper_hooks.h for the exact contract.
+EXPORT void kwxHtmlTagHandler_SetSupportedTags(TSelf(kwxHtmlTagHandler) pObject,
+                                               TClass(wxString) tags);
+EXPORT void kwxHtmlTagHandler_SetOnHandleTagWithData(TSelf(kwxHtmlTagHandler) pObject,
+                                                     void* pFunction, void* data);
+EXPORT void kwxHtmlTagHandler_SetHandleTagResult(TSelf(kwxHtmlTagHandler) pObject, int result);
+EXPORT void* kwxHtmlTagHandler_GetParser(TSelf(kwxHtmlTagHandler) pObject);
 
 TClassDefExtend(kwxEvent, wxEvent) EXPORT void* kwxEvent_Create(void* pObject);
 EXPORT void kwxEvent_Delete(TSelf(kwxEvent) pObject);
@@ -875,6 +1118,9 @@ EXPORT void wxDataViewIndexListModel_GetItem(TSelf(wxDataViewIndexListModel) pOb
 // The factory constructs the scripted subclass; with no hook installed every override of
 // the subclass calls the wxDataViewListStore implementation, so the store keeps its own
 // storage and default answers.  Hook argument map, after `data`:
+// wxDataViewListCtrl_Create() also installs this subclass as the control's model, so
+// wxDataViewListCtrl_GetStore() is hookable too.  A receiver of any other type (a plain
+// wxDataViewListStore reached through a model accessor) is ignored, never downcast.
 //
 //   HasValue            (&item, NULL)                     column -> GetPendingColumn
 //   IsEnabledByRow      ((void*)(intptr_t)row, (void*)(intptr_t)col)
@@ -1147,3 +1393,35 @@ EXPORT void wxDataViewCheckIconTextRenderer_Allow3rdStateForUser(
 TClassDef(wxDataViewColumn) EXPORT TClass(wxDataViewColumn)
     wxDataViewColumn_CreateWithRenderer(TClass(wxString) title, TClass(wxDataViewRenderer) renderer,
                                         unsigned int modelColumn, int width, int align, int flags);
+
+// ---------------------------------------------------------------------------
+// wxListCtrl item callbacks (virtual list controls)
+// ---------------------------------------------------------------------------
+//
+// kwxListCtrl forwards wxListCtrlBase's four protected per-item callbacks to the uniform
+// three-pointer ABI.  arg1 is the item index and arg2 the column index, each as
+// (void*)(intptr_t)value; GetPendingItem/GetPendingColumn give them typed.  A
+// value-returning callback publishes its answer with Set<Hook>Result() before it returns,
+// and publishing is the signal that it answered.  An unset hook keeps the wxListCtrl
+// behaviour, and a callback can chain to it through the wxListCtrl_OnGetItem* exports.
+TClassDefExtend(kwxListCtrl, wxListCtrl) EXPORT TClass(kwxListCtrl)
+    kwxListCtrl_Create(void* pObject, TClass(wxWindow) parent, int id,
+                       TRect(x_pos, y_pos, width, height), long style);
+EXPORT void kwxListCtrl_Delete(TSelf(kwxListCtrl) pObject);
+EXPORT void kwxListCtrl_SetOnGetItemTextWithData(TSelf(kwxListCtrl) pObject, void* pFunction,
+                                                 void* data);
+EXPORT void kwxListCtrl_SetOnGetItemIsCheckedWithData(TSelf(kwxListCtrl) pObject, void* pFunction,
+                                                      void* data);
+EXPORT void kwxListCtrl_SetOnGetItemColumnImageWithData(TSelf(kwxListCtrl) pObject, void* pFunction,
+                                                        void* data);
+EXPORT void kwxListCtrl_SetOnGetItemAttrWithData(TSelf(kwxListCtrl) pObject, void* pFunction,
+                                                 void* data);
+EXPORT long kwxListCtrl_GetPendingItem(TSelf(kwxListCtrl) pObject);
+EXPORT long kwxListCtrl_GetPendingColumn(TSelf(kwxListCtrl) pObject);
+// The wrapper COPIES the text, so the caller's buffer may be released as soon as this
+// returns.
+EXPORT void kwxListCtrl_SetGetItemTextResult(TSelf(kwxListCtrl) pObject, TClass(wxString) text);
+EXPORT void kwxListCtrl_SetGetItemIsCheckedResult(TSelf(kwxListCtrl) pObject, TBool result);
+EXPORT void kwxListCtrl_SetGetItemColumnImageResult(TSelf(kwxListCtrl) pObject, int result);
+// Borrowed: the attribute must outlive the call that reads it back.
+EXPORT void kwxListCtrl_SetGetItemAttrResult(TSelf(kwxListCtrl) pObject, TClass(wxItemAttr) attr);

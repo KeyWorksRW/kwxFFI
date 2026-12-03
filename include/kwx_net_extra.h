@@ -69,7 +69,8 @@ int wxSockAddress_GetAddressDataLen(TSelf(wxSockAddress) pObject);
 // wxIPaddress — method missing from the block in include/kwx_classes_sync.h
 // ---------------------------------------------------------------------------
 
-TClassDef(wxIPaddress) TClass(wxString) wxIPaddress_OrigHostname(TSelf(wxIPaddress) pObject);
+TClassDefExtend(wxIPaddress, wxSockAddress) TClass(wxString)
+    wxIPaddress_OrigHostname(TSelf(wxIPaddress) pObject);
 
 // ---------------------------------------------------------------------------
 // wxIPV4address — methods missing from the block in include/kwx_classes_sync.h
@@ -79,7 +80,7 @@ TClassDef(wxIPaddress) TClass(wxString) wxIPaddress_OrigHostname(TSelf(wxIPaddre
 // HostnameAddr() sets the address from a packed 32-bit IPv4 value (network byte order, as
 // returned by inet_addr()); the wxWidgets parameter is `unsigned long` and is narrowed to
 // TUInt32 because the packed address is 32 bits wide, so no value is lost.
-TClassDef(wxIPV4address) TBool
+TClassDefExtend(wxIPV4address, wxSockAddress) TBool
     wxIPV4address_HostnameAddr(TSelf(wxIPV4address) pObject, TUInt32 address);
 TBool wxIPV4address_BroadcastAddress(TSelf(wxIPV4address) pObject);
 
@@ -174,7 +175,7 @@ TBool wxFTP_GetList(TSelf(wxFTP) pObject, TClass(wxArrayString) files, TClass(wx
 // wxURLError values are returned as `int` (0 = wxURL_NOERR). The protocol handle returned by
 // GetProtocol() is owned by the wxURL object. The proxy helpers require wxUSE_PROTOCOL_HTTP;
 // the implementation makes them inert when HTTP is compiled out.
-TClassDef(wxURL) TClass(wxURL) wxURL_Create();
+TClassDefExtend(wxURL, wxURI) TClass(wxURL) wxURL_Create();
 TClass(wxURL) wxURL_CreateFromString(TClass(wxString) url);
 void wxURL_Delete(TSelf(wxURL) pObject);
 TClass(wxProtocol) wxURL_GetProtocol(TSelf(wxURL) pObject);

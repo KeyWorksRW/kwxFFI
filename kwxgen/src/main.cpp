@@ -30,6 +30,7 @@
 //     "exports": false
 // }
 
+#include "audit_samples.h"
 #include "class_parser.h"
 #include "constants_parser.h"
 #include "dedupe.h"
@@ -38,19 +39,28 @@
 #include "emitter.h"
 #include "events_parser.h"
 #include "exports_gen.h"
+#include "file_writer.h"
 #include "json_dump.h"
 #include "keys_parser.h"
 #include "lang/lang_common.h"
+#include "lang/lang_cpphost.h"
 #include "lang/lang_fortran.h"
 #include "lang/lang_go.h"
 #include "lang/lang_julia.h"
 #include "lang/lang_luajit.h"
 // #include "lang/lang_perl.h"
+#include "kwxgen_version.h"
 #include "lang/lang_rust.h"
 #include "lang/lang_typescript.h"
 #include "md_files_gen.h"
+#include "member_inventory.h"
+#include "mixin_report.h"
 #include "model.h"
+#include "probe_gen.h"
 #include "profile.h"
+#include "sample_gate.h"
+#include "surface_gen.h"
+#include "surface_json.h"
 #include "ui_descriptor.h"
 #include "verify.h"
 
@@ -60,6 +70,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <print>
@@ -67,6 +78,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <vector>
 
@@ -77,6 +89,7 @@ namespace fs = std::filesystem;
 // Command names
 static constexpr std::string_view CMD_PARSE = "parse";
 static constexpr std::string_view CMD_GENERATE = "generate";
+static constexpr std::string_view CMD_GENERATE_APP = "generate-app";
 static constexpr std::string_view CMD_VERIFY = "verify";
 static constexpr std::string_view CMD_CHECK = "check";
 static constexpr std::string_view CMD_EXPORTS = "exports";
@@ -85,8 +98,15 @@ static constexpr std::string_view CMD_LANGS = "langs";
 static constexpr std::string_view CMD_PROFILES = "profiles";
 static constexpr std::string_view CMD_ALL_MD_FILES = "all_md_files";
 static constexpr std::string_view CMD_COVERAGE = "coverage";
+static constexpr std::string_view CMD_AUDIT_SAMPLES = "audit-samples";
+static constexpr std::string_view CMD_MEMBER_INVENTORY = "member-inventory";
+static constexpr std::string_view CMD_SURFACE_GEN = "surface-gen";
+static constexpr std::string_view CMD_SAMPLE_GATE = "sample-gate";
 static constexpr std::string_view CMD_EMIT_UI = "emit-ui";
 static constexpr std::string_view CMD_CHECK_UI = "check-ui";
+static constexpr std::string_view CMD_MIXIN_REPORT = "mixin-report";
+static constexpr std::string_view CMD_PROBE_GEN = "probe-gen";
+static constexpr std::string_view CMD_VERSION = "version";
 
 // Argument flags
 static constexpr std::string_view ARG_HEADERS = "--headers";
@@ -112,6 +132,21 @@ static constexpr std::string_view ARG_IR = "--ir";
 static constexpr std::string_view ARG_DESCRIPTOR = "--descriptor";
 static constexpr std::string_view ARG_VERIFY_FLAG = "--verify";
 static constexpr std::string_view ARG_CLASSES = "--classes";
+static constexpr std::string_view ARG_SAMPLES = "--samples";
+static constexpr std::string_view ARG_WX_HEADERS = "--wx-headers";
+static constexpr std::string_view ARG_REQUIRE_ZERO = "--require-zero";
+static constexpr std::string_view ARG_ONLY_SAMPLE = "--only-sample";
+static constexpr std::string_view ARG_REQUIRE_COVERED = "--require-covered";
+static constexpr std::string_view ARG_ANNOTATIONS = "--annotations";
+static constexpr std::string_view ARG_DECL_OUT = "--decl-out";
+static constexpr std::string_view ARG_IMPL_OUT = "--impl-out";
+static constexpr std::string_view ARG_CHECK_FLAG = "--check";
+static constexpr std::string_view ARG_WX_SURFACE = "--wx_surface";
+static constexpr std::string_view ARG_COMPILE_FLAG = "--compile";
+static constexpr std::string_view ARG_TOOLCHAIN = "--toolchain";
+static constexpr std::string_view ARG_COMPILER_LINES = "--compiler-lines";
+static constexpr std::string_view ARG_ASSERT = "--assert";
+static constexpr std::string_view ARG_VERSION_FLAG = "--version";
 static constexpr std::string_view STDOUT_MARKER = "-";
 
 static void PrintUsage(const char* prog_name)
@@ -119,14 +154,29 @@ static void PrintUsage(const char* prog_name)
     std::println(stderr, "Usage:");
     std::println(stderr, "  {} parse    --headers <dir> --defs <file> [--out <file>]", prog_name);
     std::println(
-        stderr, "  {} generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--exports]",
+        stderr,
+        "  {} generate --headers <dir> --defs <file> --lang <lang> --out <dir> [--exports] "
+        "[--check] [--wx_surface <dir>]",
         prog_name);
+    std::println(stderr,
+                 "  {} generate --headers <dir> --defs <file> --lang all --wx_surface <dir>",
+                 prog_name);
+    std::println(
+        stderr,
+        "  {} generate-app --headers <dir> --defs <file> --lang <lang> [--out <dir>] [--check]",
+        prog_name);
+    std::println(stderr,
+                 "  {} generate-app --headers <dir> --defs <file> --lang cpp --out <dir> [--check]",
+                 prog_name);
     std::println(stderr, "  {} verify   --headers <dir> --defs <file> --lang <lang> --dir <dir>",
                  prog_name);
     std::println(
         stderr, "  {} check    --headers <dir> --defs <file> [--deno <exe>] [--deno-config <file>]",
         prog_name);
     std::println(stderr, "  Available langs: fortran go julia lua rust typescript");
+    std::println(stderr,
+                 "  Host backend (generate-app only): cpp \u2014 the kwxApp_* bridge compiled into "
+                 "kwxFFI");
     std::println(stderr, "  {} exports  --headers <dir> --defs <file> --out <dir>", prog_name);
     std::println(stderr, "  {} diff     --headers <dir> --manifest <file>", prog_name);
     std::println(stderr, "  {} langs", prog_name);
@@ -140,8 +190,36 @@ static void PrintUsage(const char* prog_name)
                  "[--classes auto|<file>|form] [--out <file>|-] [--verify]",
                  prog_name);
     std::println(stderr, "  {} check-ui --lang <lang> --ir <file> --descriptor <file>", prog_name);
+    std::println(
+        stderr,
+        "  {} audit-samples --headers <dir> --defs <file> --samples <dir> [--samples <dir> "
+        "...] --out <dir> [--lang <lang>] [--only-sample <name>] [--require-zero] "
+        "[--wx-headers <dir>]",
+        prog_name);
+    std::println(stderr,
+                 "  {} member-inventory --headers <dir> --defs <file> --wx-headers <dir> "
+                 "[--classes demand|<file>] --out <file> [--require-covered]",
+                 prog_name);
+    std::println(stderr,
+                 "  {} mixin-report --headers <dir> --defs <file> --wx-headers <dir> "
+                 "[--out <file>]",
+                 prog_name);
+    std::println(stderr, "  {} probe-gen --out <file> [--headers <dir>] [--defs <file>]",
+                 prog_name);
+    std::println(stderr,
+                 "  {} surface-gen --headers <dir> --defs <file> --wx-headers <dir> "
+                 "--classes <file> --annotations <file> --decl-out <dir> --impl-out <dir> "
+                 "[--check]",
+                 prog_name);
+    std::println(stderr,
+                 "  {} sample-gate --headers <dir> --defs <file> --lang <lang> --samples <dir> "
+                 "... --out <dir> [--compile] [--toolchain <exe>] [--only-sample <name>] "
+                 "[--compiler-lines <n>]",
+                 prog_name);
+    std::println(stderr, "  {} version [--assert <file>]", prog_name);
+    std::println(stderr, "  {} --version  print the kwxgen version and exit", prog_name);
     std::println(stderr, "");
-    std::println(stderr, "Global options (for generate/verify):");
+    std::println(stderr, "Global options (for generate/generate-app/verify):");
     std::println(
         stderr,
         "  --libname <name>   Runtime shared-library name in generated bindings (default: kwxFFI)");
@@ -151,6 +229,13 @@ static void PrintUsage(const char* prog_name)
                  prog_name);
     std::println(stderr,
                  "  --exports          Also generate platform export files (.def/.map/.exp)");
+    std::println(stderr,
+                 "  --check            Compare the generated tree with the target directory and "
+                 "exit non-zero on any difference (never writes the target); each command judges "
+                 "only its own surface (API tree or app tree), and the two commands may share "
+                 "one directory");
+    std::println(stderr, "  --out <dir>        For generate-app: defaults to app_out_path in "
+                         "kwxgen.config.json");
     std::println(
         stderr,
         "  --deno-check       Run `deno check` on the generated TypeScript output during verify");
@@ -164,6 +249,9 @@ static void PrintUsage(const char* prog_name)
     std::println(stderr,
                  "  --constants-values <file>  NAME<TAB>VALUE dump used to emit true `const` "
                  "declarations");
+    std::println(stderr,
+                 "  --wx_surface <dir>  generate: write <dir>/<lang>_surface.json describing the "
+                 "surface this run emitted; with --lang all, one manifest per language");
 }
 
 struct Args
@@ -171,26 +259,45 @@ struct Args
     std::string command;
     std::string headers_dir;
     std::string defs_file;
-    std::string out_path;  // file for parse, dir for generate
+    std::string out_path;      // file for parse, dir for generate
+    std::string app_out;       // --out for generate-app, resolved from app_out_path
+    std::string app_out_path;  // kwxgen.config.json only; resolved into app_out by the loader
     std::string lang;
+    // True only when --lang came from the command line.  `coverage` must ignore a config-file
+    // `lang`, which describes the repository's own generate-app target, not the report scope.
+    bool lang_from_cli = false;
     std::string verify_dir;
     std::string manifest_file;
-    std::string lib_name = "kwxFFI";  // --libname
-    std::string profile;              // --profile (empty means the language default)
-    bool exports = false;             // --exports
-    std::string deno_exe = "deno";    // --deno
-    std::string deno_config;          // --deno-config
-    std::string deno_log;             // --deno-log
-    std::string rename_report;        // --rename-report (TypeScript only)
-    bool deno_check = false;          // --deno-check
-    std::string constants_values;     // --constants-values (NAME<TAB>VALUE dump)
-    std::string json_path;            // --json (coverage report)
-    std::string inventory_path;       // --inventory (coverage Markdown table)
-    bool require_parity = false;      // --require-parity (coverage gate)
-    std::string ir_path;              // --ir (check-ui project IR)
-    std::string descriptor_path;      // --descriptor (check-ui UI descriptor)
-    bool verify_ui = false;           // --verify flag for emit-ui
-    std::string classes = "auto";     // --classes (emit-ui: auto|<file>|form)
+    std::string lib_name = "kwxFFI";       // --libname
+    std::string profile;                   // --profile (empty means the language default)
+    bool exports = false;                  // --exports
+    std::string deno_exe = "deno";         // --deno
+    std::string deno_config;               // --deno-config
+    std::string deno_log;                  // --deno-log
+    std::string rename_report;             // --rename-report (TypeScript only)
+    bool deno_check = false;               // --deno-check
+    std::string constants_values;          // --constants-values (NAME<TAB>VALUE dump)
+    std::string json_path;                 // --json (coverage report)
+    std::string inventory_path;            // --inventory (coverage Markdown table)
+    bool require_parity = false;           // --require-parity (coverage gate)
+    std::string ir_path;                   // --ir (check-ui project IR)
+    std::string descriptor_path;           // --descriptor (check-ui UI descriptor)
+    bool verify_ui = false;                // --verify flag for emit-ui
+    std::string classes = "auto";          // --classes (emit-ui: auto|<file>|form)
+    std::vector<std::string> sample_dirs;  // --samples (repeatable, audit-samples)
+    std::string wx_headers;                // --wx-headers (audit-samples/member-inventory)
+    bool require_zero = false;             // --require-zero (audit-samples)
+    std::string only_sample;               // --only-sample (audit-samples)
+    bool require_covered = false;          // --require-covered (member-inventory)
+    std::string annotations;               // --annotations (surface-gen)
+    std::string decl_out;                  // --decl-out (surface-gen)
+    std::string impl_out;                  // --impl-out (surface-gen)
+    bool check_tree = false;               // --check (surface-gen)
+    std::string wx_surface;                // --wx_surface (generate: manifest directory)
+    bool sample_gate_compile = false;      // --compile (sample-gate)
+    int compiler_lines = 25;               // --compiler-lines (sample-gate)
+    std::string toolchain;                 // --toolchain (sample-gate)
+    std::string version_assert_path;       // --assert (version: kwxgen.version pin file)
 };
 
 static constexpr std::string_view CONFIG_FILE_NAME = "kwxgen.config.json";
@@ -216,6 +323,13 @@ static bool LoadConfigFile(Args& args)
     }
 
     std::println(stderr, "Loaded config from {}", config_path.string());
+
+    // app_out_path is relative to the config file, so a consumer repo can keep its own
+    // layout without kwxgen depending on the current directory.
+    if (!args.app_out_path.empty())
+    {
+        args.app_out = (config_path.parent_path() / args.app_out_path).lexically_normal().string();
+    }
     return true;
 }
 
@@ -267,6 +381,12 @@ static bool LoadConfigFile(Args& args)
     {
         args.command = CMD_ALL_MD_FILES;
     }
+    else if (args.command == ARG_VERSION_FLAG)
+    {
+        // `kwxgen --version` — the flag is only recognised as the command word, so it can never
+        // be mistaken for a flag of `generate`/`generate-app`.
+        args.command = CMD_VERSION;
+    }
 
     for (int i = 2; i < argc; ++i)
     {
@@ -282,10 +402,14 @@ static bool LoadConfigFile(Args& args)
         else if (argument == ARG_OUT && i + 1 < argc)
         {
             args.out_path = argv[++i];
+            // `generate-app` takes its target from this flag too.  A config file's `out_path`
+            // names the API tree, so it is never a fallback for the app output.
+            args.app_out = args.out_path;
         }
         else if (argument == ARG_LANG && i + 1 < argc)
         {
             args.lang = argv[++i];
+            args.lang_from_cli = true;
         }
         else if (argument == ARG_DIR && i + 1 < argc)
         {
@@ -355,6 +479,73 @@ static bool LoadConfigFile(Args& args)
         {
             args.classes = argv[++i];
         }
+        else if (argument == ARG_SAMPLES && i + 1 < argc)
+        {
+            args.sample_dirs.emplace_back(argv[++i]);
+        }
+        else if (argument == ARG_WX_HEADERS && i + 1 < argc)
+        {
+            args.wx_headers = argv[++i];
+        }
+        else if (argument == ARG_ONLY_SAMPLE && i + 1 < argc)
+        {
+            args.only_sample = argv[++i];
+        }
+        else if (argument == ARG_REQUIRE_ZERO)
+        {
+            args.require_zero = true;
+        }
+        else if (argument == ARG_REQUIRE_COVERED)
+        {
+            args.require_covered = true;
+        }
+        else if (argument == ARG_ANNOTATIONS && i + 1 < argc)
+        {
+            args.annotations = argv[++i];
+        }
+        else if (argument == ARG_DECL_OUT && i + 1 < argc)
+        {
+            args.decl_out = argv[++i];
+        }
+        else if (argument == ARG_IMPL_OUT && i + 1 < argc)
+        {
+            args.impl_out = argv[++i];
+        }
+        else if (argument == ARG_CHECK_FLAG)
+        {
+            args.check_tree = true;
+        }
+        else if (argument == ARG_WX_SURFACE && i + 1 < argc)
+        {
+            args.wx_surface = argv[++i];
+        }
+        else if (argument == ARG_COMPILE_FLAG)
+        {
+            args.sample_gate_compile = true;
+        }
+        else if (argument == ARG_TOOLCHAIN && i + 1 < argc)
+        {
+            args.toolchain = argv[++i];
+        }
+        else if (argument == ARG_COMPILER_LINES && i + 1 < argc)
+        {
+            const std::string value_text = argv[++i];
+            int value = 0;
+            const char* const value_begin = value_text.data();
+            const char* const value_end = value_begin + value_text.size();
+            const std::from_chars_result parse_result =
+                std::from_chars(value_begin, value_end, value);
+            if (parse_result.ec != std::errc() || parse_result.ptr != value_end)
+            {
+                std::println(stderr, "Error: --compiler-lines requires an integer");
+                return false;
+            }
+            args.compiler_lines = value;
+        }
+        else if (argument == ARG_ASSERT && i + 1 < argc)
+        {
+            args.version_assert_path = argv[++i];
+        }
         else if (argument == ARG_VERIFY_FLAG)
         {
             args.verify_ui = true;
@@ -371,6 +562,68 @@ static bool LoadConfigFile(Args& args)
         }
     }
     return true;
+}
+
+// `kwxgen version` prints one line; with --assert it reads a consumer's `kwxgen.version` pin and
+// compares only the MAJOR component, because only a major change can break a consumer that was
+// regenerated against an older tool.
+static int RunVersionCommand(const Args& args)
+{
+    if (args.version_assert_path.empty())
+    {
+        std::println("kwxgen {}", kKwxgenVersion);
+        return 0;
+    }
+
+    std::ifstream pin_file(args.version_assert_path);
+    if (!pin_file.is_open())
+    {
+        std::println(stderr, "{}: cannot read kwxgen version pin", args.version_assert_path);
+        return 1;
+    }
+
+    std::string pinned_version;
+    std::string line;
+    while (std::getline(pin_file, line))
+    {
+        // A CRLF pin file from Windows must parse the same as an LF one.
+        if (!line.empty() && line.back() == '\r')
+        {
+            line.pop_back();
+        }
+        const size_t first_char = line.find_first_not_of(" \t\v\f");
+        if (first_char == std::string::npos)
+        {
+            continue;
+        }
+        if (line[first_char] == '#')
+        {
+            continue;
+        }
+        const size_t last_char = line.find_last_not_of(" \t\v\f");
+        pinned_version = line.substr(first_char, (last_char - first_char) + 1);
+        break;
+    }
+
+    if (pinned_version.empty())
+    {
+        std::println(stderr, "{}: kwxgen version pin is empty", args.version_assert_path);
+        return 1;
+    }
+
+    // Only the MAJOR component is compared; the rest of the pin is informational.
+    const char* const pin_begin = pinned_version.data();
+    const char* const pin_end = pin_begin + pinned_version.size();
+    int pinned_major = 0;
+    const std::from_chars_result parse_result = std::from_chars(pin_begin, pin_end, pinned_major);
+    if (parse_result.ec == std::errc() && pinned_major == kKwxgenMajor)
+    {
+        return 0;
+    }
+
+    std::println(stderr, "{}: kwxgen major mismatch: pinned {}, running {}",
+                 args.version_assert_path, pinned_version, kKwxgenVersion);
+    return 1;
 }
 
 // LuaJIT's emitter identifies itself as "lua" - that is the id every command compares
@@ -398,6 +651,10 @@ static std::vector<std::unique_ptr<LanguageEmitter>> CreateEmitters()
     // emitters.push_back(std::make_unique<PerlEmitter>());
     emitters.push_back(std::make_unique<TypeScriptEmitter>());
     emitters.push_back(std::make_unique<RustEmitter>());
+    // The `cpp` host backend emits the kwxApp_* bridge kwxFFI itself compiles.  It is
+    // registered so `generate-app --lang cpp` can find it, and IsConsumerBackend() keeps it out
+    // of every command that iterates the consumer language list.
+    emitters.push_back(std::make_unique<CppHostEmitter>());
     return emitters;
 }
 
@@ -414,6 +671,22 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
     return nullptr;
 }
 
+// Create `directory` and any missing parents.  The throwing overload of create_directories
+// aborts the process when the path cannot be created, which hides the failure behind a crash;
+// report it instead so the command exits non-zero with a reason.
+[[nodiscard]] static bool CreateDirectoryTree(const fs::path& directory)
+{
+    std::error_code dir_error;
+    fs::create_directories(directory, dir_error);
+    if (dir_error)
+    {
+        std::println(stderr, "Error: cannot create directory {}: {}", directory.string(),
+                     dir_error.message());
+        return false;
+    }
+    return true;
+}
+
 // -------------------------------------------------------------------------
 // Parsers
 // -------------------------------------------------------------------------
@@ -421,6 +694,12 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
 // Filename suffixes produced by each backend; used by `verify` when comparing a
 // generated directory against a reference directory.  Matching on the generated-name
 // suffix keeps hand-written files in the same directory out of the comparison.
+//
+// The Go list covers every non-`_gen.go` file `generate` writes, not just the class files.
+// event.go owns releaseEventBindings, which the Delete() of every EvtHandler-derived class
+// calls, and types.go owns Point/Size/Rect, which other class files use in signatures; a
+// `_gen.go`-only comparison passed while both were stale, so a consumer tree could hold
+// regenerated class files referencing helpers its runtime files did not define.
 [[nodiscard]] static std::vector<std::string_view> GeneratedSuffixes(std::string_view lang)
 {
     if (lang == "typescript")
@@ -446,7 +725,7 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
     {
         return { ".rs" };
     }
-    return { "_gen.go" };
+    return { "_gen.go", "modalhook.go", "event.go", "types.go" };
 }
 
 // Write the complete deno output to log_path.  No-op when no log path was requested.
@@ -563,6 +842,7 @@ static ParsedFFI RunParsers(const fs::path& headers_dir, const fs::path& defs_fi
         parsed_ffi.classes = std::move(classes_result.classes);
         parsed_ffi.parent_map = std::move(classes_result.parent_map);
         parsed_ffi.mixin_map = std::move(classes_result.mixin_map);
+        parsed_ffi.complete_structs = std::move(classes_result.complete_structs);
         // Merge any free functions (e.g., expPROPSHEET_*) found embedded in kwx_classes.h
         for (auto& func: classes_result.free_functions)
         {
@@ -888,6 +1168,28 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
         return false;
     }
 
+    // A gate that compares nothing always passes: when the only report is the reference
+    // itself, every check below is skipped and the run exits 0 having verified nothing.
+    // Refuse that run outright rather than trusting the caller to supply a subject.
+    bool has_subject = false;
+    for (const auto& [language, report]: reports)
+    {
+        std::ignore = report;
+        if (language != "typescript")
+        {
+            has_subject = true;
+            break;
+        }
+    }
+    if (!has_subject)
+    {
+        std::println(stderr,
+                     "Error: parity check has nothing to compare — the report contains only "
+                     "the TypeScript reference backend. Drop --lang typescript (or select a "
+                     "backend other than the reference) so at least one language is checked.");
+        return false;
+    }
+
     bool parity_ok = true;
     for (const auto& [language, report]: reports)
     {
@@ -956,6 +1258,302 @@ static void PrintCoverageTable(const std::vector<std::pair<std::string, Coverage
     return parity_ok;
 }
 
+// -------------------------------------------------------------------------
+// Whole-tree generation helpers
+// -------------------------------------------------------------------------
+
+// Read the complete contents of `file` byte-for-byte.  Returns false when the file cannot be
+// opened, so the caller reports a difference instead of treating a read failure as equal.
+[[nodiscard]] static bool ReadFileBytes(const fs::path& file, std::string& contents)
+{
+    std::ifstream input(file, std::ios::binary);
+    if (!input.is_open())
+    {
+        return false;
+    }
+    contents.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// Every regular file below `dir`, as paths relative to `dir`, sorted so a report is stable.
+[[nodiscard]] static std::vector<fs::path> CollectTreeFiles(const fs::path& dir)
+{
+    std::vector<fs::path> files;
+    std::error_code directory_error;
+    if (!fs::is_directory(dir, directory_error))
+    {
+        return files;
+    }
+
+    for (const fs::directory_entry& entry: fs::recursive_directory_iterator(dir, directory_error))
+    {
+        if (directory_error)
+        {
+            break;
+        }
+        if (!entry.is_regular_file())
+        {
+            continue;
+        }
+        const fs::path relative_path = fs::relative(entry.path(), dir, directory_error);
+        if (directory_error)
+        {
+            break;
+        }
+        files.push_back(relative_path.lexically_normal());
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+// Every regular file below the `roots` directories of `dir`, relative to `dir` and sorted, with
+// duplicates removed.  A run whose output directory is a repository root must not have the rest
+// of that tree judged; scoping the scan to the directories the run wrote keeps the comparison to
+// its own surface.
+[[nodiscard]] static std::vector<fs::path> CollectTreeFilesUnder(const fs::path& dir,
+                                                                 const std::set<fs::path>& roots)
+{
+    std::vector<fs::path> files;
+    for (const fs::path& root: roots)
+    {
+        std::error_code directory_error;
+        const fs::path absolute_root = dir / root;
+        if (!fs::is_directory(absolute_root, directory_error))
+        {
+            continue;
+        }
+        for (const fs::directory_entry& entry:
+             fs::recursive_directory_iterator(absolute_root, directory_error))
+        {
+            if (directory_error)
+            {
+                break;
+            }
+            if (!entry.is_regular_file())
+            {
+                continue;
+            }
+            const fs::path relative_path = fs::relative(entry.path(), dir, directory_error);
+            if (directory_error)
+            {
+                break;
+            }
+            files.push_back(relative_path.lexically_normal());
+        }
+    }
+    std::ranges::sort(files);
+    const auto [first, last] = std::ranges::unique(files);
+    files.erase(first, last);
+    return files;
+}
+
+// A staging directory beside `target`: a `--check` run must never write into the target, and a
+// normal app run stages its output so the exact set of files it owns is known before pruning.
+[[nodiscard]] static fs::path StagingDirFor(const fs::path& target)
+{
+    // `lexically_normal()` preserves a trailing separator, which leaves `filename()` empty for a
+    // configured `out_path` such as "./wx/"; deriving the name from that empty filename would put
+    // the staging directory INSIDE the target ("wx/..kwxgen_staging") instead of beside it.  Peel
+    // trailing separators off first so parent and filename always describe the same real element.
+    fs::path normalized_target = target.lexically_normal();
+    while (normalized_target.filename().empty() &&
+           normalized_target != normalized_target.parent_path())
+    {
+        normalized_target = normalized_target.parent_path();
+    }
+    return normalized_target.parent_path() /
+           ("." + normalized_target.filename().string() + ".kwxgen_staging");
+}
+
+// Byte-compare the freshly generated `staging` tree with `target` and print one
+// MISSING|EXTRA|DIFF line per difference.  `app_surface` selects the surface this command owns:
+// EXTRA is reported only for a bannered file belonging to that surface, because a hand-written
+// file is not the generator's to judge and a file the sibling command owns has its own gate.
+[[nodiscard]] static bool CompareGeneratedTree(const fs::path& staging, const fs::path& target,
+                                               bool app_surface)
+{
+    bool identical = true;
+
+    const std::vector<fs::path> staged_files = CollectTreeFiles(staging);
+    for (const fs::path& relative_path: staged_files)
+    {
+        const fs::path target_file = target / relative_path;
+        if (!fs::is_regular_file(target_file))
+        {
+            std::println("MISSING {}", relative_path.generic_string());
+            identical = false;
+            continue;
+        }
+
+        std::string staged_content;
+        std::string target_content;
+        if (!ReadFileBytes(staging / relative_path, staged_content) ||
+            !ReadFileBytes(target_file, target_content) || staged_content != target_content)
+        {
+            std::println("DIFF {}", relative_path.generic_string());
+            identical = false;
+        }
+    }
+
+    const std::set<fs::path> staged_set(staged_files.begin(), staged_files.end());
+
+    // An app-surface run judges only the directories it wrote into, so an app directory that is
+    // a repository root does not report (or later prune) unrelated app-bannered files elsewhere
+    // in the tree.  The API tree's scan is unchanged: its directory is dedicated output.
+    std::set<fs::path> scan_roots;
+    if (app_surface)
+    {
+        for (const fs::path& relative_path: staged_files)
+        {
+            const fs::path parent = relative_path.parent_path();
+            scan_roots.insert(parent.empty() ? fs::path(".") : parent);
+        }
+    }
+
+    const std::vector<fs::path> target_files =
+        app_surface ? CollectTreeFilesUnder(target, scan_roots) : CollectTreeFiles(target);
+    for (const fs::path& relative_path: target_files)
+    {
+        if (staged_set.contains(relative_path))
+        {
+            continue;
+        }
+        if (!HasGeneratedBanner(target / relative_path))
+        {
+            continue;
+        }
+        // Ownership comes from the banner, not the directory: the API tree and the app tree may
+        // share one directory (Go: wx/, Rust: wx/src/), so only EXTRA files of this command's
+        // own surface are reported.
+        const bool owns_file = app_surface ? HasAppSurfaceBanner(target / relative_path) :
+                                             !HasAppSurfaceBanner(target / relative_path);
+        if (!owns_file)
+        {
+            continue;  // generated by the sibling command, which has its own gate
+        }
+        std::println("EXTRA {}", relative_path.generic_string());
+        identical = false;
+    }
+
+    return identical;
+}
+
+// True when `candidate` is `parent` itself or nested below it.  Both paths are normalized
+// without requiring them to exist, because --wx_surface may name a directory that is created
+// by this run.
+[[nodiscard]] static bool PathIsInside(const fs::path& candidate, const fs::path& parent)
+{
+    std::error_code path_error;
+    const fs::path normalized_candidate = fs::weakly_canonical(fs::absolute(candidate), path_error);
+    if (path_error)
+    {
+        return false;
+    }
+    const fs::path normalized_parent = fs::weakly_canonical(fs::absolute(parent), path_error);
+    if (path_error)
+    {
+        return false;
+    }
+
+    fs::path::const_iterator candidate_iter = normalized_candidate.begin();
+    for (fs::path::const_iterator parent_iter = normalized_parent.begin();
+         parent_iter != normalized_parent.end(); ++parent_iter)
+    {
+        if (candidate_iter == normalized_candidate.end() || *candidate_iter != *parent_iter)
+        {
+            return false;
+        }
+        ++candidate_iter;
+    }
+    return true;
+}
+
+// `--check` covers the manifest too: a missing or different file is reported on the same
+// MISSING/DIFF lines the tree comparison uses, and nothing is written.
+[[nodiscard]] static bool CompareSurfaceManifest(const fs::path& surface_dir,
+                                                 const std::string& lang,
+                                                 const std::string& content)
+{
+    const std::string file_name = lang + "_surface.json";
+    const fs::path path = surface_dir / file_name;
+    if (!fs::is_regular_file(path))
+    {
+        std::println("MISSING wx_surface/{}", file_name);
+        return false;
+    }
+
+    std::string existing;
+    if (!ReadFileBytes(path, existing) || existing != content)
+    {
+        std::println("DIFF wx_surface/{}", file_name);
+        return false;
+    }
+    return true;
+}
+
+// Classes the backend deliberately leaves to the runtime (hand-maintained types) are evidence a
+// consumer can use instead of guessing; the schema's allowed reason is `consumer-provided`.
+static void RecordSurfaceSkips(SurfaceRecorder& recorder, const CoverageInfo& coverage)
+{
+    for (const std::string& class_name: coverage.consumer_provided_classes)
+    {
+        recorder.AddSkip(SurfaceSkip { class_name, {}, "consumer-provided" });
+    }
+}
+
+// Write one manifest and print the one-line summary shared by `generate` and `--lang all`.
+[[nodiscard]] static bool WriteSurfaceManifest(SurfaceRecorder& recorder,
+                                               const fs::path& surface_dir, const std::string& lang,
+                                               std::size_t errors, std::size_t warnings)
+{
+    const std::string surface_json = recorder.BuildJson(errors, warnings);
+    const fs::path surface_path = surface_dir / (lang + "_surface.json");
+    if (!SurfaceRecorder::WriteFile(surface_path, surface_json))
+    {
+        std::println(stderr, "Error: cannot write {}", surface_path.string());
+        return false;
+    }
+    const SurfaceCounts counts = recorder.GetCounts();
+    std::println("wx surface: {} \u2014 {} classes, {} methods, {} constants, {} events, {} keys, "
+                 "{} free, {} skipped",
+                 surface_path.string(), counts.classes, counts.methods, counts.constants,
+                 counts.events, counts.keys, counts.free, counts.skipped);
+    return true;
+}
+
+// Write every file of `staging` into `target` through ConditionalFileWriter, so an unchanged
+// file is not touched, and record each path relative to `target` in `expected`.
+static void SyncGeneratedTree(const fs::path& staging, const fs::path& target,
+                              std::set<fs::path>& expected)
+{
+    if (!CreateDirectoryTree(target))
+    {
+        return;
+    }
+
+    for (const fs::path& relative_path: CollectTreeFiles(staging))
+    {
+        const fs::path target_file = target / relative_path;
+        if (!CreateDirectoryTree(target_file.parent_path()))
+        {
+            continue;
+        }
+
+        std::string content;
+        if (!ReadFileBytes(staging / relative_path, content))
+        {
+            std::println(stderr, "Error: cannot read staged file '{}'",
+                         (staging / relative_path).string());
+            continue;
+        }
+
+        ConditionalFileWriter writer(target_file);
+        writer << content;
+        std::ignore = writer.Flush();
+        expected.insert(relative_path);
+    }
+}
+
 int main(int argc, char* argv[])
 {
     Args args;
@@ -965,6 +1563,11 @@ int main(int argc, char* argv[])
     {
         PrintUsage(argc > 0 ? argv[0] : "kwxgen");
         return 1;
+    }
+
+    if (args.command == CMD_VERSION)
+    {
+        return RunVersionCommand(args);
     }
 
     NormalizeLanguageName(args);
@@ -1014,9 +1617,271 @@ int main(int argc, char* argv[])
             std::println(stderr, "Error: 'generate' requires --lang");
             return 1;
         }
+
+        // `--lang all` is convenience only: it emits one manifest per backend from a real
+        // generation into a throwaway staging directory and never writes a binding tree.
+        if (args.lang == "all")
+        {
+            if (args.wx_surface.empty())
+            {
+                std::println(stderr, "Error: '--lang all' requires --wx_surface");
+                return 1;
+            }
+            if (!args.out_path.empty())
+            {
+                std::println(stderr,
+                             "Error: '--lang all' writes no binding tree; do not pass --out");
+                return 1;
+            }
+            if (args.check_tree)
+            {
+                std::println(stderr, "Error: '--lang all' cannot be combined with --check");
+                return 1;
+            }
+
+            std::println(stderr, "Parsing...");
+            ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+            parsed_ffi.lib_name = args.lib_name;
+            if (!ApplyConstantsValues(args, parsed_ffi))
+            {
+                return 1;
+            }
+            const std::string profile = ResolveProfile(args);
+            if (profile.empty())
+            {
+                return 1;
+            }
+            const ParsedFFI profiled_ffi = ApplyProfile(parsed_ffi, profile);
+            const std::vector<std::unique_ptr<LanguageEmitter>> all_emitters = CreateEmitters();
+            bool any_error = false;
+            for (const std::unique_ptr<LanguageEmitter>& all_emitter: all_emitters)
+            {
+                // A host backend has no binding surface, so it owns no manifest: writing one
+                // would put a bridge description into a consumer's manifest directory.
+                if (!all_emitter->IsConsumerBackend())
+                {
+                    continue;
+                }
+                const std::string lang_name(all_emitter->Name());
+                const fs::path staging_dir =
+                    fs::temp_directory_path() / ("kwxgen_surface_" + lang_name);
+                std::ignore = fs::remove_all(staging_dir);
+                if (!CreateDirectoryTree(staging_dir))
+                {
+                    return 1;
+                }
+
+                SurfaceRecorder recorder;
+                recorder.SetLanguage(lang_name);
+                recorder.SetProfile(profile);
+                recorder.SetLibrary(args.lib_name);
+                recorder.SetGeneratorVersion(std::string(kKwxgenVersion));
+                recorder.SetDigestInputs(args.headers_dir, args.defs_file);
+                recorder.SetInheritDispose(lang_name != "fortran");
+                all_emitter->SetSurfaceRecorder(&recorder);
+
+                std::println(stderr, "Generating {} bindings (profile: {})...", lang_name, profile);
+                all_emitter->Generate(profiled_ffi, staging_dir);
+                const std::size_t error_count = all_emitter->ErrorCount();
+                std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                             all_emitter->WarningCount());
+
+                RecordSurfaceSkips(recorder, all_emitter->Coverage(parsed_ffi));
+                recorder.SetOutRoot(staging_dir);
+                const bool written = WriteSurfaceManifest(recorder, args.wx_surface, lang_name,
+                                                          error_count, all_emitter->WarningCount());
+                std::ignore = fs::remove_all(staging_dir);
+                if (!written)
+                {
+                    return 1;
+                }
+                if (error_count != 0)
+                {
+                    any_error = true;
+                }
+            }
+            return any_error ? 1 : 0;
+        }
+
         if (args.out_path.empty())
         {
             std::println(stderr, "Error: 'generate' requires --out");
+            return 1;
+        }
+
+        // A manifest describing its own output tree is a trap, and stale-file removal would
+        // fight the manifest directory.  The two must live in separate trees.
+        if (!args.wx_surface.empty() && PathIsInside(args.wx_surface, args.out_path))
+        {
+            std::println(stderr, "Error: --wx_surface must not be inside --out ({} is inside {})",
+                         args.wx_surface, args.out_path);
+            return 1;
+        }
+
+        const std::vector<std::unique_ptr<LanguageEmitter>> emitters = CreateEmitters();
+        LanguageEmitter* const emitter = FindEmitter(emitters, args.lang);
+        if (!emitter)
+        {
+            std::println(stderr, "Error: unknown language '{}'", args.lang);
+            std::print(stderr, "Available:");
+            for (const auto& entry: emitters)
+            {
+                std::print(stderr, " {}", entry->Name());
+            }
+            std::println(stderr, "");
+            return 1;
+        }
+        if (!emitter->IsConsumerBackend())
+        {
+            std::println(stderr,
+                         "Error: 'generate' emits no API tree for the '{}' host backend; use "
+                         "'generate-app --lang {}'",
+                         args.lang, args.lang);
+            return 1;
+        }
+
+        std::println(stderr, "Parsing...");
+        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        parsed_ffi.lib_name = args.lib_name;
+        if (!ApplyConstantsValues(args, parsed_ffi))
+        {
+            return 1;
+        }
+
+        const std::string profile = ResolveProfile(args);
+        if (profile.empty())
+        {
+            return 1;
+        }
+
+        std::println(stderr, "Generating {} bindings (profile: {})...", args.lang, profile);
+        if (args.lang == "typescript")
+        {
+            SetTypeScriptRenameReportPath(args.rename_report);
+        }
+        else if (!args.rename_report.empty())
+        {
+            std::println(stderr,
+                         "  Warning: --rename-report is only supported for --lang typescript");
+        }
+
+        // The recorder is installed before Generate() so each backend records exactly what it
+        // writes.  With no --wx_surface the pointer stays null and the emitted bytes are
+        // unchanged.
+        const bool want_surface = !args.wx_surface.empty();
+        SurfaceRecorder surface_recorder;
+        if (want_surface)
+        {
+            surface_recorder.SetLanguage(args.lang);
+            surface_recorder.SetProfile(profile);
+            surface_recorder.SetLibrary(args.lib_name);
+            surface_recorder.SetGeneratorVersion(std::string(kKwxgenVersion));
+            surface_recorder.SetDigestInputs(args.headers_dir, args.defs_file);
+            surface_recorder.SetInheritDispose(args.lang != "fortran");
+            emitter->SetSurfaceRecorder(&surface_recorder);
+        }
+
+        // --check regenerates beside the target and compares bytes: the target is never written,
+        // so a stale or missing generated file fails CI instead of being silently repaired.
+        if (args.check_tree)
+        {
+            const fs::path staging_dir = StagingDirFor(args.out_path);
+            std::ignore = fs::remove_all(staging_dir);
+            if (!CreateDirectoryTree(staging_dir))
+            {
+                return 1;
+            }
+
+            emitter->Generate(ApplyProfile(parsed_ffi, profile), staging_dir);
+            if (args.exports)
+            {
+                GenerateExportFiles(parsed_ffi, staging_dir);
+            }
+
+            const std::size_t error_count = emitter->ErrorCount();
+            std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                         emitter->WarningCount());
+
+            // The manifest is built from the staging emission, while that tree still exists.
+            if (want_surface)
+            {
+                RecordSurfaceSkips(surface_recorder, emitter->Coverage(parsed_ffi));
+                surface_recorder.SetOutRoot(staging_dir);
+            }
+            const std::string surface_json =
+                want_surface ? surface_recorder.BuildJson(error_count, emitter->WarningCount()) :
+                               std::string();
+
+            bool identical = CompareGeneratedTree(staging_dir, args.out_path, false);
+            if (want_surface && !CompareSurfaceManifest(args.wx_surface, args.lang, surface_json))
+            {
+                identical = false;
+            }
+            std::ignore = fs::remove_all(staging_dir);
+            if (error_count != 0)
+            {
+                std::println(stderr, "Check: FAILED - {} error-severity diagnostic(s)",
+                             error_count);
+                return 1;
+            }
+            if (!identical)
+            {
+                std::println("Check: DIFFERENCES FOUND");
+                return 1;
+            }
+            std::println(stderr, "Check: OK \u2014 {} matches the generated output.",
+                         args.out_path);
+            return 0;
+        }
+
+        emitter->Generate(ApplyProfile(parsed_ffi, profile), args.out_path);
+
+        if (args.exports)
+        {
+            // Export files always describe the complete surface, never a filtered profile.
+            GenerateExportFiles(parsed_ffi, args.out_path);
+        }
+
+        // A backend that knows its output disagrees with the model must not report success:
+        // the caller would compile against a binding the generator has already flagged.
+        const std::size_t error_count = emitter->ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter->WarningCount());
+
+        if (want_surface)
+        {
+            RecordSurfaceSkips(surface_recorder, emitter->Coverage(parsed_ffi));
+            surface_recorder.SetOutRoot(args.out_path);
+            if (!WriteSurfaceManifest(surface_recorder, args.wx_surface, args.lang, error_count,
+                                      emitter->WarningCount()))
+            {
+                return 1;
+            }
+        }
+
+        return error_count == 0 ? 0 : 1;
+    }
+
+    if (args.command == CMD_GENERATE_APP)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'generate-app' requires --headers and --defs");
+            return 1;
+        }
+        if (args.lang.empty())
+        {
+            std::println(stderr, "Error: 'generate-app' requires --lang");
+            return 1;
+        }
+
+        // app_out holds --out when given, otherwise the config file's app_out_path resolved by
+        // the loader.  `out_path` names the API tree and is deliberately not a fallback here.
+        const std::string app_dir_text = args.app_out;
+        if (app_dir_text.empty())
+        {
+            std::println(stderr, "Error: 'generate-app' requires --out or app_out_path in "
+                                 "kwxgen.config.json");
             return 1;
         }
 
@@ -1048,24 +1913,59 @@ int main(int argc, char* argv[])
             return 1;
         }
 
-        std::println(stderr, "Generating {} bindings (profile: {})...", args.lang, profile);
-        if (args.lang == "typescript")
-        {
-            SetTypeScriptRenameReportPath(args.rename_report);
-        }
-        else if (!args.rename_report.empty())
-        {
-            std::println(stderr,
-                         "  Warning: --rename-report is only supported for --lang typescript");
-        }
-        emitter->Generate(ApplyProfile(parsed_ffi, profile), args.out_path);
+        const fs::path app_dir = app_dir_text;
+        std::println(stderr, "Generating {} app output (profile: {})...", args.lang, profile);
 
-        if (args.exports)
+        // Stage first: the staged tree is exactly the set of files this run owns, which is what
+        // the banner-based prune needs to tell stale output from a hand-written file.
+        const fs::path staging_dir = StagingDirFor(app_dir);
+        std::ignore = fs::remove_all(staging_dir);
+        if (!CreateDirectoryTree(staging_dir))
         {
-            // Export files always describe the complete surface, never a filtered profile.
-            GenerateExportFiles(parsed_ffi, args.out_path);
+            return 1;
         }
 
+        emitter->GenerateApp(ApplyProfile(parsed_ffi, profile), staging_dir);
+
+        // App output is a build gate too: a backend that flagged its app surface as wrong must
+        // not leave the run reporting success.
+        const std::size_t error_count = emitter->ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter->WarningCount());
+        if (error_count != 0)
+        {
+            std::ignore = fs::remove_all(staging_dir);
+            std::println(stderr, "{} app: FAILED - {} error-severity diagnostic(s)", args.lang,
+                         error_count);
+            return 1;
+        }
+
+        if (args.check_tree)
+        {
+            const bool identical = CompareGeneratedTree(staging_dir, app_dir, true);
+            std::ignore = fs::remove_all(staging_dir);
+            if (!identical)
+            {
+                std::println("Check: DIFFERENCES FOUND");
+                return 1;
+            }
+            std::println(stderr, "Check: OK \u2014 {} matches the generated app output.",
+                         app_dir.string());
+            return 0;
+        }
+
+        std::set<fs::path> expected_app_files;
+        SyncGeneratedTree(staging_dir, app_dir, expected_app_files);
+        std::ignore = fs::remove_all(staging_dir);
+
+        const std::size_t removed_count = RemoveStaleAppFiles(app_dir, expected_app_files);
+        if (removed_count > 0)
+        {
+            std::println(stderr, "  Removed {} stale generated file(s)", removed_count);
+        }
+
+        std::println(stderr, "{} app: {} file(s) in {}", args.lang, expected_app_files.size(),
+                     app_dir.string());
         return 0;
     }
 
@@ -1098,7 +1998,10 @@ int main(int argc, char* argv[])
         // Generate into a temp directory, then compare with the reference dir
         const fs::path temp_dir = fs::temp_directory_path() / "kwxgen_verify";
         std::ignore = fs::remove_all(temp_dir);
-        std::ignore = fs::create_directories(temp_dir);
+        if (!CreateDirectoryTree(temp_dir))
+        {
+            return 1;
+        }
 
         std::println(stderr, "Parsing...");
         ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
@@ -1116,6 +2019,18 @@ int main(int argc, char* argv[])
 
         std::println(stderr, "Generating to temp dir: {}", temp_dir.string());
         emitter->Generate(ApplyProfile(parsed_ffi, profile), temp_dir);
+
+        // Generation diagnostics gate verification: comparing against a tree the emitter has
+        // already flagged would report a difference with no cause worth reading.
+        const std::size_t error_count = emitter->ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter->WarningCount());
+        if (error_count != 0)
+        {
+            std::ignore = fs::remove_all(temp_dir);
+            std::println(stderr, "Verify: FAILED - {} error-severity diagnostic(s)", error_count);
+            return 1;
+        }
 
         // The Julia emitter adds content checks the file diff cannot make (nothing defines an
         // anonymous method, every generated signature is unique).  The other backends leave
@@ -1241,11 +2156,25 @@ int main(int argc, char* argv[])
         // Generate into a temp directory so the caller's tree is untouched.
         const fs::path temp_dir = fs::temp_directory_path() / "kwxgen_check";
         std::ignore = fs::remove_all(temp_dir);
-        std::ignore = fs::create_directories(temp_dir);
+        if (!CreateDirectoryTree(temp_dir))
+        {
+            return 1;
+        }
 
         std::println(stderr, "Generating TypeScript bindings to temp dir: {}", temp_dir.string());
         TypeScriptEmitter emitter;
         emitter.Generate(ApplyProfile(parsed_ffi, profile), temp_dir);
+
+        // Same gate as 'generate': a corpus the emitter flagged must not pass the check.
+        const std::size_t error_count = emitter.ErrorCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
+                     emitter.WarningCount());
+        if (error_count != 0)
+        {
+            std::ignore = fs::remove_all(temp_dir);
+            std::println(stderr, "Check: FAILED - {} error-severity diagnostic(s)", error_count);
+            return 1;
+        }
 
         fs::path deno_config = args.deno_config;
         if (deno_config.empty())
@@ -1280,13 +2209,19 @@ int main(int argc, char* argv[])
             return 1;
         }
 
+        // Only a command-line --lang selects a backend here.  A `lang` inherited from
+        // kwxgen.config.json names the repository's own generate-app target (e.g. "cpp" in
+        // kwxFFI or "typescript" in a consumer repo) and would either reject the host backend or
+        // narrow the report to one language, making --require-parity compare it with itself.
+        const std::string requested_lang = args.lang_from_cli ? args.lang : std::string();
+
         // The default is the language default only when --lang selects a backend; a report
         // over every backend always describes the full surface.
         std::string profile = args.profile;
         if (profile.empty())
         {
-            profile =
-                args.lang.empty() ? std::string("full") : DefaultProfileForLanguage(args.lang);
+            profile = requested_lang.empty() ? std::string("full") :
+                                               DefaultProfileForLanguage(requested_lang);
         }
         if (!IsKnownProfile(profile))
         {
@@ -1296,23 +2231,30 @@ int main(int argc, char* argv[])
 
         const std::vector<std::unique_ptr<LanguageEmitter>> emitters = CreateEmitters();
         std::vector<const LanguageEmitter*> selected;
-        if (args.lang.empty())
+        if (requested_lang.empty())
         {
             for (const auto& emitter: emitters)
             {
-                selected.push_back(emitter.get());
+                // Coverage describes a binding surface; a host backend has none.
+                if (emitter->IsConsumerBackend())
+                {
+                    selected.push_back(emitter.get());
+                }
             }
         }
         else
         {
-            const LanguageEmitter* const emitter = FindEmitter(emitters, args.lang);
-            if (!emitter)
+            const LanguageEmitter* const emitter = FindEmitter(emitters, requested_lang);
+            if (!emitter || !emitter->IsConsumerBackend())
             {
-                std::println(stderr, "Error: unknown language '{}'", args.lang);
+                std::println(stderr, "Error: unknown language '{}'", requested_lang);
                 std::print(stderr, "Available:");
                 for (const auto& entry: emitters)
                 {
-                    std::print(stderr, " {}", entry->Name());
+                    if (entry->IsConsumerBackend())
+                    {
+                        std::print(stderr, " {}", entry->Name());
+                    }
                 }
                 std::println(stderr, "");
                 return 1;
@@ -1337,7 +2279,7 @@ int main(int argc, char* argv[])
 
         // The parity gate always needs the TypeScript reference, even when --lang picked
         // exactly one other backend.
-        if (args.require_parity && args.lang != "typescript")
+        if (args.require_parity && requested_lang != "typescript")
         {
             bool has_reference = false;
             for (const auto& [language, report]: reports)
@@ -1397,6 +2339,167 @@ int main(int argc, char* argv[])
         }
         std::println("Coverage parity: FAILED");
         return 1;
+    }
+
+    if (args.command == CMD_AUDIT_SAMPLES)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'audit-samples' requires --headers and --defs");
+            return 1;
+        }
+        if (args.sample_dirs.empty())
+        {
+            std::println(stderr,
+                         "Error: 'audit-samples' requires at least one --samples directory");
+            return 1;
+        }
+        if (args.out_path.empty())
+        {
+            std::println(stderr, "Error: 'audit-samples' requires --out");
+            return 1;
+        }
+
+        if (!args.lang.empty())
+        {
+            static constexpr std::array<std::string_view, 6> AUDIT_LANGUAGES {
+                "fortran", "go", "julia", "lua", "rust", "typescript"
+            };
+            if (std::ranges::find(AUDIT_LANGUAGES, std::string_view(args.lang)) ==
+                AUDIT_LANGUAGES.end())
+            {
+                std::println(stderr, "Error: unknown language '{}'", args.lang);
+                return 1;
+            }
+        }
+
+        AuditOptions audit_options;
+        audit_options.headers_dir = args.headers_dir;
+        audit_options.defs_file = args.defs_file;
+        audit_options.sample_dirs = args.sample_dirs;
+        audit_options.out_dir = args.out_path;
+        audit_options.require_zero = args.require_zero;
+        audit_options.only_sample = args.only_sample;
+        audit_options.wx_headers = args.wx_headers;
+        if (!args.lang.empty())
+        {
+            audit_options.languages.push_back(args.lang);
+        }
+        return RunAuditSamples(audit_options);
+    }
+
+    if (args.command == CMD_MEMBER_INVENTORY)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'member-inventory' requires --headers and --defs");
+            return 1;
+        }
+        if (args.out_path.empty())
+        {
+            std::println(stderr, "Error: 'member-inventory' requires --out");
+            return 1;
+        }
+
+        MemberInventoryOptions inventory_options;
+        inventory_options.headers_dir = args.headers_dir;
+        inventory_options.defs_file = args.defs_file;
+        inventory_options.wx_headers = args.wx_headers;
+        inventory_options.out_path = args.out_path;
+        inventory_options.classes = args.classes == "auto" ? "demand" : args.classes;
+        inventory_options.require_covered = args.require_covered;
+        return RunMemberInventory(inventory_options);
+    }
+
+    if (args.command == CMD_MIXIN_REPORT)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'mixin-report' requires --headers and --defs");
+            return 1;
+        }
+
+        MixinReportOptions report_options;
+        report_options.headers_dir = args.headers_dir;
+        report_options.defs_file = args.defs_file;
+        report_options.wx_headers = args.wx_headers;
+        report_options.out_path = args.out_path;
+        return RunMixinReport(report_options);
+    }
+
+    if (args.command == CMD_PROBE_GEN)
+    {
+        // The documented command line is `kwxgen probe-gen --out <file>` from the repository
+        // root, so the two model inputs default to their committed locations.
+        ProbeGenOptions probe_options;
+        probe_options.headers_dir = args.headers_dir.empty() ? "include" : args.headers_dir;
+        probe_options.defs_file = args.defs_file.empty() ? "src/kwx_defs.cpp" : args.defs_file;
+        probe_options.out_path = args.out_path;
+        return RunProbeGen(probe_options);
+    }
+
+    if (args.command == CMD_SURFACE_GEN)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'surface-gen' requires --headers and --defs");
+            return 1;
+        }
+        if (args.classes.empty() || args.annotations.empty() || args.decl_out.empty() ||
+            args.impl_out.empty())
+        {
+            std::println(stderr,
+                         "Error: 'surface-gen' requires --classes, --annotations, --decl-out and "
+                         "--impl-out");
+            return 1;
+        }
+
+        SurfaceGenOptions surface_options;
+        surface_options.headers_dir = args.headers_dir;
+        surface_options.defs_file = args.defs_file;
+        surface_options.wx_headers = args.wx_headers;
+        surface_options.classes = args.classes;
+        surface_options.annotations = args.annotations;
+        surface_options.decl_out = args.decl_out;
+        surface_options.impl_out = args.impl_out;
+        surface_options.check = args.check_tree;
+        return RunSurfaceGen(surface_options);
+    }
+
+    if (args.command == CMD_SAMPLE_GATE)
+    {
+        if (args.headers_dir.empty() || args.defs_file.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires --headers and --defs");
+            return 1;
+        }
+        if (args.lang.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires --lang");
+            return 1;
+        }
+        if (args.sample_dirs.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires at least one --samples directory");
+            return 1;
+        }
+        if (args.out_path.empty())
+        {
+            std::println(stderr, "Error: 'sample-gate' requires --out");
+            return 1;
+        }
+
+        SampleGateOptions sample_gate_options;
+        sample_gate_options.headers_dir = args.headers_dir;
+        sample_gate_options.defs_file = args.defs_file;
+        sample_gate_options.lang = args.lang;
+        sample_gate_options.sample_dirs = args.sample_dirs;
+        sample_gate_options.out_dir = args.out_path;
+        sample_gate_options.compile = args.sample_gate_compile;
+        sample_gate_options.toolchain = args.toolchain;
+        sample_gate_options.only_sample = args.only_sample;
+        sample_gate_options.compiler_lines = args.compiler_lines;
+        return RunSampleGate(sample_gate_options);
     }
 
     if (args.command == CMD_ALL_MD_FILES)
@@ -1469,7 +2572,12 @@ int main(int argc, char* argv[])
         std::println("Available language backends:");
         for (const auto& emitter: emitters)
         {
-            std::println("  {}", emitter->Name());
+            // `langs` lists the languages a consumer generates into.  The `cpp` host backend
+            // is reachable only through `generate-app --lang cpp`, so it is not listed here.
+            if (emitter->IsConsumerBackend())
+            {
+                std::println("  {}", emitter->Name());
+            }
         }
         return 0;
     }
@@ -1631,7 +2739,10 @@ int main(int argc, char* argv[])
 
         const fs::path temp_dir = fs::temp_directory_path() / ("kwxgen_emit_ui_" + args.lang);
         std::ignore = fs::remove_all(temp_dir);
-        std::ignore = fs::create_directories(temp_dir);
+        if (!CreateDirectoryTree(temp_dir))
+        {
+            return 1;
+        }
 
         // The contract for --verify is that the emitter is run into the temp dir first; the
         // backend's VerifyUiDescriptor only inspects that output.

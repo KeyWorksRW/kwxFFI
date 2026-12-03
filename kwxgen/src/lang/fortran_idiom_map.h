@@ -22,6 +22,14 @@ constexpr std::size_t FORTRAN_IDENTIFIER_LIMIT = 63;
 // identifier, so the sanitized class-name base keeps that much headroom.
 constexpr std::size_t FORTRAN_TYPE_IDENTIFIER_BASE_MAX = 52;
 
+// A destructor procedure name is a sanitized class-name base plus this fixed suffix, so the
+// base is capped to leave room for it.
+constexpr std::size_t FORTRAN_DELETE_SUFFIX_LENGTH = 7;
+
+// Dummy arguments are followed by a short derived suffix ("_c", "_ptr") and possibly by the
+// uniqueness counter, so a sanitized parameter name keeps that much room.
+constexpr std::size_t FORTRAN_DUMMY_IDENTIFIER_BASE_MAX = FORTRAN_IDENTIFIER_LIMIT - 8;
+
 // Lowercase a name, replace every character that is invalid in a Fortran identifier with an
 // underscore, prefix a leading digit with an underscore, and truncate to max_length.
 [[nodiscard]] inline std::string FortranSanitizeIdentifier(const std::string& name,
@@ -87,6 +95,36 @@ constexpr std::size_t FORTRAN_TYPE_IDENTIFIER_BASE_MAX = 52;
     return identifier;
 }
 
+// Base of a procedure name built by sanitizing one text: a free function's C export, or a
+// class name whose procedure name is that text plus a fixed suffix. `reserved_length` is the
+// room the caller keeps for the suffix it appends after this base, so the composed name still
+// fits FORTRAN_IDENTIFIER_LIMIT. The complete sanitized spelling is emitted whenever it fits;
+// only a name that cannot fit is shortened, with the same stable hash suffix
+// FortranCInterfaceIdentifier() uses, so repeated runs are byte-identical.
+[[nodiscard]] inline std::string FortranProcedureBaseIdentifier(const std::string& text,
+                                                                std::size_t reserved_length)
+{
+    const std::size_t max_base = FORTRAN_IDENTIFIER_LIMIT - reserved_length;
+    std::string identifier = FortranSanitizeIdentifier(text, std::string::npos);
+    if (identifier.size() > max_base)
+    {
+        const std::string hash_suffix = FortranHashSuffix(identifier);
+        identifier.resize(max_base - hash_suffix.size() - 1);
+        identifier += "_";
+        identifier += hash_suffix;
+    }
+    return identifier;
+}
+
+// Procedure name for a class destructor: wx_<class_snake>_delete. The wrapper emitter and the
+// UI procedure index both call this, so the spelling one creates is the spelling the other
+// looks up.
+[[nodiscard]] inline std::string FortranDestructorIdentifier(const std::string& class_name)
+{
+    return FortranProcedureBaseIdentifier(ToSnakeCase(class_name), FORTRAN_DELETE_SUFFIX_LENGTH) +
+           "_delete";
+}
+
 // Module that holds the wrapper procedures for a class: wxFooBar → wx_foo_bar.
 // wxString maps to wx_string_methods because wx_string is the existing helper module that
 // owns to_wxstring/from_wxstring.  wxApp maps to wx_app_methods for the same reason: wx_app
@@ -119,9 +157,10 @@ constexpr std::size_t FORTRAN_TYPE_IDENTIFIER_BASE_MAX = 52;
                                                          const std::string& method_name,
                                                          std::size_t ordinal)
 {
-    std::string identifier = FortranSanitizeIdentifier(ToSnakeCase(class_name), 40);
+    std::string identifier =
+        FortranSanitizeIdentifier(ToSnakeCase(class_name), FORTRAN_IDENTIFIER_LIMIT);
     identifier += "_";
-    identifier += FortranSanitizeIdentifier(ToSnakeCase(method_name), 40);
+    identifier += FortranSanitizeIdentifier(ToSnakeCase(method_name), FORTRAN_IDENTIFIER_LIMIT);
     if (ordinal > 1)
     {
         identifier += "_";
@@ -150,6 +189,7 @@ enum class FortranParamKind
     string_input,
     string_output,
     string_array_input,
+    object_array_input,
     integer_array_input,
     geometry,
     geometry_output,
@@ -174,6 +214,46 @@ enum class FortranParamKind
     opaque_pointer,
     raw_pointer
 };
+
+// True when a raw type is a pointer to a C scalar (`TUInt16*`, `const double*`, `TChar*`)
+// that the header did not spell with a descriptive macro.  The pointee type is known, but
+// neither the array length nor the direction (in, out, in-out) is recoverable from a bare
+// pointer, so `type(c_ptr)` is the complete mapping for the raw address rather than a loss
+// of type information.  Such parameters are emitted as opaque pointers, not reported as
+// type gaps.
+[[nodiscard]] inline bool IsFortranScalarPointerType(const std::string& raw_type)
+{
+    if (!raw_type.ends_with('*') || raw_type.ends_with("**"))
+    {
+        return false;
+    }
+    std::string element = raw_type.substr(0, raw_type.size() - 1);
+    const std::size_t begin = element.find_first_not_of(" \t");
+    if (begin == std::string::npos)
+    {
+        return false;
+    }
+    const std::size_t end = element.find_last_not_of(" \t");
+    element = element.substr(begin, end - begin + 1);
+    for (const std::string_view qualifier: { "const ", "volatile " })
+    {
+        if (element.starts_with(qualifier))
+        {
+            element.erase(0, qualifier.size());
+            break;
+        }
+    }
+    return element == "char" || element == "signed char" || element == "unsigned char" ||
+           element == "short" || element == "unsigned short" || element == "int" ||
+           element == "unsigned" || element == "unsigned int" || element == "long" ||
+           element == "unsigned long" || element == "long long" ||
+           element == "unsigned long long" || element == "float" || element == "double" ||
+           element == "size_t" || element == "time_t" || element == "intptr_t" ||
+           element == "uintptr_t" || element == "TChar" || element == "TUInt8" ||
+           element == "TUInt16" || element == "TUInt32" || element == "TUInt" ||
+           element == "TInt64" || element == "int64_t" || element == "TBool" ||
+           element == "TBoolInt" || element == "wxUIntPtr";
+}
 
 // Classify a single parsed parameter so the emitter can choose a declaration and a call
 // argument without a second pass over the macro spelling.
@@ -209,6 +289,12 @@ enum class FortranParamKind
     if (param.macro_name == "TArrayInt")
     {
         return FortranParamKind::integer_array_input;
+    }
+    if (param.macro_name == "TArrayObject")
+    {
+        // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+        // caller-owned table of object pointers.
+        return FortranParamKind::object_array_input;
     }
     if (param.macro_name == "TPoint" || param.macro_name == "TSize" ||
         param.macro_name == "TRect" || param.macro_name == "TVector" ||
@@ -296,6 +382,12 @@ enum class FortranParamKind
         return FortranParamKind::object_array_output;
     }
 
+    if (IsFortranScalarPointerType(param.raw_type))
+    {
+        // A bare typed pointer carries no length or direction contract; see the helper.
+        return FortranParamKind::opaque_pointer;
+    }
+
     if (ScalarPointerInfo scalar_pointer; LookupScalarPointer(param, scalar_pointer))
     {
         return scalar_pointer.is_in_out ? FortranParamKind::scalar_input_output :
@@ -307,9 +399,9 @@ enum class FortranParamKind
         raw == "unsigned" || raw == "unsigned int" || raw == "unsigned long" || raw == "size_t" ||
         raw == "time_t" || raw == "wxUIntPtr" || raw == "uintptr_t" || raw == "TInt64" ||
         raw == "int64_t" || raw == "TBool" || raw == "TBoolInt" || raw == "TChar" ||
-        raw == "unsigned char" || raw == "TUInt8" || raw == "TUInt16" || raw == "TUInt32" ||
-        raw == "TUInt" || raw == "unsigned short" || raw == "intptr_t" || raw == "TIntPtr" ||
-        raw == "TArrayLen" || raw == "TByteStringLen")
+        raw == "char" || raw == "unsigned char" || raw == "TUInt8" || raw == "TUInt16" ||
+        raw == "TUInt32" || raw == "TUInt" || raw == "unsigned short" || raw == "intptr_t" ||
+        raw == "TIntPtr" || raw == "TArrayLen" || raw == "TByteStringLen")
     {
         return FortranParamKind::scalar;
     }

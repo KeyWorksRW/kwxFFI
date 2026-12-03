@@ -8,7 +8,11 @@
 
 extern "C"
 {
-    typedef int (*TTextEnum)(void* self, void* text);
+    // Callback shapes for the two wxFontEnumerator hooks. OnFacename returns false to stop the
+    // enumeration; the WithData variants report through kwxFontEnumerator::m_keep_going.
+    typedef int (*FontEnumFacenameFunc)(void* self, void* facename);
+    typedef int (*FontEnumEncodingFunc)(void* self, void* facename, void* encoding);
+    typedef void (*FontEnumWithDataFunc)(void* data, void* first, void* second);
 
     // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
     EXPORT int wxFontMapper_CharsetToEncoding(void* pObject, void* charset, bool interactive)
@@ -48,25 +52,86 @@ extern "C"
 class kwxFontEnumerator : public wxFontEnumerator
 {
 private:
-    TTextEnum func;
-    void* kwxObject;
+    void* m_object;
+    FontEnumFacenameFunc m_on_facename;
+    FontEnumEncodingFunc m_on_font_encoding;
+    FontEnumWithDataFunc m_on_facename_with_data;
+    void* m_on_facename_data;
+    FontEnumWithDataFunc m_on_font_encoding_with_data;
+    void* m_on_font_encoding_data;
+    bool m_keep_going;
 
 public:
-    kwxFontEnumerator(void* self, void* pFunction) : wxFontEnumerator()
+    // pFunction is the initial OnFacename callback -- the ABI wxFontEnumerator_Create() has
+    // always had. Every member is initialised because wxFontEnumerator_CreateDefault() builds
+    // this class with two nullptrs so that the Set* entry points can downcast it safely.
+    kwxFontEnumerator(void* self, void* pFunction) :
+        wxFontEnumerator(), m_object(self),
+        m_on_facename(reinterpret_cast<FontEnumFacenameFunc>(pFunction)),
+        m_on_font_encoding(nullptr), m_on_facename_with_data(nullptr), m_on_facename_data(nullptr),
+        m_on_font_encoding_with_data(nullptr), m_on_font_encoding_data(nullptr), m_keep_going(true)
     {
-        func = (TTextEnum) pFunction;
-        kwxObject = self;
     }
 
-    virtual bool OnFacename(const wxString& facename)
+    void SetOnFacename(void* pFunction)
     {
-        return func(kwxObject, (void*) facename.utf8_str().data()) != 0;
+        m_on_facename = reinterpret_cast<FontEnumFacenameFunc>(pFunction);
     }
-    virtual bool OnFontEncoding(const wxString& facename, const wxString& encoding)
+
+    void SetOnFontEncoding(void* pFunction)
     {
-        const wxString combined = facename + "|" + encoding;
-        const wxScopedCharBuffer buffer = combined.utf8_str();
-        return func(kwxObject, (void*) buffer.data()) != 0;
+        m_on_font_encoding = reinterpret_cast<FontEnumEncodingFunc>(pFunction);
+    }
+
+    void SetOnFacenameWithData(void* pFunction, void* data)
+    {
+        m_on_facename_with_data = reinterpret_cast<FontEnumWithDataFunc>(pFunction);
+        m_on_facename_data = data;
+    }
+
+    void SetOnFontEncodingWithData(void* pFunction, void* data)
+    {
+        m_on_font_encoding_with_data = reinterpret_cast<FontEnumWithDataFunc>(pFunction);
+        m_on_font_encoding_data = data;
+    }
+
+    void SetHookResult(bool keepGoing) { m_keep_going = keepGoing; }
+
+    bool OnFacename(const wxString& facename) override
+    {
+        // The buffers must outlive the callback that receives their data pointers.
+        wxScopedCharBuffer facename_buffer = facename.utf8_str();
+        void* facename_utf8 = facename_buffer.data();
+        if (m_on_facename)
+        {
+            return m_on_facename(m_object, facename_utf8) != 0;
+        }
+        if (m_on_facename_with_data)
+        {
+            m_keep_going = true;
+            m_on_facename_with_data(m_on_facename_data, facename_utf8, nullptr);
+            return m_keep_going;
+        }
+        return wxFontEnumerator::OnFacename(facename);
+    }
+
+    bool OnFontEncoding(const wxString& facename, const wxString& encoding) override
+    {
+        wxScopedCharBuffer facename_buffer = facename.utf8_str();
+        wxScopedCharBuffer encoding_buffer = encoding.utf8_str();
+        void* facename_utf8 = facename_buffer.data();
+        void* encoding_utf8 = encoding_buffer.data();
+        if (m_on_font_encoding)
+        {
+            return m_on_font_encoding(m_object, facename_utf8, encoding_utf8) != 0;
+        }
+        if (m_on_font_encoding_with_data)
+        {
+            m_keep_going = true;
+            m_on_font_encoding_with_data(m_on_font_encoding_data, facename_utf8, encoding_utf8);
+            return m_keep_going;
+        }
+        return wxFontEnumerator::OnFontEncoding(facename, encoding);
     }
 };
 
@@ -75,8 +140,9 @@ extern "C"
     EXPORT wxFont* wxFont_Create(int pointSize, int family, int style, int weight, bool underlined,
                                  wxString* face, int enc)
     {
+        const wxString faceName = face ? *face : wxString();
         return new wxFont(pointSize, (wxFontFamily) family, (wxFontStyle) style,
-                          (wxFontWeight) weight, underlined, *face, (wxFontEncoding) enc);
+                          (wxFontWeight) weight, underlined, faceName, (wxFontEncoding) enc);
     }
 
     EXPORT wxFont* wxFont_CreateDefault()
@@ -168,9 +234,9 @@ extern "C"
         self->SetWeight((wxFontWeight) weight);
     }
 
-    EXPORT void wxFont_SetFaceName(wxFont* self, wxString* faceName)
+    EXPORT int wxFont_SetFaceName(wxFont* self, wxString* faceName)
     {
-        self->SetFaceName(*faceName);
+        return self->SetFaceName(*faceName) ? 1 : 0;
     }
 
     EXPORT void wxFont_SetUnderlined(wxFont* self, bool underlined)
@@ -224,6 +290,33 @@ extern "C"
         delete self;
     }
 
+    EXPORT void wxFontEnumerator_SetOnFacename(wxFontEnumerator* self, void* pFunction)
+    {
+        static_cast<kwxFontEnumerator*>(self)->SetOnFacename(pFunction);
+    }
+
+    EXPORT void wxFontEnumerator_SetOnFontEncoding(wxFontEnumerator* self, void* pFunction)
+    {
+        static_cast<kwxFontEnumerator*>(self)->SetOnFontEncoding(pFunction);
+    }
+
+    EXPORT void wxFontEnumerator_SetOnFacenameWithData(wxFontEnumerator* self, void* pFunction,
+                                                       void* data)
+    {
+        static_cast<kwxFontEnumerator*>(self)->SetOnFacenameWithData(pFunction, data);
+    }
+
+    EXPORT void wxFontEnumerator_SetOnFontEncodingWithData(wxFontEnumerator* self, void* pFunction,
+                                                           void* data)
+    {
+        static_cast<kwxFontEnumerator*>(self)->SetOnFontEncodingWithData(pFunction, data);
+    }
+
+    EXPORT void wxFontEnumerator_SetHookResult(wxFontEnumerator* self, bool keepGoing)
+    {
+        static_cast<kwxFontEnumerator*>(self)->SetHookResult(keepGoing);
+    }
+
     EXPORT int wxFontEnumerator_EnumerateFacenames(kwxFontEnumerator* self, int encoding,
                                                    bool fixedWidthOnly)
     {
@@ -245,6 +338,16 @@ extern "C"
     {
         return self->GetAltForEncoding((wxFontEncoding) encoding, (wxFontEncoding*) alt_encoding,
                                        *facename, false);
+    }
+
+    EXPORT int wxFontMapper_GetAltForEncodingInteractive(wxFontMapper* self, int encoding,
+                                                         int* alt_encoding, wxString* facename,
+                                                         bool interactive)
+    {
+        return self->GetAltForEncoding((wxFontEncoding) encoding, (wxFontEncoding*) alt_encoding,
+                                       *facename, interactive) ?
+                   1 :
+                   0;
     }
 
     EXPORT int wxFontMapper_IsEncodingAvailable(wxFontMapper* self, int encoding, wxString* buffer)
@@ -616,11 +719,14 @@ extern "C"
     }
 
     // ---- callback-free font enumeration (issue #76 §3) ----
-    // A plain wxFontEnumerator carries no callback; the *ToArray entry points use the static
-    // GetFacenames()/GetEncodings() helpers, so the receiver is not consulted.
+    // The receiver is a kwxFontEnumerator (not a plain wxFontEnumerator) so the SetOn* hook
+    // entry points can downcast it safely; with no callback installed both overrides defer to
+    // the wxFontEnumerator base and keep enumerating, exactly like the plain object did. The
+    // *ToArray entry points use the static GetFacenames()/GetEncodings() helpers, so the
+    // receiver is not consulted.
     EXPORT void* wxFontEnumerator_CreateDefault()
     {
-        return (void*) new wxFontEnumerator();
+        return (void*) new kwxFontEnumerator(nullptr, nullptr);
     }
 
     EXPORT int wxFontEnumerator_EnumerateFacenamesToArray(wxFontEnumerator* self, int encoding,

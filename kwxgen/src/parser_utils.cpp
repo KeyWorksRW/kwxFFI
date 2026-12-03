@@ -21,9 +21,12 @@
 constexpr int MAX_INCLUDE_DEPTH = 8;
 
 // Headers that are intentionally left as include lines: they declare FFI plumbing that the
-// parsers must not treat as wrapper declarations.
-constexpr std::array<std::string_view, 3> SKIPPED_INCLUDE_NAMES { "kwx_types.h", "kwx_def.h",
-                                                                  "kwx_wrapper.h" };
+// parsers must not treat as wrapper declarations. `kwx_defs_gen.h` is generated and read by
+// `ParseDefs` through its companion translation unit; expanding it here would register every
+// generated constant twice (one entry from each parser).
+constexpr std::array<std::string_view, 4> SKIPPED_INCLUDE_NAMES { "kwx_types.h", "kwx_def.h",
+                                                                  "kwx_wrapper.h",
+                                                                  "kwx_defs_gen.h" };
 
 std::string Trim(const std::string& text)
 {

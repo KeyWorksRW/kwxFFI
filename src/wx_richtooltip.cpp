@@ -29,6 +29,11 @@ extern "C"
         self->SetIcon(*icon);
     }
 
+    EXPORT void wxRichToolTip_SetIconBundle(wxRichToolTip* self, wxBitmapBundle* icon)
+    {
+        self->SetIcon(*icon);
+    }
+
     EXPORT void wxRichToolTip_SetTimeout(wxRichToolTip* self, unsigned milliseconds,
                                          unsigned show_delay)
     {

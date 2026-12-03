@@ -60,10 +60,15 @@ extern "C"
 
     EXPORT void wxDC_DrawLines(wxDC* self, int count, void* x, void* y, int xoffset, int yoffset)
     {
+        // x/y point at 32-bit coordinate arrays -- the same data wxDC_DrawSplinePoints
+        // receives. Reading them through intptr_t walked twice the buffer length and past
+        // its end, so both the coordinates and the heap access were wrong.
+        const int* x_values = static_cast<const int*>(x);
+        const int* y_values = static_cast<const int*>(y);
         auto lst = std::make_unique<wxPoint[]>(count);
 
         for (int i = 0; i < count; i++)
-            lst[i] = wxPoint((int) ((intptr_t*) x)[i], (int) ((intptr_t*) y)[i]);
+            lst[i] = wxPoint(x_values[i], y_values[i]);
 
         self->DrawLines(count, lst.get(), (wxCoord) xoffset, (wxCoord) yoffset);
     }
@@ -72,10 +77,12 @@ extern "C"
                                  int fillStyle)
     {
         wxPolygonFillMode style = (wxPolygonFillMode) fillStyle;
+        const int* x_values = static_cast<const int*>(x);
+        const int* y_values = static_cast<const int*>(y);
         auto lst = std::make_unique<wxPoint[]>(count);
 
         for (int i = 0; i < count; i++)
-            lst[i] = wxPoint(((intptr_t*) x)[i], ((intptr_t*) y)[i]);
+            lst[i] = wxPoint(x_values[i], y_values[i]);
 
         self->DrawPolygon(count, lst.get(), (wxCoord) xoffset, (wxCoord) yoffset, style);
     }
@@ -772,6 +779,8 @@ extern "C"
                                      int xoffset, int yoffset, int fillStyle)
     {
         int* tmp = count;
+        const int* x_values = static_cast<const int*>(x);
+        const int* y_values = static_cast<const int*>(y);
         auto cnt = std::make_unique<int[]>(numPolygons);
         int totalItems = 0;
         int item = 0;
@@ -788,7 +797,7 @@ extern "C"
         {
             for (int j = 0; j < cnt[i]; j++)
             {
-                lst[item] = wxPoint(((intptr_t*) x)[item], ((intptr_t*) y)[item]);
+                lst[item] = wxPoint(x_values[item], y_values[item]);
                 item++;
             }
         }

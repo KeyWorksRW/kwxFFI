@@ -338,9 +338,17 @@ static size_t FindFuncParenOpen(const std::string& line, size_t semicolon_pos)
     }
 
     // Compute flags
-    decl_out.is_constructor = decl_out.method_name.starts_with("Create");
-    decl_out.is_destructor = decl_out.method_name == METHOD_DELETE;
     decl_out.has_self = !decl_out.params.empty() && decl_out.params[0].macro_name == MACRO_TSELF;
+    // A `_New` export is the allocating factory for a class whose only constructor-shaped member is
+    // the two-phase Create() that needs an already allocated instance (wxColourPickerCtrl_New).  It
+    // takes no receiver and returns the new object, so it is a constructor for every backend: each
+    // emitter classifies on this flag (Lua's module-level factory, Fortran's %owned result, Go's
+    // ctor shape, the descriptor's ctor role), so recognising it here keeps them in step instead of
+    // teaching each emitter its own rule.  Matched exactly -- NewEventType, NewConfiguration and
+    // NewEntry are ordinary members.
+    decl_out.is_constructor = decl_out.method_name.starts_with("Create") ||
+                              (decl_out.method_name == "New" && !decl_out.has_self);
+    decl_out.is_destructor = decl_out.method_name == METHOD_DELETE;
 
     return true;
 }
@@ -783,16 +791,26 @@ static void BuildMixinMap(ClassParseResult& result)
         const char* mixin;
         std::vector<const char*> consumers;
     };
-    const std::array<MixinEntry, 4> mixin_table = { {
+    const std::array<MixinEntry, 5> mixin_table = { {
         // wxRichTextCtrl reaches wxTextEntryBase through wxTextCtrlIface; it does
         // not derive wxTextEntry. The C-side accessors therefore dynamic_cast to
         // wxTextEntryBase, and the consumer's emitted methods reuse that surface.
+        // wxStyledTextCtrl does derive wxTextEntry (wx/stc/stc.h), but the model's
+        // single-parent link carries only wxControl, so the text-entry surface is a mixin.
         { .mixin = "wxTextEntry",
           .consumers = { "wxTextCtrl", "wxComboBox", "wxSearchCtrl", "wxBitmapComboBox",
-                         "wxComboCtrl", "wxRichTextCtrl" } },
+                         "wxComboCtrl", "wxRichTextCtrl", "wxStyledTextCtrl" } },
+        // wxItemContainerImmutable is the interface wxItemContainer and wxRadioBox
+        // implement (wx/ctrlsub.h:33, wx/radiobox.h:37); its exports serve the radio box,
+        // whose own model parent (wxControl) does not name it.  wxControlWithItems is a
+        // wxItemContainer consumer through wxWindowWithItems<wxControl, wxItemContainer>
+        // (wx/ctrlsub.h:439), which is what its per-item client-data overloads need.
+        { .mixin = "wxItemContainerImmutable", .consumers = { "wxRadioBox" } },
+        // wxOwnerDrawnComboBox derives wxItemContainer as a non-primary base (wx/odcombo.h),
+        // so its bulk Append(items)/Insert(items) overloads reach it only through this link.
         { .mixin = "wxItemContainer",
           .consumers = { "wxListBox", "wxChoice", "wxCheckListBox", "wxComboBox",
-                         "wxBitmapComboBox" } },
+                         "wxBitmapComboBox", "wxControlWithItems", "wxOwnerDrawnComboBox" } },
         { .mixin = "wxComboPopup",
           .consumers = { "wxListView", "wxTreeCtrl", "kwxListViewComboPopup",
                          "kwxTreeCtrlComboPopup" } },
@@ -863,6 +881,132 @@ static void ReportParseStats(const ClassParseResult& result, size_t total_method
     }
 }
 
+// True when `char_val` can appear inside a C identifier.
+[[nodiscard]] static bool IsIdentifierChar(char char_val)
+{
+    return char_val == '_' || std::isalnum(static_cast<unsigned char>(char_val)) != 0;
+}
+
+// Return the first non-whitespace offset at or after `pos`.
+[[nodiscard]] static size_t SkipWhitespace(const std::string& text, size_t pos)
+{
+    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])) != 0)
+    {
+        ++pos;
+    }
+    return pos;
+}
+
+// Record the complete (`{ ... }`) struct definitions in the comment-stripped header lines.
+// cgo names a pointer to a complete struct *_Ctype_struct_<tag> and rejects a bare
+// unsafe.Pointer for it, while the opaque type a `typedef struct Foo Foo;` forward declaration
+// names crosses the FFI as void*, so a binding has to know which one a parameter holds.
+// Keyed by the name a prototype may spell without the `struct` keyword -- the typedef name when
+// the definition has one, else the tag. The value is the struct tag, empty for an untagged
+// `typedef struct { ... } Name;` (cgo names that one *_Ctype_Name).
+static void CollectCompleteStructs(const std::vector<std::string>& lines,
+                                   std::unordered_map<std::string, std::string>& complete_structs)
+{
+    constexpr std::string_view STRUCT_KEYWORD = "struct";
+
+    std::string text;
+    for (const std::string& line: lines)
+    {
+        text += line;
+        text += ' ';
+    }
+
+    size_t search_pos = 0;
+    while ((search_pos = text.find(STRUCT_KEYWORD, search_pos)) != std::string::npos)
+    {
+        const size_t keyword_begin = search_pos;
+        search_pos += STRUCT_KEYWORD.size();
+        const bool partial_identifier =
+            (keyword_begin > 0 && IsIdentifierChar(text[keyword_begin - 1])) ||
+            (search_pos < text.size() && IsIdentifierChar(text[search_pos]));
+        if (partial_identifier)
+        {
+            continue;
+        }
+
+        size_t cursor = SkipWhitespace(text, search_pos);
+        std::string struct_tag;
+        while (cursor < text.size() && IsIdentifierChar(text[cursor]))
+        {
+            struct_tag.push_back(text[cursor]);
+            ++cursor;
+        }
+
+        // Only a definition opens a body; `struct Foo;` and `struct Foo* pObject` do not.
+        cursor = SkipWhitespace(text, cursor);
+        if (cursor >= text.size() || text[cursor] != '{')
+        {
+            continue;
+        }
+
+        int depth = 0;
+        while (cursor < text.size())
+        {
+            if (text[cursor] == '{')
+            {
+                ++depth;
+            }
+            else if (text[cursor] == '}')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    ++cursor;
+                    break;
+                }
+            }
+            ++cursor;
+        }
+
+        // The declarator that runs to the semicolon names the type.
+        size_t declarator_end = cursor;
+        while (declarator_end < text.size() && text[declarator_end] != ';')
+        {
+            ++declarator_end;
+        }
+        const std::string declarator = text.substr(cursor, declarator_end - cursor);
+        search_pos = declarator_end;
+
+        // A pointer declarator (`typedef struct Foo { ... } *FooPtr;`) has no cgo struct type.
+        if (declarator.contains('*'))
+        {
+            continue;
+        }
+
+        std::string type_name;
+        size_t name_pos = 0;
+        while (name_pos < declarator.size() && type_name.empty())
+        {
+            if (IsIdentifierChar(declarator[name_pos]))
+            {
+                while (name_pos < declarator.size() && IsIdentifierChar(declarator[name_pos]))
+                {
+                    type_name.push_back(declarator[name_pos]);
+                    ++name_pos;
+                }
+            }
+            else
+            {
+                ++name_pos;
+            }
+        }
+        if (type_name.empty())
+        {
+            // `struct Foo { ... };` names the type through its tag.
+            type_name = struct_tag;
+        }
+        if (!type_name.empty())
+        {
+            complete_structs[type_name] = struct_tag;
+        }
+    }
+}
+
 ClassParseResult ParseClasses(const std::filesystem::path& file_path)
 {
     ClassParseResult result;
@@ -891,6 +1035,10 @@ ClassParseResult ParseClasses(const std::filesystem::path& file_path)
 
     // Pre-process: strip C and C++ comments from all lines.
     StripComments(lines);
+
+    // A pointer to a complete struct is a real C type, unlike the opaque void* class pointers
+    // the FFI passes everywhere else, so the model has to carry which structs are complete.
+    CollectCompleteStructs(lines, result.complete_structs);
 
     // Phase 1: Build logical lines by joining continuations.
     const std::vector<std::string> logical_lines = BuildLogicalLines(lines);

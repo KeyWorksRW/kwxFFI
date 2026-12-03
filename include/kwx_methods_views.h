@@ -492,14 +492,14 @@ void wxToolBar_SetMaxRowsCols(TSelf(wxToolBar) pObject, int rows, int cols);
 int wxToolBar_GetMaxRows(TSelf(wxToolBar) pObject);
 int wxToolBar_GetMaxCols(TSelf(wxToolBar) pObject);
 int wxToolBar_GetDirection(TSelf(wxToolBar) pObject);
-void* wxToolBar_GetToolByPos(TSelf(wxToolBar) pObject, int pos);
+TClass(wxToolBarToolBase) wxToolBar_GetToolByPos(TSelf(wxToolBar) pObject, int pos);
 void wxToolBar_SetRows(TSelf(wxToolBar) pObject, int nRows);
 
 /* ------------------------------------------------------------------------- */
 /* wxStatusBar                                                               */
 /* ------------------------------------------------------------------------- */
 
-TClassDefExtend(wxStatusBar, wxWindow) TClassOwned(wxSize)
+TClassDefExtend(wxStatusBar, wxControl) TClassOwned(wxSize)
     wxStatusBar_GetBorders(TSelf(wxStatusBar) pObject);
 TBool wxStatusBar_AddFieldControl(TSelf(wxStatusBar) pObject, int n, TClass(wxWindow) win);
 

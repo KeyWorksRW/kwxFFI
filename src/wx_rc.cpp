@@ -5,6 +5,9 @@
 
 #include <wx/fs_zip.h>
 #include <wx/html/htmlwin.h>
+#include <wx/xrc/xh_aui.h>
+#include <wx/xrc/xh_auitoolb.h>
+#include <wx/xrc/xh_ribbon.h>
 #include <wx/xrc/xmlres.h>
 
 // The DDE wrappers below need the real MSW classes: kwx_wrapper.h brings in
@@ -299,5 +302,39 @@ extern "C"
     {
         return (void*) ((wxXmlResource*) pObject)
             ->LoadObjectRecursively((wxWindow*) parent, *(wxString*) name, *(wxString*) classname);
+    }
+
+    // -----------------------------------------------------------------------
+    // XRC resource handlers that InitAllHandlers() does not register
+    // -----------------------------------------------------------------------
+
+    EXPORT wxRibbonXmlHandler* wxRibbonXmlHandler_Create()
+    {
+        return new wxRibbonXmlHandler();
+    }
+
+    EXPORT void wxRibbonXmlHandler_Delete(wxRibbonXmlHandler* self)
+    {
+        delete self;
+    }
+
+    EXPORT wxAuiXmlHandler* wxAuiXmlHandler_Create()
+    {
+        return new wxAuiXmlHandler();
+    }
+
+    EXPORT void wxAuiXmlHandler_Delete(wxAuiXmlHandler* self)
+    {
+        delete self;
+    }
+
+    EXPORT wxAuiToolBarXmlHandler* wxAuiToolBarXmlHandler_Create()
+    {
+        return new wxAuiToolBarXmlHandler();
+    }
+
+    EXPORT void wxAuiToolBarXmlHandler_Delete(wxAuiToolBarXmlHandler* self)
+    {
+        delete self;
     }
 }

@@ -4,10 +4,12 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [11-30-2026]
 
 #include "lang_fortran.h"
 
 #include "../file_writer.h"
+#include "fortran_areas.h"
 #include "fortran_idiom_map.h"
 #include "fortran_type_map.h"
 #include "lang_common.h"
@@ -28,6 +30,90 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+
+// Free-form Fortran forbids a source line longer than 132 characters. A `use ... only:` list
+// is wrapped well before that so the generated line never depends on how long the imported
+// names happen to be.
+static constexpr std::size_t FORTRAN_USE_LINE_LIMIT = 100;
+
+// Free-form Fortran caps a source line at 132 characters, continuation lines included.
+static constexpr std::size_t FORTRAN_SOURCE_LINE_LIMIT = 132;
+
+// The `wxString_Delete` export as the raw interface module spells it. Every wrapper that
+// converts a Fortran string to a wxString releases the buffer through it.
+static constexpr std::string_view WX_STRING_DELETE_INTERFACE = "wxString_Delete";
+
+// A `TClass(wxString)` return does NOT by itself mean the callee allocated the string. These
+// exports return a `const wxString&` into a member of the receiver, and their headers say so
+// explicitly ("never pass it to wxString_Delete" — include/kwx_debugreport.h and
+// include/kwx_classes.h). Handing one to wxString_Delete frees memory wxWidgets still owns,
+// which corrupts the heap and only surfaces later, typically while a window is being destroyed.
+// Every other TClass(wxString) export is written as `return new wxString(...)`, so it is owned.
+static constexpr std::array<std::string_view, 5> BORROWED_WXSTRING_RETURNS {
+    { "wxVersionInfo_GetName", "wxVersionInfo_GetDescription", "wxVersionInfo_GetCopyright",
+      "wxDebugReport_GetDirectory", "wxDebugReportCompress_GetCompressedFileName" }
+};
+
+[[nodiscard]] static bool IsBorrowedWxStringReturn(const std::string& export_name)
+{
+    for (const std::string_view borrowed: BORROWED_WXSTRING_RETURNS)
+    {
+        if (export_name == borrowed)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// -------------------------------------------------------------------------
+// Area partition of the generated bindings
+// -------------------------------------------------------------------------
+
+// The area partition of one generated binding tree.
+//
+// A Fortran module is the unit of recompilation: touching a module's source invalidates its
+// .mod file and therefore every module that `use`s it. Two monolithic modules (`kwxffi` and
+// `kwx_types`) meant an FFI change recompiled all 830 generated class modules. The emitter
+// now writes one raw-interface module and one type module per area, and each class module
+// imports only the areas it references.
+//
+// `interface_module` maps every raw C interface identifier to the module declaring it, so a
+// wrapper module can emit a precise `only:` list. `class_type_module` maps a class to the
+// type module declaring its wrapper type; that is not always the class's own area, because
+// two areas whose classes extend one another are merged into a single type module — Fortran
+// cannot express a circular `use`.
+struct FortranModulePlan
+{
+    // Class name -> area name (fortran_areas::AREA_*).
+    std::map<std::string, std::string> class_area;
+    // Class name -> the class it extends, after inheritance cycles are broken.
+    std::map<std::string, std::string> class_parent;
+    // Class name -> the type module that declares `<type>_t` and `<type>_from_ptr`.
+    std::map<std::string, std::string> class_type_module;
+    // Type module name -> classes it declares, parents before children.
+    std::map<std::string, std::vector<std::string>> type_module_classes;
+    // Type module name -> (imported type module -> parent classes imported from it).
+    std::map<std::string, std::map<std::string, std::set<std::string>>> type_module_imports;
+    // Type module emission order: every module before a module in this list declares the
+    // types it imports.
+    std::vector<std::string> type_module_order;
+    // Raw interface module name -> classes whose interfaces it declares, in parse order.
+    std::map<std::string, std::vector<std::string>> interface_module_classes;
+    // Module that declares the non-class interfaces (events, keys, constants, free functions).
+    std::string global_interface_module;
+    // Every raw interface module that has at least one declaration.
+    std::set<std::string> interface_modules;
+    // Raw C interface identifier -> the module that declares it.
+    std::map<std::string, std::string> interface_module;
+};
+
+[[nodiscard]] static FortranModulePlan BuildFortranModulePlan(const ParsedFFI& ffi_data);
+
+// Emit one `use <module>, only: <names>` statement, wrapping the import list at
+// FORTRAN_USE_LINE_LIMIT with a trailing continuation ampersand.
+static void EmitFortranUse(std::ostream& output, const std::string& module_name,
+                           const std::set<std::string>& names, std::size_t indent);
 
 // String prefix constants for export name transformation
 static constexpr std::string_view EXP_WX_PREFIX = "exp_wx";
@@ -84,7 +170,8 @@ struct ConstantFortranName
 [[nodiscard]] static std::map<std::string, ConstantFortranName>
     BuildConstantNames(const ParsedFFI& ffi_data)
 {
-    // Case-insensitive names already claimed by events, keys, methods and free functions.
+    // Case-insensitive names already claimed by events, keys, methods and free functions; the
+    // free-function reservation includes the snake_case wrapper identifier that is emitted.
     std::set<std::string> used;
     for (const auto& event: ffi_data.events)
     {
@@ -109,6 +196,12 @@ struct ConstantFortranName
         if (IsValidFunction(func))
         {
             used.insert(ToLower(CFuncName(func)));
+            // The wrapper procedure is emitted from the snake_case spelling (see the
+            // FortranProcedureBaseIdentifier call in BuildFortranWrapperProcedure), so the
+            // constant allocator must reserve that spelling too. Otherwise a new constant whose
+            // name lowercases to the wrapper name (expLOG_Status vs LogStatus) claims the
+            // wrapper's identifier and the long-published procedure is emitted as `log_status_2`.
+            used.insert(ToLower(FortranProcedureBaseIdentifier(ToSnakeCase(CFuncName(func)), 0)));
         }
     }
 
@@ -125,20 +218,46 @@ struct ConstantFortranName
                       });
 
     std::map<std::string, ConstantFortranName> names;
+    // A constant can be declared twice in the parsed surface. Naming must not depend on which
+    // copy is seen: the first declaration wins, exactly as it does for methods and events.
+    std::set<std::string> seen_export_names;
     for (const ConstantDecl* constant: sorted_constants)
     {
-        std::string name = FortranName(constant->export_name);
-        bool renamed = false;
+        if (!seen_export_names.insert(constant->export_name).second)
+        {
+            continue;
+        }
+        const std::string natural_name = FortranName(constant->export_name);
+        // A constant's Fortran identifier is capped at 63 characters like every other
+        // identifier. Without this, a long wxRichTextStyleOrganiserDialog ID spelling (68
+        // characters) makes gfortran lose the enclosing interface block and reject the whole
+        // kwxffi_global module.
+        std::string name = FortranCInterfaceIdentifier(natural_name);
+        bool renamed = name != natural_name;
         if (used.contains(ToLower(name)))
         {
-            const std::string base_name = name + "_FLAG";
+            // The cap above ran before the suffix was appended, so reserve room for the suffix
+            // before truncating again: 63 characters plus "_FLAG" is a fatal gfortran error.
+            const std::string suffix_marker = "_FLAG";
+            std::string base_name = name;
+            if (base_name.size() + suffix_marker.size() > FORTRAN_IDENTIFIER_LIMIT)
+            {
+                base_name.resize(FORTRAN_IDENTIFIER_LIMIT - suffix_marker.size());
+            }
+            base_name += suffix_marker;
             name = base_name;
             renamed = true;
             int suffix = 0;
             while (used.contains(ToLower(name)))
             {
                 ++suffix;
-                name = base_name + std::to_string(suffix);
+                const std::string numeric_suffix = std::to_string(suffix);
+                std::string candidate = base_name;
+                if (candidate.size() + numeric_suffix.size() > FORTRAN_IDENTIFIER_LIMIT)
+                {
+                    candidate.resize(FORTRAN_IDENTIFIER_LIMIT - numeric_suffix.size());
+                }
+                name = candidate + numeric_suffix;
             }
         }
         used.insert(ToLower(name));
@@ -248,7 +367,15 @@ static void EmitFunctionInterface(std::ostream& output, const FunctionDecl& func
 
 void FortranEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& outDir)
 {
-    std::ignore = fs::create_directories(outDir);
+    // The counts describe exactly this run, so a reused emitter cannot report a stale result.
+    ResetDiagnostics();
+    diagnostics_.clear();
+    const DiagnosticSinkScope sink_scope(*this);
+
+    if (!EnsureDirectory(outDir))
+    {
+        return;
+    }
 
     // Sort once; passed to all sub-generators that need ordered output.
     std::vector<EventDecl> sorted_events = ffi_data.events;
@@ -265,35 +392,41 @@ void FortranEmitter::Generate(const ParsedFFI& ffi_data, const fs::path& outDir)
                           return left.key_name < right.key_name;
                       });
 
-    // 1. Raw C interface module (kwxffi_gen.f90)
-    {
-        const fs::path path = outDir / "kwxffi_gen.f90";
-        ConditionalFileWriter output(path);
+    // One partition shared by every sub-generator, so the raw interface a wrapper calls and
+    // the type it names always resolve to the same module.
+    const FortranModulePlan plan = BuildFortranModulePlan(ffi_data);
+    std::set<std::string> generated_files;
 
-        output << "! Code generated by kwxgen. DO NOT EDIT.\n";
-        output << "module kwxffi\n";
-        output << "  use, intrinsic :: iso_c_binding\n";
-        output << "  implicit none\n\n";
-        output << "  interface\n\n";
-
-        GenerateEvents(sorted_events, output);
-        GenerateKeys(sorted_keys, output);
-        GenerateConstants(ffi_data, output);
-        GenerateClasses(ffi_data, output);
-        GenerateFreeFunctions(ffi_data, output);
-
-        output << "  end interface\n\n";
-        output << "end module kwxffi\n";
-    }
+    // 1. Raw C interface modules, one per area, plus the umbrella (kwxffi_gen.f90) that
+    //    re-exports them so hand-written `use kwxffi` code keeps working.
+    GenerateInterfaceModules(ffi_data, plan, sorted_events, sorted_keys, outDir, generated_files,
+                             surface_recorder());
+    GenerateInterfaceUmbrella(plan, outDir, generated_files);
 
     // 2. Idiomatic Fortran wrapper modules
-    GenerateTypeTree(ffi_data, outDir);
-    GenerateStringModule(outDir);
-    GenerateEventsModule(ffi_data, outDir);
-    GenerateClassModules(ffi_data, outDir);
-    GenerateFreeFunctionModule(ffi_data, outDir);
+    GenerateTypeTree(ffi_data, plan, outDir, generated_files);
+    GenerateStringModule(plan, outDir, generated_files, surface_recorder());
+    GenerateEventsModule(ffi_data, plan, outDir, generated_files);
+    GenerateClassModules(ffi_data, plan, outDir, generated_files, diagnostics_, surface_recorder());
+    GenerateFreeFunctionModule(ffi_data, plan, outDir, generated_files, diagnostics_,
+                               surface_recorder());
 
-    std::println(stderr, "Fortran: generated all files in {}", outDir.string());
+    // Every file is registered before the sweep, so a file this run did not write is either
+    // stale (removed) or not generated at all.
+    const std::size_t removed_count =
+        RemoveStaleGeneratedFiles(outDir, generated_files, std::string_view(".f90"));
+    if (removed_count > 0)
+    {
+        std::println(stderr, "  Removed {} stale generated file(s)", removed_count);
+    }
+
+    if (surface_recorder() != nullptr)
+    {
+        RecordSurfaceAppLayer();
+    }
+
+    std::println(stderr, "Fortran: generated {} file(s) in {}", generated_files.size(),
+                 outDir.string());
 }
 
 VerifyResult FortranEmitter::Verify(const ParsedFFI& /* ffi_data */, const fs::path& /* out_dir */)
@@ -308,9 +441,81 @@ VerifyResult FortranEmitter::Verify(const ParsedFFI& /* ffi_data */, const fs::p
 // wrapper types inherit.
 static constexpr std::string_view FORTRAN_ROOT_CLASS = "wxObject";
 
+// The FFI spells a few macro arguments with stray whitespace (TClass( wxArrayString)), so a
+// name used as a type key is trimmed before it reaches the type tree.
+[[nodiscard]] static std::string TrimFortranTypeName(std::string_view name)
+{
+    std::size_t first = 0;
+    while (first < name.size() && std::isspace(static_cast<unsigned char>(name[first])) != 0)
+    {
+        ++first;
+    }
+    std::size_t last = name.size();
+    while (last > first && std::isspace(static_cast<unsigned char>(name[last - 1])) != 0)
+    {
+        --last;
+    }
+    return std::string(name.substr(first, last - first));
+}
+
+// Class names a wrapper procedure declares as `class(<name>_t)` but the parsed model has no
+// ClassInfo for: an internal implementation class whose header is outside the parsed surface
+// (wxReadOnlyDC, wxFileDialogButtonImpl), a class defined by another translation unit
+// (wxRichTextLine), or a plain typedef/enum the FFI spells with TClass(...) (wxCoord,
+// wxDouble). Without its own type a wrapper degrades to type(c_ptr), so every name a signature
+// references is collected here and given a type in the kwx_types tree.
+[[nodiscard]] static std::set<std::string>
+    CollectFortranReferencedClassNames(const ParsedFFI& ffi_data)
+{
+    std::set<std::string> referenced_names;
+
+    const auto collect_from = [&referenced_names](const FunctionDecl& func)
+    {
+        for (const Param& param: func.params)
+        {
+            if (ClassifyFortranParam(param) != FortranParamKind::class_pointer)
+            {
+                continue;
+            }
+            const std::string class_name = TrimFortranTypeName(param.macro_arg);
+            if (!class_name.empty())
+            {
+                referenced_names.insert(class_name);
+            }
+        }
+        // Mirrors the returns_class branch of BuildFortranWrapperProcedure(): a wxString return
+        // becomes a native Fortran string, so it never names a class type.
+        if ((func.return_macro == "TClass" || func.return_macro == "TClassRef") &&
+            !func.return_arg.empty() && TrimFortranTypeName(func.return_arg) != "wxString")
+        {
+            referenced_names.insert(TrimFortranTypeName(func.return_arg));
+        }
+    };
+
+    for (const ClassInfo& class_info: ffi_data.classes)
+    {
+        for (const FunctionDecl& method: class_info.methods)
+        {
+            if (IsValidFunction(method))
+            {
+                collect_from(method);
+            }
+        }
+    }
+    for (const FunctionDecl& free_function: ffi_data.free_functions)
+    {
+        if (IsValidFunction(free_function))
+        {
+            collect_from(free_function);
+        }
+    }
+    return referenced_names;
+}
+
 // Every class the model knows about: parsed classes, every parent named by the hierarchy,
-// and every mixin. A mixin is not itself instantiated by a consumer, but wrapper modules
-// take `class(<mixin>_t)` arguments, so the type must exist.
+// every mixin, and every class a signature references without a ClassInfo entry. A mixin is
+// not itself instantiated by a consumer, but wrapper modules take `class(<mixin>_t)`
+// arguments, so the type must exist.
 [[nodiscard]] static std::set<std::string> CollectFortranClassNames(const ParsedFFI& ffi_data)
 {
     std::set<std::string> class_names;
@@ -334,6 +539,12 @@ static constexpr std::string_view FORTRAN_ROOT_CLASS = "wxObject";
         {
             class_names.insert(mixin_name);
         }
+    }
+    // A class only ever named by a signature still needs a type, or the wrapper that names it
+    // falls back to type(c_ptr) and emits a signature that does not match the model.
+    for (const std::string& referenced_name: CollectFortranReferencedClassNames(ffi_data))
+    {
+        class_names.insert(referenced_name);
     }
     class_names.insert(std::string(FORTRAN_ROOT_CLASS));
     return class_names;
@@ -362,7 +573,7 @@ static void CountFortranClassProcedures(const ClassInfo& class_info, const Parse
             {
                 continue;
             }
-            if (emitted_c_functions.insert(CFuncName(method)).second)
+            if (emitted_c_functions.insert(ToLower(CFuncName(method))).second)
             {
                 ++wrapped_count;
             }
@@ -404,6 +615,34 @@ static void CountFortranClassProcedures(const ClassInfo& class_info, const Parse
 // kwx_types.f90, so the whole type set counts as wrapped. A class contributes method counts
 // only when GenerateClassModules() actually writes a module for it, so the report measures
 // the emitted wrapper surface rather than the type tree.
+std::size_t FortranEmitter::ErrorCount() const
+{
+    // Wrapper diagnostics live in diagnostics_; an I/O failure reported through
+    // ReportDiagnostic() lands in the base counters, so a run must add both.
+    std::size_t error_count = LanguageEmitter::ErrorCount();
+    for (const FortranDiagnostic& diagnostic: diagnostics_)
+    {
+        if (diagnostic.severity == FortranDiagnostic::Severity::error)
+        {
+            ++error_count;
+        }
+    }
+    return error_count;
+}
+
+std::size_t FortranEmitter::WarningCount() const
+{
+    std::size_t warning_count = LanguageEmitter::WarningCount();
+    for (const FortranDiagnostic& diagnostic: diagnostics_)
+    {
+        if (diagnostic.severity == FortranDiagnostic::Severity::warning)
+        {
+            ++warning_count;
+        }
+    }
+    return warning_count;
+}
+
 CoverageInfo FortranEmitter::Coverage(const ParsedFFI& ffi_data) const
 {
     CoverageInfo report;
@@ -412,8 +651,16 @@ CoverageInfo FortranEmitter::Coverage(const ParsedFFI& ffi_data) const
     report.key_count = ffi_data.keys.size();
     report.constant_count = ffi_data.constants.size();
 
-    const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
-    report.wrapped_classes.assign(class_names.begin(), class_names.end());
+    // Count from the same source GenerateClassModules() iterates, so a class the emitter skips
+    // can never be reported as wrapped.
+    const std::unordered_set<std::string> wrapped_names = CollectWrappedClasses(ffi_data);
+    for (const std::string& class_name: CollectFortranClassNames(ffi_data))
+    {
+        if (wrapped_names.contains(class_name))
+        {
+            report.wrapped_classes.push_back(class_name);
+        }
+    }
 
     // Mirror GenerateClassModules(): a class gets a module only when it owns at least one
     // valid method and its module name does not collide with an earlier class.
@@ -463,7 +710,8 @@ CoverageInfo FortranEmitter::Coverage(const ParsedFFI& ffi_data) const
 // Events
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output)
+void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::ostream& output,
+                                    SurfaceRecorder* recorder, const std::string& file)
 {
     output << "    ! Events\n\n";
 
@@ -474,6 +722,20 @@ void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::o
         output << "        bind(C, name='" << event.export_name << "')\n";
         output << "      import :: c_int\n";
         output << "    end function\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = fname;
+            item.usage = fname + "()";
+            item.form = "function";
+            item.type = "integer(c_int)";
+            item.anchor = "integer(c_int) function " + fname + "(";
+            recorder->AddEvent(std::move(item));
+        }
+    }
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("events", file);
     }
 
     std::println(stderr, "  Events:           {:L}", events.size());
@@ -483,7 +745,8 @@ void FortranEmitter::GenerateEvents(const std::vector<EventDecl>& events, std::o
 // Keys
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output)
+void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream& output,
+                                  SurfaceRecorder* recorder, const std::string& file)
 {
     output << "    ! Keys\n\n";
 
@@ -494,6 +757,20 @@ void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream
         output << "        bind(C, name='" << key_decl.export_name << "')\n";
         output << "      import :: c_int\n";
         output << "    end function\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = fname;
+            item.usage = fname + "()";
+            item.form = "function";
+            item.type = "integer(c_int)";
+            item.anchor = "integer(c_int) function " + fname + "(";
+            recorder->AddKey(std::move(item));
+        }
+    }
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("keys", file);
     }
 
     std::println(stderr, "  Keys:             {:L}", keys.size());
@@ -503,9 +780,14 @@ void FortranEmitter::GenerateKeys(const std::vector<KeyDecl>& keys, std::ostream
 // Constants
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output)
+void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& output,
+                                       SurfaceRecorder* recorder, const std::string& file)
 {
     output << "    ! Constants\n\n";
+    if (recorder != nullptr)
+    {
+        recorder->SetGroupFile("constants", file);
+    }
 
     const std::map<std::string, ConstantFortranName> constant_names = BuildConstantNames(ffi_data);
 
@@ -516,8 +798,15 @@ void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& 
                           return left.export_name < right.export_name;
                       });
 
+    std::set<std::string> emitted_constant_exports;
     for (const auto& constant: sorted_constants)
     {
+        // BuildConstantNames() maps a duplicate export name to the first declaration's
+        // identifier, so emitting the second copy would declare the same interface twice.
+        if (!emitted_constant_exports.insert(constant.export_name).second)
+        {
+            continue;
+        }
         if (constant.return_type == "wxString*")
         {
             // The C accessor allocates a wxString the caller owns. Its idiomatic form is a
@@ -556,6 +845,22 @@ void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& 
         output << "        bind(C, name='" << constant.export_name << "')\n";
         output << "      import :: " << importSym << "\n";
         output << "    end function\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = fortran_name.name;
+            item.usage = fortran_name.name + "()";
+            item.form = "function";
+            item.type = fType;
+            const std::unordered_map<std::string, long long>::const_iterator value_iter =
+                ffi_data.constant_values.find(constant.constant_name);
+            if (!fType.starts_with("type(") && value_iter != ffi_data.constant_values.end())
+            {
+                item.value = value_iter->second;
+            }
+            item.anchor = fType + " function " + fortran_name.name + "(";
+            recorder->AddConstant(std::move(item));
+        }
     }
 
     std::println(stderr, "  Constants:        {:L}", sorted_constants.size());
@@ -565,46 +870,55 @@ void FortranEmitter::GenerateConstants(const ParsedFFI& ffi_data, std::ostream& 
 // Classes
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateClasses(const ParsedFFI& ffi_data, std::ostream& output)
+// Write the raw interfaces of one class into its area module. Returns the number of
+// interfaces written; a class whose declarations are all invalid still contributes its
+// heading comment, exactly as the previous single-module output did.
+std::size_t FortranEmitter::GenerateClassInterfaces(const ClassInfo& class_info,
+                                                    std::ostream& output,
+                                                    std::set<std::string>& emitted_interfaces)
 {
-    size_t methodCount = 0;
-    size_t skippedCount = 0;
-
-    for (const auto& class_decl: ffi_data.classes)
+    if (class_info.methods.empty())
     {
-        if (class_decl.methods.empty())
+        return 0;
+    }
+
+    output << "    ! " << class_info.name << "\n\n";
+
+    std::size_t method_count = 0;
+    for (const auto& func: class_info.methods)
+    {
+        if (!IsValidFunction(func))
         {
             continue;
         }
-
-        output << "    ! " << class_decl.name << "\n\n";
-
-        for (const auto& func: class_decl.methods)
+        // Fortran is case-insensitive, so two C exports that differ only in case
+        // (`wxVariant_Unshare` vs `wxVariant_UnShare`) cannot both be declared. Keep the
+        // first; the other stays available in the case-sensitive bindings.
+        const std::string identifier = ToLower(FortranCInterfaceIdentifier(CFuncName(func)));
+        if (!emitted_interfaces.insert(identifier).second)
         {
-            if (!IsValidFunction(func))
-            {
-                ++skippedCount;
-                continue;
-            }
-            EmitFunctionInterface(output, func);
-            output << "\n";
-            ++methodCount;
+            std::println(stderr,
+                         "Fortran: {}::{} shares a case-insensitive identifier with an "
+                         "earlier declaration and is not emitted",
+                         class_info.name, func.method_name);
+            continue;
         }
+        EmitFunctionInterface(output, func);
+        output << "\n";
+        ++method_count;
     }
-
-    std::print(stderr, "  Class methods:    {:L}", methodCount);
-    if (skippedCount > 0)
-    {
-        std::print(stderr, " ({:L} skipped)", skippedCount);
-    }
-    std::println(stderr, "");
+    return method_count;
 }
 
 // -------------------------------------------------------------------------
 // Free Functions
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output)
+// Write the free-function interfaces, skipping any identifier already emitted into the same
+// module. Fortran is case-insensitive, so two exports that differ only in case cannot both be
+// declared; the first one wins.
+static void EmitFreeFunctionInterfaces(const ParsedFFI& ffi_data, std::ostream& output,
+                                       std::set<std::string>& emitted_interfaces)
 {
     if (ffi_data.free_functions.empty())
     {
@@ -613,10 +927,15 @@ void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostre
 
     output << "    ! Free functions\n\n";
 
-    size_t count = 0;
-    for (const auto& func: ffi_data.free_functions)
+    std::size_t count = 0;
+    for (const FunctionDecl& func: ffi_data.free_functions)
     {
         if (!IsValidFunction(func))
+        {
+            continue;
+        }
+        const std::string interface_name = ToLower(FortranCInterfaceIdentifier(CFuncName(func)));
+        if (!emitted_interfaces.insert(interface_name).second)
         {
             continue;
         }
@@ -626,6 +945,131 @@ void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostre
     }
 
     std::println(stderr, "  Free functions:   {:L}", count);
+}
+
+void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostream& output)
+{
+    std::set<std::string> emitted_interfaces;
+    EmitFreeFunctionInterfaces(ffi_data, output, emitted_interfaces);
+}
+
+// -------------------------------------------------------------------------
+// kwxffi_<area>.f90 — raw C interface modules
+// -------------------------------------------------------------------------
+
+// Write one interface module per area. Fortran modules are the unit of recompilation, so an
+// area module only ever changes when one of its own declarations changes: editing a grid
+// method no longer invalidates the 800-odd modules that never mention grid.
+void FortranEmitter::GenerateInterfaceModules(
+    const ParsedFFI& ffi_data, const FortranModulePlan& plan, const std::vector<EventDecl>& events,
+    const std::vector<KeyDecl>& keys, const fs::path& outDir,
+    std::set<std::string>& generated_files, SurfaceRecorder* recorder)
+{
+    std::size_t class_method_count = 0;
+    for (const std::string& module_name: plan.interface_modules)
+    {
+        ConditionalFileWriter output(outDir / (module_name + ".f90"));
+        std::set<std::string> emitted_interfaces;
+
+        output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+        output << "module " << module_name << "\n";
+        output << "  use, intrinsic :: iso_c_binding\n";
+        output << "  implicit none\n\n";
+        output << "  interface\n\n";
+
+        // The global module owns everything that is not a class member. Keeping events,
+        // keys, constants and free functions out of `core` means a new constant cannot
+        // invalidate the core classes.
+        const bool record_module =
+            recorder != nullptr && module_name == plan.global_interface_module;
+        if (record_module)
+        {
+            recorder->BeginFile(module_name + ".f90");
+        }
+        if (module_name == plan.global_interface_module)
+        {
+            // Fortran is case-insensitive and the same C symbol can be declared twice, so
+            // events, keys, free functions and this module's class interfaces share one
+            // lowercased identifier set. The first declaration wins; the other stays available
+            // in the case-sensitive bindings.
+            std::vector<EventDecl> unique_events;
+            unique_events.reserve(events.size());
+            for (const EventDecl& event: events)
+            {
+                if (emitted_interfaces.insert(ToLower(FortranName(event.export_name))).second)
+                {
+                    unique_events.push_back(event);
+                }
+            }
+            std::vector<KeyDecl> unique_keys;
+            unique_keys.reserve(keys.size());
+            for (const KeyDecl& key_decl: keys)
+            {
+                if (emitted_interfaces.insert(ToLower(FortranName(key_decl.export_name))).second)
+                {
+                    unique_keys.push_back(key_decl);
+                }
+            }
+            GenerateEvents(unique_events, output, recorder, module_name + ".f90");
+            GenerateKeys(unique_keys, output, recorder, module_name + ".f90");
+            GenerateConstants(ffi_data, output, recorder, module_name + ".f90");
+            EmitFreeFunctionInterfaces(ffi_data, output, emitted_interfaces);
+        }
+
+        const std::map<std::string, std::vector<std::string>>::const_iterator class_iter =
+            plan.interface_module_classes.find(module_name);
+        if (class_iter != plan.interface_module_classes.end())
+        {
+            for (const std::string& class_name: class_iter->second)
+            {
+                for (const ClassInfo& class_info: ffi_data.classes)
+                {
+                    if (class_info.name == class_name)
+                    {
+                        class_method_count +=
+                            GenerateClassInterfaces(class_info, output, emitted_interfaces);
+                        break;
+                    }
+                }
+            }
+        }
+
+        output << "  end interface\n\n";
+        output << "end module " << module_name << "\n";
+        if (record_module)
+        {
+            recorder->EndFile(output.str());
+        }
+        generated_files.insert(module_name + ".f90");
+    }
+
+    std::println(stderr, "  Class methods:    {:L}", class_method_count);
+    std::println(stderr, "  Interface modules: {:L}", plan.interface_modules.size());
+}
+
+// kwxffi_gen.f90 re-exports every area module under the historical module name, so existing
+// consumer code keeps compiling unchanged. New consumer code should `use` the area module it
+// needs instead: going through this umbrella re-couples the whole tree to every change.
+void FortranEmitter::GenerateInterfaceUmbrella(const FortranModulePlan& plan,
+                                               const fs::path& outDir,
+                                               std::set<std::string>& generated_files)
+{
+    ConditionalFileWriter output(outDir / "kwxffi_gen.f90");
+
+    output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+    output
+        << "! Umbrella module. Prefer importing `kwxffi_<area>` directly with an `only:` list.\n";
+    output << "! This module depends on every area module, so any raw interface change invalidates "
+              "it.\n";
+    output << "module kwxffi\n";
+    output << "  use, intrinsic :: iso_c_binding\n";
+    for (const std::string& module_name: plan.interface_modules)
+    {
+        output << "  use " << module_name << "\n";
+    }
+    output << "  implicit none\n";
+    output << "end module kwxffi\n";
+    generated_files.insert("kwxffi_gen.f90");
 }
 
 // -------------------------------------------------------------------------
@@ -776,39 +1220,84 @@ static void BreakFortranParentCycles(std::map<std::string, std::string>& parents
     }
 }
 
-// Emit the module function that wraps a raw C pointer in the matching derived type.
-// `owned` is optional so a borrowed handle — the common case for getters — never deletes
-// an object the C++ side still owns.
-static void EmitFromPtr(std::ostream& output, const std::string& type_name)
+// Emit one `use <module>, only: <names>` statement. The import list is wrapped with a
+// continuation ampersand so a module that references many types still produces a legal
+// free-form source line.
+static void EmitFortranUse(std::ostream& output, const std::string& module_name,
+                           const std::set<std::string>& names, std::size_t indent)
 {
-    output << "    function " << type_name << "_from_ptr(ptr, owned) result(obj)\n";
-    output << "        type(c_ptr), intent(in), value :: ptr\n";
-    output << "        logical, intent(in), optional :: owned\n";
-    output << "        type(" << type_name << "_t) :: obj\n";
-    output << "        obj%ptr = ptr\n";
-    output << "        if (present(owned)) obj%owned = owned\n";
-    output << "    end function " << type_name << "_from_ptr\n\n";
+    if (names.empty())
+    {
+        return;
+    }
+
+    std::string line(indent, ' ');
+    line += "use ";
+    line += module_name;
+    line += ", only: ";
+
+    std::size_t remaining = names.size();
+    for (const std::string& name: names)
+    {
+        const std::string piece = name + (remaining > 1 ? ", " : "");
+        if (line.size() + piece.size() > FORTRAN_USE_LINE_LIMIT)
+        {
+            line += " &";
+            output << line << "\n";
+            line.assign(indent + 4, ' ');
+        }
+        line += piece;
+        --remaining;
+    }
+    output << line << "\n";
 }
 
-void FortranEmitter::GenerateTypeTree(const ParsedFFI& ffi_data, const fs::path& outDir)
+// Write one statement, breaking an over-long argument list at ", " boundaries with a trailing
+// continuation ampersand and the continuation indented to `indent`. Text that already fits on a
+// single line is emitted unchanged, so short statements stay byte-identical.
+[[nodiscard]] static std::string WrapFortranContinuation(const std::string& prefix,
+                                                         const std::string& body,
+                                                         const std::string& suffix,
+                                                         std::size_t indent)
 {
-    ConditionalFileWriter output(outDir / "kwx_types.f90");
+    std::string wrapped = prefix + body + suffix;
+    if (wrapped.size() <= FORTRAN_SOURCE_LINE_LIMIT)
+    {
+        return wrapped;
+    }
 
-    output << "! Code generated by kwxgen. DO NOT EDIT.\n";
-    output << "module kwx_types\n";
-    output << "    use, intrinsic :: iso_c_binding\n";
-    output << "    implicit none\n";
-    output << "    private\n\n";
+    wrapped.clear();
+    std::string line = prefix;
+    std::size_t piece_start = 0;
+    while (piece_start <= body.size())
+    {
+        const std::size_t separator = body.find(", ", piece_start);
+        const std::size_t piece_end =
+            (separator == std::string::npos) ? body.size() : (separator + 2);
+        const std::string piece = body.substr(piece_start, piece_end - piece_start);
+        if (line.size() + piece.size() > FORTRAN_SOURCE_LINE_LIMIT && line.size() > indent)
+        {
+            wrapped += line;
+            wrapped += " &\n";
+            line.assign(indent, ' ');
+        }
+        line += piece;
+        if (separator == std::string::npos)
+        {
+            break;
+        }
+        piece_start = piece_end;
+    }
+    wrapped += line;
+    wrapped += suffix;
+    return wrapped;
+}
 
-    // Every class the model knows about: parsed classes, every parent named by the hierarchy,
-    // and every mixin. A mixin is not itself instantiated by a consumer, but wrapper modules
-    // take `class(<mixin>_t)` arguments, so the type must exist.
-    const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
-
-    const std::map<std::string, std::string> identifiers = BuildFortranTypeIdentifiers(class_names);
-
-    // Resolve the type each class extends. An empty, self-referential, or unknown parent
-    // extends the root type, which keeps a malformed hierarchy from producing invalid Fortran.
+// Resolve the type each class extends. An empty, self-referential, or unknown parent extends
+// the root type, which keeps a malformed hierarchy from producing invalid Fortran.
+[[nodiscard]] static std::map<std::string, std::string>
+    BuildFortranParentMap(const ParsedFFI& ffi_data, const std::set<std::string>& class_names)
+{
     std::map<std::string, std::string> parents;
     for (const std::string& class_name: class_names)
     {
@@ -829,75 +1318,550 @@ void FortranEmitter::GenerateTypeTree(const ParsedFFI& ffi_data, const fs::path&
         }
         parents.insert_or_assign(class_name, parent_name);
     }
+    return parents;
+}
 
-    BreakFortranParentCycles(parents, FORTRAN_ROOT_CLASS);
+// Build the area partition shared by every generated file. See FortranModulePlan for why the
+// partition exists and fortran_areas.h for the classification itself.
+[[nodiscard]] static FortranModulePlan BuildFortranModulePlan(const ParsedFFI& ffi_data)
+{
+    FortranModulePlan plan;
+    const std::string root_class(FORTRAN_ROOT_CLASS);
+    const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
+
+    plan.class_parent = BuildFortranParentMap(ffi_data, class_names);
+    BreakFortranParentCycles(plan.class_parent, FORTRAN_ROOT_CLASS);
+
+    for (const std::string& class_name: class_names)
+    {
+        plan.class_area.insert_or_assign(
+            class_name, std::string(fortran_areas::FortranAreaForClass(class_name)));
+    }
+
+    // ---- Type modules -------------------------------------------------------
+    std::set<std::string> areas;
+    for (const std::pair<const std::string, std::string>& entry: plan.class_area)
+    {
+        if (entry.first != root_class)
+        {
+            areas.insert(entry.second);
+        }
+    }
+
+    const std::vector<std::string> area_list(areas.begin(), areas.end());
+    const std::size_t area_count = area_list.size();
+    std::map<std::string, std::size_t> area_index;
+    for (std::size_t index = 0; index < area_count; ++index)
+    {
+        area_index.emplace(area_list[index], index);
+    }
+
+    std::vector<std::vector<bool>> reachable(area_count, std::vector<bool>(area_count, false));
+    for (const std::pair<const std::string, std::string>& entry: plan.class_parent)
+    {
+        const std::string& from_area = plan.class_area.at(entry.first);
+        const std::string& to_area = plan.class_area.at(entry.second);
+        if (from_area != to_area)
+        {
+            reachable[area_index.at(from_area)][area_index.at(to_area)] = true;
+        }
+    }
+
+    // Transitive closure. Two areas whose classes extend one another would need each other's
+    // module file, which Fortran cannot express, so they are emitted as one module.
+    for (std::size_t pivot = 0; pivot < area_count; ++pivot)
+    {
+        for (std::size_t from = 0; from < area_count; ++from)
+        {
+            if (!reachable[from][pivot])
+            {
+                continue;
+            }
+            for (std::size_t to = 0; to < area_count; ++to)
+            {
+                if (reachable[pivot][to])
+                {
+                    reachable[from][to] = true;
+                }
+            }
+        }
+    }
+
+    std::map<std::string, std::string> area_component;
+    std::map<std::string, std::size_t> component_members;
+    for (std::size_t index = 0; index < area_count; ++index)
+    {
+        // The component is named after its lexicographically first area, which is stable
+        // across runs and orders the emitted files predictably.
+        std::string representative = area_list[index];
+        for (std::size_t other = 0; other < area_count; ++other)
+        {
+            if (reachable[index][other] && reachable[other][index])
+            {
+                representative = std::min(representative, area_list[other]);
+            }
+        }
+        area_component.emplace(area_list[index], representative);
+        ++component_members[representative];
+    }
+
+    for (const std::pair<const std::string, std::size_t>& entry: component_members)
+    {
+        if (entry.second > 1)
+        {
+            std::println(stderr,
+                         "Fortran type tree: {} areas merged into {} because their classes "
+                         "extend one another",
+                         entry.second, fortran_areas::FortranAreaTypeModule(entry.first));
+        }
+    }
+
+    // Component dependency graph, then a deterministic topological order.
+    std::map<std::string, std::set<std::string>> component_dependencies;
+    for (std::size_t from = 0; from < area_count; ++from)
+    {
+        for (std::size_t to = 0; to < area_count; ++to)
+        {
+            if (!reachable[from][to])
+            {
+                continue;
+            }
+            const std::string& from_component = area_component.at(area_list[from]);
+            const std::string& to_component = area_component.at(area_list[to]);
+            if (from_component != to_component)
+            {
+                component_dependencies[from_component].insert(to_component);
+            }
+        }
+    }
+
+    std::set<std::string> pending_components;
+    for (const std::pair<const std::string, std::size_t>& entry: component_members)
+    {
+        pending_components.insert(entry.first);
+    }
+
+    std::vector<std::string> component_order;
+    component_order.reserve(pending_components.size());
+    while (!pending_components.empty())
+    {
+        bool emitted = false;
+        for (const std::string& candidate: pending_components)
+        {
+            bool ready = true;
+            const std::map<std::string, std::set<std::string>>::const_iterator dependency_iter =
+                component_dependencies.find(candidate);
+            if (dependency_iter != component_dependencies.end())
+            {
+                for (const std::string& dependency: dependency_iter->second)
+                {
+                    if (pending_components.contains(dependency))
+                    {
+                        ready = false;
+                        break;
+                    }
+                }
+            }
+            if (!ready)
+            {
+                continue;
+            }
+            component_order.push_back(candidate);
+            pending_components.erase(candidate);
+            emitted = true;
+            break;
+        }
+        if (!emitted)
+        {
+            // The closure above should have merged every cycle; keep the output complete
+            // rather than dropping areas if one survived anyway.
+            for (const std::string& leftover: pending_components)
+            {
+                component_order.push_back(leftover);
+            }
+            break;
+        }
+    }
+
+    // The root type lives in its own module so that every other type module imports one
+    // small, stable file.
+    plan.class_type_module.insert_or_assign(root_class,
+                                            std::string(fortran_areas::TYPE_BASE_MODULE));
+    for (const std::pair<const std::string, std::string>& entry: plan.class_area)
+    {
+        if (entry.first == root_class)
+        {
+            continue;
+        }
+        plan.class_type_module.insert_or_assign(
+            entry.first, fortran_areas::FortranAreaTypeModule(area_component.at(entry.second)));
+    }
+
+    // Classes within a module keep the global parent-before-child order.
     const std::vector<std::string> ordered_classes =
-        TopologicalClassOrder(parents, class_names, FORTRAN_ROOT_CLASS);
+        TopologicalClassOrder(plan.class_parent, class_names, FORTRAN_ROOT_CLASS);
+    for (const std::string& class_name: ordered_classes)
+    {
+        plan.type_module_classes[plan.class_type_module.at(class_name)].push_back(class_name);
+    }
 
-    // The root type owns the handle fields; every other type inherits them.
+    for (const std::string& class_name: ordered_classes)
+    {
+        const std::string& module_name = plan.class_type_module.at(class_name);
+        const std::string& parent_name = plan.class_parent.at(class_name);
+        const std::string& parent_module = plan.class_type_module.at(parent_name);
+        if (parent_module != module_name)
+        {
+            plan.type_module_imports[module_name][parent_module].insert(parent_name);
+        }
+    }
+
+    for (const std::string& component: component_order)
+    {
+        const std::string module_name = fortran_areas::FortranAreaTypeModule(component);
+        if (plan.type_module_classes.contains(module_name))
+        {
+            plan.type_module_order.push_back(module_name);
+        }
+    }
+
+    // ---- Raw interface modules ---------------------------------------------
+    plan.global_interface_module =
+        fortran_areas::FortranAreaInterfaceModule(fortran_areas::AREA_GLOBAL);
+    plan.interface_modules.insert(plan.global_interface_module);
+
+    for (const EventDecl& event: ffi_data.events)
+    {
+        plan.interface_module.insert_or_assign(FortranName(event.export_name),
+                                               plan.global_interface_module);
+    }
+    for (const KeyDecl& key_decl: ffi_data.keys)
+    {
+        plan.interface_module.insert_or_assign(FortranName(key_decl.export_name),
+                                               plan.global_interface_module);
+    }
+
+    const std::map<std::string, ConstantFortranName> constant_names = BuildConstantNames(ffi_data);
+    for (const ConstantDecl& constant: ffi_data.constants)
+    {
+        const std::map<std::string, ConstantFortranName>::const_iterator name_iter =
+            constant_names.find(constant.export_name);
+        if (name_iter == constant_names.end())
+        {
+            continue;
+        }
+        // A wxString*-valued constant keeps its C export spelling in the raw module; every
+        // other constant is declared under the identifier BuildConstantNames assigned.
+        const std::string identifier = (constant.return_type == "wxString*") ?
+                                           FortranCInterfaceIdentifier(constant.export_name) :
+                                           name_iter->second.name;
+        plan.interface_module.insert_or_assign(identifier, plan.global_interface_module);
+    }
+
+    for (const FunctionDecl& func: ffi_data.free_functions)
+    {
+        if (IsValidFunction(func))
+        {
+            plan.interface_module.insert_or_assign(FortranCInterfaceIdentifier(CFuncName(func)),
+                                                   plan.global_interface_module);
+        }
+    }
+
+    for (const ClassInfo& class_info: ffi_data.classes)
+    {
+        if (class_info.methods.empty())
+        {
+            continue;
+        }
+        const std::map<std::string, std::string>::const_iterator area_iter =
+            plan.class_area.find(class_info.name);
+        if (area_iter == plan.class_area.end())
+        {
+            continue;
+        }
+        const std::string module_name =
+            fortran_areas::FortranAreaInterfaceModule(area_iter->second);
+        plan.interface_modules.insert(module_name);
+        plan.interface_module_classes[module_name].push_back(class_info.name);
+        for (const FunctionDecl& method: class_info.methods)
+        {
+            if (IsValidFunction(method))
+            {
+                plan.interface_module.insert_or_assign(
+                    FortranCInterfaceIdentifier(CFuncName(method)), module_name);
+            }
+        }
+    }
+
+    return plan;
+}
+
+// The `use` statements one wrapper module needs: the type modules declaring every wrapper
+// type it names, and the raw interface modules declaring every C function it calls. Each
+// import carries an `only:` list, so a change elsewhere in an area module still costs a
+// recompile but never an ambiguous name.
+[[nodiscard]] static std::string BuildFortranModuleImports(
+    const FortranModulePlan& plan, const std::map<std::string, std::string>& type_names,
+    const std::set<std::string>& used_types, const std::set<std::string>& used_interfaces)
+{
+    std::map<std::string, std::set<std::string>> imports;
+
+    for (const std::string& class_name: used_types)
+    {
+        const std::map<std::string, std::string>::const_iterator module_iter =
+            plan.class_type_module.find(class_name);
+        const std::map<std::string, std::string>::const_iterator name_iter =
+            type_names.find(class_name);
+        if (module_iter == plan.class_type_module.end() || name_iter == type_names.end())
+        {
+            continue;
+        }
+        imports[module_iter->second].insert(name_iter->second + "_t");
+        imports[module_iter->second].insert(name_iter->second + "_from_ptr");
+    }
+
+    for (const std::string& interface_name: used_interfaces)
+    {
+        const std::map<std::string, std::string>::const_iterator module_iter =
+            plan.interface_module.find(interface_name);
+        if (module_iter == plan.interface_module.end())
+        {
+            // Leave an interface the model does not declare out of the import list: the
+            // generated call then fails to compile, which is the same signal the previous
+            // single-module output gave.
+            continue;
+        }
+        imports[module_iter->second].insert(interface_name);
+    }
+
+    std::ostringstream text;
+    for (const std::pair<const std::string, std::set<std::string>>& entry: imports)
+    {
+        EmitFortranUse(text, entry.first, entry.second, 4);
+    }
+    return text.str();
+}
+
+// Emit the module function that wraps a raw C pointer in the matching derived type.
+// `owned` is optional so a borrowed handle — the common case for getters — never deletes
+// an object the C++ side still owns.
+static void EmitFromPtr(std::ostream& output, const std::string& type_name)
+{
+    output << "    function " << type_name << "_from_ptr(ptr, owned) result(obj)\n";
+    output << "        type(c_ptr), intent(in), value :: ptr\n";
+    output << "        logical, intent(in), optional :: owned\n";
+    output << "        type(" << type_name << "_t) :: obj\n";
+    output << "        obj%ptr = ptr\n";
+    output << "        if (present(owned)) obj%owned = owned\n";
+    output << "    end function " << type_name << "_from_ptr\n\n";
+}
+
+void FortranEmitter::GenerateTypeTree(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                      const fs::path& outDir,
+                                      std::set<std::string>& generated_files)
+{
+    // Every class the model knows about: parsed classes, every parent named by the hierarchy,
+    // and every mixin. A mixin is not itself instantiated by a consumer, but wrapper modules
+    // take `class(<mixin>_t)` arguments, so the type must exist.
+    const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
+    const std::map<std::string, std::string> identifiers = BuildFortranTypeIdentifiers(class_names);
     const std::string root_type = identifiers.at(std::string(FORTRAN_ROOT_CLASS));
-    output << "    type, public :: " << root_type << "_t\n";
-    output << "        type(c_ptr) :: ptr = c_null_ptr\n";
-    output << "        logical :: owned = .false.\n";
-    output << "    contains\n";
-    output << "        procedure :: is_valid => " << root_type << "_is_valid\n";
-    output << "    end type " << root_type << "_t\n\n";
 
-    for (const std::string& class_name: ordered_classes)
+    // 1. The base module: the root type and the two handle fields every other type inherits.
+    //    It is emitted separately from the areas because every type module imports it, so it
+    //    must stay as small and as stable as possible.
     {
-        const std::string& type_name = identifiers.at(class_name);
-        const std::string& parent_type = identifiers.at(parents.at(class_name));
-        output << "    type, extends(" << parent_type << "_t), public :: " << type_name << "_t\n";
-        output << "    end type " << type_name << "_t\n\n";
+        ConditionalFileWriter output(outDir / "kwx_types_base.f90");
+
+        output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+        output << "module kwx_types_base\n";
+        output << "    use, intrinsic :: iso_c_binding\n";
+        output << "    implicit none\n";
+        output << "    private\n\n";
+
+        output << "    type, public :: " << root_type << "_t\n";
+        output << "        type(c_ptr) :: ptr = c_null_ptr\n";
+        output << "        logical :: owned = .false.\n";
+        output << "    contains\n";
+        output << "        procedure :: is_valid => " << root_type << "_is_valid\n";
+        output << "    end type " << root_type << "_t\n\n";
+
+        // A wrapper module in another file calls the handle builder, so it cannot be a
+        // private module procedure.
+        output << "    public :: " << root_type << "_from_ptr\n\n";
+        output << "contains\n\n";
+
+        output << "    pure logical function " << root_type << "_is_valid(self) result(valid)\n";
+        output << "        class(" << root_type << "_t), intent(in) :: self\n";
+        output << "        valid = c_associated(self%ptr)\n";
+        output << "    end function " << root_type << "_is_valid\n\n";
+
+        EmitFromPtr(output, root_type);
+        output << "end module kwx_types_base\n";
+        generated_files.insert("kwx_types_base.f90");
     }
 
-    // The type tree declares every handle builder public: a wrapper module in another file
-    // calls `<class>_from_ptr` and would otherwise only see a private module procedure.
-    for (const std::string& class_name: ordered_classes)
+    // 2. One module per area. A merged area group extends the types of the module it imports,
+    //    so each module only pulls in the parent types it really names.
+    std::size_t type_count = 1;
+    for (const std::string& module_name: plan.type_module_order)
     {
-        output << "    public :: " << identifiers.at(class_name) << "_from_ptr\n";
+        ConditionalFileWriter output(outDir / (module_name + ".f90"));
+
+        output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+        output << "module " << module_name << "\n";
+        output << "    use, intrinsic :: iso_c_binding\n";
+
+        const std::map<std::string, std::map<std::string, std::set<std::string>>>::const_iterator
+            import_iter = plan.type_module_imports.find(module_name);
+        if (import_iter != plan.type_module_imports.end())
+        {
+            for (const std::pair<const std::string, std::set<std::string>>& import_entry:
+                 import_iter->second)
+            {
+                std::set<std::string> parent_types;
+                for (const std::string& parent_name: import_entry.second)
+                {
+                    parent_types.insert(identifiers.at(parent_name) + "_t");
+                }
+                EmitFortranUse(output, import_entry.first, parent_types, 4);
+            }
+        }
+
+        output << "    implicit none\n";
+        output << "    private\n\n";
+
+        const std::map<std::string, std::vector<std::string>>::const_iterator class_iter =
+            plan.type_module_classes.find(module_name);
+        if (class_iter != plan.type_module_classes.end())
+        {
+            for (const std::string& class_name: class_iter->second)
+            {
+                const std::string& type_name = identifiers.at(class_name);
+                const std::string& parent_type = identifiers.at(plan.class_parent.at(class_name));
+                output << "    type, extends(" << parent_type << "_t), public :: " << type_name
+                       << "_t\n";
+                output << "    end type " << type_name << "_t\n\n";
+            }
+
+            // The handle builders are public: a wrapper module in another file calls them.
+            for (const std::string& class_name: class_iter->second)
+            {
+                output << "    public :: " << identifiers.at(class_name) << "_from_ptr\n";
+            }
+            output << "\ncontains\n\n";
+
+            for (const std::string& class_name: class_iter->second)
+            {
+                EmitFromPtr(output, identifiers.at(class_name));
+            }
+            type_count += class_iter->second.size();
+        }
+        else
+        {
+            output << "contains\n\n";
+        }
+
+        output << "end module " << module_name << "\n";
+        generated_files.insert(module_name + ".f90");
     }
-    output << "    public :: " << root_type << "_from_ptr\n";
-    output << "\n";
 
-    output << "contains\n\n";
-
-    output << "    pure logical function " << root_type << "_is_valid(self) result(valid)\n";
-    output << "        class(" << root_type << "_t), intent(in) :: self\n";
-    output << "        valid = c_associated(self%ptr)\n";
-    output << "    end function " << root_type << "_is_valid\n\n";
-
-    // One borrowed-or-owned handle builder per class. `owned` defaults to false, so a handle
-    // returned by a getter never frees an object the C++ side still owns.
-    EmitFromPtr(output, root_type);
-    for (const std::string& class_name: ordered_classes)
+    // 3. The umbrella module keeps `use kwx_types` working for existing consumer code. It
+    //    depends on every area module, so new code should import the area module it needs.
     {
-        EmitFromPtr(output, identifiers.at(class_name));
+        ConditionalFileWriter output(outDir / "kwx_types.f90");
+
+        output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+        output
+            << "! Umbrella module. Prefer importing `kwx_types_<area>` directly with an `only:`\n";
+        output << "! list. This module depends on every type module, so any type change "
+                  "invalidates it.\n";
+        output << "module kwx_types\n";
+        output << "    use, intrinsic :: iso_c_binding\n";
+        output << "    use " << fortran_areas::TYPE_BASE_MODULE << "\n";
+        for (const std::string& module_name: plan.type_module_order)
+        {
+            output << "    use " << module_name << "\n";
+        }
+        output << "    implicit none\n";
+        output << "end module kwx_types\n";
+        generated_files.insert("kwx_types.f90");
     }
 
-    output << "end module kwx_types\n";
-    std::println(stderr, "  Generated kwx_types.f90 ({} types)", ordered_classes.size() + 1);
+    std::println(stderr, "  Generated {} type module(s) ({} types), plus kwx_types.f90",
+                 plan.type_module_order.size() + 1, type_count);
 }
 
 // -------------------------------------------------------------------------
 // wx_string.f90 — String conversion utilities
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateStringModule(const fs::path& outDir)
-{
-    ConditionalFileWriter output(outDir / "wx_string.f90");
+// The two declaration prefixes a Fortran module procedure uses.  Four leading spaces: the
+// interface declarations in the same file are indented one level deeper (8 spaces), so a raw C
+// binding is never mistaken for a module procedure.
+static constexpr std::array<std::string_view, 2> kFortranLayerPrefixes = { "    subroutine ",
+                                                                           "    function " };
 
-    // wxString_Delete is NOT declared here. The raw `kwxffi` module already provides it
-    // (generated from include/kwx_classes.h), and every wrapper module does `use kwxffi`.
-    // Declaring a second module procedure with that name makes any scope that imports both
-    // ambiguous, so this module re-exports the kwxffi entity instead and offers the
-    // null-resetting convenience as wx_string_delete.
-    output << R"(! Code generated by kwxgen. DO NOT EDIT.
-module wx_string
-    use, intrinsic :: iso_c_binding
-    use kwx_types
-    use kwxffi, only: wxString_Delete, kwxFree
-    implicit none
+// One row per procedure wx_string.f90 declares.  The anchor is the exact leading text of the
+// declaration in the emitted module, which is what CheckLayerTable claims and what EndFile
+// resolves to a 1-based line.
+static const std::array<LayerFunctionSpec, 5> kFortranHelpersLayer = { {
+    { .name = "to_wxstring",
+      .params = { "fstring" },
+      .ret = "type(c_ptr)",
+      .anchor = "    function to_wxstring(fstring) result(ptr)" },
+    { .name = "from_wxstring",
+      .params = { "wx_str_ptr" },
+      .ret = "character(len=:), allocatable",
+      .anchor = "    function from_wxstring(wx_str_ptr) result(fstring)" },
+    { .name = "from_cstring",
+      .params = { "cstr" },
+      .ret = "character(len=:), allocatable",
+      .summary = "Copies a NUL-terminated UTF-8 C string into a Fortran string.",
+      .anchor = "    function from_cstring(cstr) result(fstring)" },
+    { .name = "free_cstring",
+      .params = { "cstr" },
+      .ret = "void",
+      .summary = "Releases a string buffer the C side allocated with malloc()/strdup() and "
+                 "clears the caller's pointer.",
+      .anchor = "    subroutine free_cstring(cstr)" },
+    { .name = "wx_string_delete",
+      .params = { "wx_str_ptr" },
+      .ret = "void",
+      .summary = "Frees wx_str_ptr and clears it.",
+      .anchor = "    subroutine wx_string_delete(wx_str_ptr)" },
+} };
+
+void FortranEmitter::GenerateStringModule(const FortranModulePlan& plan, const fs::path& outDir,
+                                          std::set<std::string>& generated_files,
+                                          SurfaceRecorder* recorder)
+{
+    ConditionalFileWriter writer(outDir / "wx_string.f90");
+    if (!writer.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error,
+                         "cannot create " + (outDir / "wx_string.f90").string());
+        return;
+    }
+
+    // The text is buffered so the same bytes reach the file and the manifest recorder.
+    std::ostringstream buffer;
+    std::ostream& output = buffer;
+
+    // wxString_Delete is NOT declared here. The raw `kwxffi_string` module already provides
+    // it (generated from include/kwx_classes.h), and the wrappers that release a string
+    // import it from there. Declaring a second module procedure with that name makes any
+    // scope that imports both ambiguous, so this module re-exports the raw entity instead and
+    // offers the null-resetting convenience as wx_string_delete.
+    output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+    output << "module wx_string\n";
+    output << "    use, intrinsic :: iso_c_binding\n";
+    // Imports are resolved by identifier, never through an umbrella: wxString_Delete lands in
+    // kwxffi_string and kwxFree in kwxffi_global. wx_string is imported by ~400 class
+    // modules, so it must not depend on a module that changes with every FFI update.
+    output << BuildFortranModuleImports(plan, {}, {},
+                                        { std::string(WX_STRING_DELETE_INTERFACE), "kwxFree" });
+    output << R"(    implicit none
     private
 
     public :: to_wxstring, from_wxstring, from_cstring, free_cstring, wx_string_delete, &
@@ -1016,24 +1980,82 @@ contains
 
 end module wx_string
 )";
+
+    const std::string text = buffer.str();
+    writer << text;
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("wx_string.f90");
+        recorder->SetHelperGroup("wx/wx_string.f90",
+                                 { "The raw kwxffi_string module it re-exports wxString_Delete "
+                                   "from is generated separately; wx_string only holds the "
+                                   "conversion helpers." });
+        std::ignore =
+            CheckLayerTable(kFortranHelpersLayer, text, kFortranLayerPrefixes, "wx/wx_string.f90");
+        for (const LayerFunctionSpec& row: kFortranHelpersLayer)
+        {
+            recorder->AddHelper(SurfaceLayerItem { .name = std::string(row.name),
+                                                   .params = row.params,
+                                                   .ret = row.ret,
+                                                   .summary = row.summary,
+                                                   .anchor = std::string(row.anchor),
+                                                   .owned = row.owned,
+                                                   .dispose = row.dispose });
+        }
+        recorder->EndFile(text);
+    }
+
     std::println(stderr, "  Generated wx_string.f90");
+    generated_files.insert("wx_string.f90");
 }
 
 // -------------------------------------------------------------------------
 // wx_events.f90 — Event connection and accessor wrappers
 // -------------------------------------------------------------------------
 
-void FortranEmitter::GenerateEventsModule(const ParsedFFI& /* ffi_data */, const fs::path& outDir)
+void FortranEmitter::GenerateEventsModule(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                          const fs::path& outDir,
+                                          std::set<std::string>& generated_files)
 {
     ConditionalFileWriter output(outDir / "wx_events.f90");
 
-    output << R"(! Code generated by kwxgen. DO NOT EDIT.
-module wx_events
-    use, intrinsic :: iso_c_binding
-    use kwx_types
-    use kwxffi
-    use wx_string, only: from_wxstring
-    implicit none
+    // Every type and raw interface the module body calls, imported by name rather than through
+    // the `kwx_types` / `kwxffi` umbrellas: an event accessor change must not invalidate the
+    // class modules that never touch events.
+    const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
+    const std::map<std::string, std::string> type_names = BuildFortranTypeIdentifiers(class_names);
+    const std::set<std::string> event_interfaces = {
+        "wxEvtHandler_Bind",
+        "wxEvtHandler_Connect",
+        "wxEvtHandler_Disconnect",
+        "wxEvtHandler_Unbind",
+        "wxEvent_GetEventObject",
+        "wxEvent_GetEventType",
+        "wxEvent_GetId",
+        "wxEvent_GetSkipped",
+        "wxEvent_GetTimestamp",
+        "wxEvent_IsCommandEvent",
+        "wxEvent_Skip",
+        "wxCommandEvent_GetExtraLong",
+        "wxCommandEvent_GetInt",
+        "wxCommandEvent_GetSelection",
+        "wxCommandEvent_GetString",
+        "wxCommandEvent_IsChecked",
+        "wxCommandEvent_IsSelection",
+        "wxClosure_Create",
+        "wxString_Delete",
+    };
+
+    output << "! Code generated by kwxgen. DO NOT EDIT.\n";
+    output << "module wx_events\n";
+    output << "    use, intrinsic :: iso_c_binding\n";
+    // wxEvtHandler is named by every `class(wxevthandler_t)` dummy declaration, so its type
+    // module is imported alongside the root type the event-object accessor returns.
+    output << BuildFortranModuleImports(plan, type_names, { "wxObject", "wxEvtHandler" },
+                                        event_interfaces);
+    output << "    use wx_string, only: from_wxstring\n";
+    output << R"(    implicit none
     private
 
     ! Connection
@@ -1276,6 +2298,7 @@ contains
 end module wx_events
 )";
     std::println(stderr, "  Generated wx_events.f90");
+    generated_files.insert("wx_events.f90");
 }
 
 // -------------------------------------------------------------------------
@@ -1295,7 +2318,8 @@ end module wx_events
     {
         return 1;
     }
-    if (first_param.macro_name == "TClass" && first_param.macro_arg == func.class_name)
+    if (first_param.macro_name == "TClass" &&
+        TrimFortranTypeName(first_param.macro_arg) == func.class_name)
     {
         return 1;
     }
@@ -1330,7 +2354,10 @@ end module wx_events
 // True when the only parameter a destructor declares is its receiver.
 [[nodiscard]] static bool IsFortranDestructor(const FunctionDecl& func)
 {
-    return func.is_destructor && func.params.size() == FortranReceiverParamCount(func);
+    // A destructor with no receiver declares no `self` dummy but its body still references one,
+    // so the receiver must be present as well as being the only parameter.
+    return func.is_destructor && FortranReceiverParamCount(func) > 0 &&
+           func.params.size() == FortranReceiverParamCount(func);
 }
 
 // A single wrapper procedure ready to be written into its class module.
@@ -1360,6 +2387,14 @@ struct FortranClassModuleState
     bool uses_from_cstring = false;
     bool uses_free_cstring = false;
     std::size_t deduplicated_count = 0;
+    // Raw C interfaces this module calls, keyed by the identifier the raw module declares
+    // them under. The emitter turns this into one `use kwxffi_<area>, only: …` per area.
+    std::set<std::string> used_interfaces;
+    // Classes whose wrapper type this module names (receiver, parameter or result). Turned
+    // into one `use kwx_types_<area>, only: …` per type module.
+    std::set<std::string> used_types;
+    // Records each emitted procedure into the --wx_surface manifest; null when absent.
+    SurfaceRecorder* recorder = nullptr;
 };
 
 // Make an identifier unique and no longer than the Fortran limit.
@@ -1439,7 +2474,7 @@ struct FortranClassModuleState
         argument_expression = name;
         return true;
     }
-    if (raw_type == "TChar")
+    if (raw_type == "TChar" || raw_type == "char" || raw_type == "signed char")
     {
         declaration = "character(c_char), intent(in) :: " + name;
         argument_expression = name;
@@ -1462,25 +2497,58 @@ struct FortranClassModuleState
 
 // Fortran type of the pointee behind a scalar-pointer macro. Fortran has no unsigned
 // integer, so T*Out and TUIntOut share integer(c_int) exactly as their value parameters do.
-[[nodiscard]] static std::string FortranScalarPointerType(const std::string& c_type)
+// Returns false when the pointee is outside the known set; the caller reports a diagnostic
+// rather than letting an unknown type silently become an integer(c_int) written through.
+[[nodiscard]] static bool FortranScalarPointerType(const std::string& c_type,
+                                                   std::string& declaration)
 {
     if (c_type == "long" || c_type == "unsigned long")
     {
-        return "integer(c_long)";
+        declaration = "integer(c_long)";
+        return true;
     }
     if (c_type == "double")
     {
-        return "real(c_double)";
+        declaration = "real(c_double)";
+        return true;
+    }
+    if (c_type == "float")
+    {
+        declaration = "real(c_float)";
+        return true;
+    }
+    if (c_type == "short" || c_type == "unsigned short")
+    {
+        declaration = "integer(c_short)";
+        return true;
     }
     if (c_type == "size_t")
     {
-        return "integer(c_size_t)";
+        declaration = "integer(c_size_t)";
+        return true;
     }
     if (c_type == "int64_t")
     {
-        return "integer(c_int64_t)";
+        declaration = "integer(c_int64_t)";
+        return true;
     }
-    return "integer(c_int)";
+    if (c_type == "char" || c_type == "TChar" || c_type == "signed char")
+    {
+        declaration = "character(c_char)";
+        return true;
+    }
+    if (c_type == "TUInt8" || c_type == "unsigned char")
+    {
+        declaration = "integer(c_int8_t)";
+        return true;
+    }
+    if (c_type.empty() || c_type == "int" || c_type == "unsigned" || c_type == "unsigned int" ||
+        c_type == "TUInt" || c_type == "TUInt16" || c_type == "TUInt32" || c_type == "TBool")
+    {
+        declaration = "integer(c_int)";
+        return true;
+    }
+    return false;
 }
 
 // True when a parameter is a scalar length argument for a neighbouring buffer. A TStringOut
@@ -1579,6 +2647,72 @@ struct FortranClassModuleState
     return name_pos == std::string::npos ? declaration : declaration.substr(0, name_pos);
 }
 
+// Record one diagnostic and echo it, so a reader of the build log still sees which class and
+// method lost type information.  `diagnostics` is null when the caller only resolves names
+// (BuildFortranUiProcedureIndex()) and is not emitting output.
+static void RecordFortranDiagnostic(std::vector<FortranDiagnostic>* diagnostics,
+                                    FortranDiagnostic::Severity severity, std::string message)
+{
+    std::println(stderr, "{}: {}",
+                 severity == FortranDiagnostic::Severity::error ? "Fortran error" :
+                                                                  "Fortran warning",
+                 message);
+    if (diagnostics != nullptr)
+    {
+        diagnostics->push_back(FortranDiagnostic { severity, std::move(message) });
+    }
+}
+
+// A C export that substitutes a wxNull object when a class pointer is NULL accepts that
+// argument as optional in Fortran: the wrapper passes c_null_ptr and the callee supplies the
+// default. Without this a caller could not omit it, because no generated call can build an
+// empty wxBitmap to pass in its place (see src/wx_imagelist.cpp, which writes
+// `mask ? *mask : wxNullBitmap`). Each entry is keyed by the C export plus the parameter name,
+// so a mixin re-emission of the same symbol is covered too, and a renamed parameter in the
+// header simply stops matching instead of silently changing an unrelated method.
+struct FortranDefaultedClassParam
+{
+    std::string_view export_name;
+    std::string_view param_name;
+};
+
+// Every parameter listed here is a trailing class pointer, so the emitted dummy stays legal:
+// Fortran requires an absent optional dummy to follow every required one.
+static constexpr std::array<FortranDefaultedClassParam, 3> FORTRAN_DEFAULTED_CLASS_PARAMS {
+    { { "wxImageList_Add", "mask" },
+      { "wxImageList_AddBitmap", "mask" },
+      { "wxImageList_Replace", "mask" } }
+};
+
+[[nodiscard]] static bool IsFortranDefaultedClassParam(const std::string& export_name,
+                                                       const std::string& param_name)
+{
+    for (const FortranDefaultedClassParam& entry: FORTRAN_DEFAULTED_CLASS_PARAMS)
+    {
+        if (export_name == entry.export_name && param_name == entry.param_name)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// True when a class macro is spelled with a trailing pointer (`TClass(wxDataViewColumn) *`),
+// so the C parameter is a pointer to a handle slot rather than a handle. The callee writes a
+// produced object pointer into that slot, so the wrapper must pass the slot's address instead
+// of a borrowed object pointer.
+[[nodiscard]] static bool IsFortranObjectHandleSlot(const Param& param)
+{
+    if (param.macro_name != "TClass" && param.macro_name != "TClassRef" &&
+        param.macro_name != "TClassOwned")
+    {
+        return false;
+    }
+    const std::size_t close_paren = param.raw_type.rfind(')');
+    return close_paren != std::string::npos &&
+           param.raw_type.find('*', close_paren) != std::string::npos;
+}
+
 // Build the wrapper procedure for one model method or one free function. `self_type` is the
 // type the receiver is declared as, which is the consumer class for a mixin method.
 // `is_mixin_method` is true when the method comes from a mixin, which allows the folded-signature
@@ -1588,6 +2722,7 @@ struct FortranClassModuleState
 static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const FunctionDecl& func,
                                          const std::string& self_type,
                                          const std::map<std::string, std::string>& type_names,
+                                         std::vector<FortranDiagnostic>* diagnostics,
                                          bool is_mixin_method, bool is_free_function)
 {
     const std::string c_function = CFuncName(func);
@@ -1608,12 +2743,13 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     if (is_free_function)
     {
         // No class prefix belongs on a free function: the C export name alone becomes the
-        // procedure name, so wxGetColourFromUserEx becomes wx_get_colour_from_user_ex.
-        base_identifier = FortranSanitizeIdentifier(ToSnakeCase(c_function), 40);
+        // procedure name, so wxGetColourFromUserEx becomes wx_get_colour_from_user_ex. The
+        // whole name is kept up to the Fortran limit; only a longer one is shortened.
+        base_identifier = FortranProcedureBaseIdentifier(ToSnakeCase(c_function), 0);
     }
     else if (is_destructor)
     {
-        base_identifier = FortranSanitizeIdentifier(ToSnakeCase(state.class_name), 40) + "_delete";
+        base_identifier = FortranDestructorIdentifier(state.class_name);
     }
     else
     {
@@ -1629,6 +2765,9 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     {
         dummy_names.insert(receiver_name);
     }
+    // The fallback result name is spelled literally in the emitted declarations, so a C
+    // parameter with that name must yield instead of becoming the function result variable.
+    dummy_names.insert("result_value");
     std::vector<std::string> dummy_declarations;
     std::vector<std::string> call_arguments;
     std::vector<std::string> local_declarations;
@@ -1637,7 +2776,8 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
     const auto make_dummy_name = [&dummy_names](const std::string& base_name)
     {
-        return MakeFortranIdentifierUnique(FortranSanitizeIdentifier(base_name, 40), dummy_names);
+        return MakeFortranIdentifierUnique(
+            FortranSanitizeIdentifier(base_name, FORTRAN_DUMMY_IDENTIFIER_BASE_MAX), dummy_names);
     };
 
     if (!is_constructor && has_receiver)
@@ -1687,6 +2827,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
                 cleanup_statements.push_back("call wxString_Delete(" + pointer_name + ")");
                 call_arguments.push_back(pointer_name);
                 state.uses_to_wxstring = true;
+                state.used_interfaces.insert(std::string(WX_STRING_DELETE_INTERFACE));
             }
             continue;
         }
@@ -1751,6 +2892,27 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
             call_arguments.push_back(count_name);
             call_arguments.push_back("c_loc(" + pointers_name + ")");
             continue;
+        }
+
+        if (kind == FortranParamKind::object_array_input)
+        {
+            // TArrayObject(n, tp, p) is `int n, TClass(tp)* p`: pass the element count and the
+            // address of the caller's table of object pointers.  The table stays caller-owned,
+            // so the wrapper only needs its address.
+            const std::vector<std::string> names = FortranSplitMacroArg(param.macro_arg);
+            if (names.size() >= 3)
+            {
+                const std::string count_name =
+                    make_dummy_name(names[0].empty() ? "count" : names[0]);
+                const std::string data_name =
+                    make_dummy_name(names[2].empty() ? "objects" : names[2]);
+                dummy_declarations.push_back("integer(c_int), intent(in) :: " + count_name);
+                dummy_declarations.push_back(
+                    "type(c_ptr), dimension(:), intent(in), target, contiguous :: " + data_name);
+                call_arguments.push_back(count_name);
+                call_arguments.push_back("c_loc(" + data_name + ")");
+                continue;
+            }
         }
 
         if (kind == FortranParamKind::integer_array_input)
@@ -1855,29 +3017,87 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         if (kind == FortranParamKind::string_array_output ||
             kind == FortranParamKind::object_array_output)
         {
-            dummy_declarations.push_back("type(c_ptr), dimension(:), intent(out), target :: " +
-                                         base_name);
+            dummy_declarations.push_back(
+                "type(c_ptr), dimension(:), intent(out), contiguous, target :: " + base_name);
             call_arguments.push_back("c_loc(" + base_name + ")");
             continue;
         }
 
         if (kind == FortranParamKind::class_pointer || kind == FortranParamKind::self)
         {
+            // The type key is trimmed to match the type tree; see TrimFortranTypeName().
+            const std::string class_name = TrimFortranTypeName(param.macro_arg);
+            // A pointer-to-object slot is only an out-parameter on a void export. A
+            // value-returning export reuses the same spelling for a borrowed operand (the
+            // sizer IsShown queries), where the callee reads the pointer rather than
+            // replacing it, so there the parameter must stay an input.
+            const bool fills_handle =
+                func.return_type == "void" && IsFortranObjectHandleSlot(param);
             const std::map<std::string, std::string>::const_iterator type_iter =
-                type_names.find(param.macro_arg);
+                type_names.find(class_name);
             if (type_iter != type_names.end())
             {
+                if (fills_handle)
+                {
+                    // Expose the slot as a wrapped handle: the caller passes an (empty) handle,
+                    // the local c_ptr receives the object pointer the callee writes through the
+                    // slot, and the handle adopts it afterwards. INTENT(INOUT) preserves a
+                    // caller's incoming value because the export dereferences the slot before
+                    // it overwrites it.
+                    const std::string handle_name = base_name + "_handle";
+                    dummy_declarations.push_back("class(" + type_iter->second +
+                                                 "_t), intent(inout) :: " + base_name);
+                    local_declarations.push_back("type(c_ptr), target :: " + handle_name);
+                    setup_statements.push_back(handle_name + " = " + base_name + "%ptr");
+                    call_arguments.push_back("c_loc(" + handle_name + ")");
+                    cleanup_statements.push_back(base_name + "%ptr = " + handle_name);
+                    if (param.macro_name == "TClassOwned")
+                    {
+                        cleanup_statements.push_back(base_name + "%owned = .true.");
+                    }
+                    state.used_types.insert(class_name);
+                    continue;
+                }
+                if (IsFortranDefaultedClassParam(c_function, param.param_name))
+                {
+                    // An absent optional dummy cannot supply `%ptr`, so mirror it into a local
+                    // that already holds the null the callee turns into wxNullBitmap.
+                    const std::string pointer_name = base_name + "_ptr";
+                    dummy_declarations.push_back("class(" + type_iter->second +
+                                                 "_t), intent(in), optional :: " + base_name);
+                    local_declarations.push_back("type(c_ptr) :: " + pointer_name);
+                    setup_statements.push_back(pointer_name + " = c_null_ptr");
+                    setup_statements.push_back("if (present(" + base_name + ")) then");
+                    setup_statements.push_back("    " + pointer_name + " = " + base_name + "%ptr");
+                    setup_statements.push_back("end if");
+                    call_arguments.push_back(pointer_name);
+                    state.used_types.insert(class_name);
+                    continue;
+                }
                 dummy_declarations.push_back("class(" + type_iter->second +
                                              "_t), intent(in) :: " + base_name);
                 call_arguments.push_back(base_name + "%ptr");
+                state.used_types.insert(class_name);
+                continue;
+            }
+            if (fills_handle)
+            {
+                // The class has no entry in the type tree, but the callee still fills the slot:
+                // keep it as a raw handle instead of a by-value c_ptr it could never write to.
+                dummy_declarations.push_back("type(c_ptr), intent(inout), target :: " + base_name);
+                call_arguments.push_back("c_loc(" + base_name + ")");
+                RecordFortranDiagnostic(
+                    diagnostics, FortranDiagnostic::Severity::warning,
+                    state.class_name + "." + func.method_name + " parameter '" + class_name +
+                        "' uses an unknown class, falling back to a raw handle");
                 continue;
             }
             dummy_declarations.push_back("type(c_ptr), intent(in), value :: " + base_name);
             call_arguments.push_back(base_name);
-            std::println(stderr,
-                         "Fortran: {}.{} parameter '{}' uses an unknown class, "
-                         "falling back to type(c_ptr)",
-                         state.class_name, func.method_name, param.macro_arg);
+            RecordFortranDiagnostic(diagnostics, FortranDiagnostic::Severity::error,
+                                    state.class_name + "." + func.method_name + " parameter '" +
+                                        class_name +
+                                        "' uses an unknown class, falling back to type(c_ptr)");
             continue;
         }
 
@@ -1909,21 +3129,50 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         {
             ScalarPointerInfo scalar_pointer;
             std::ignore = LookupScalarPointer(param, scalar_pointer);
-            const std::string intent =
-                (kind == FortranParamKind::scalar_input_output) ? "inout" : "out";
-            if (scalar_pointer.c_type == "TBool" && kind == FortranParamKind::scalar_output)
+            // A value-binding factory (wxIntegerValidator_CreateWithValue) does not write a
+            // result out through this pointer: it stores the pointer and reads the storage
+            // again later (wxNumValidator::TransferToWindow reads *value), so the actual must be
+            // defined on entry and must not be a copy-in/copy-out temporary. INTENT(INOUT)
+            // states both facts, while INTENT(OUT) states the opposite. A T*Out parameter of an
+            // ordinary query writes only and keeps INTENT(OUT).
+            const bool binds_caller_storage =
+                kind == FortranParamKind::scalar_input_output ||
+                (is_constructor && kind == FortranParamKind::scalar_output);
+            const std::string intent = binds_caller_storage ? "inout" : "out";
+            if (scalar_pointer.c_type == "TBool")
             {
-                // The C function writes an int. Expose a logical and convert after the call,
-                // matching how TBool inputs are converted from logical.
+                // The C function reads and writes an int. Expose a logical, converting the
+                // incoming value when the callee reads the storage and the written value back
+                // after the call, matching how TBool inputs are converted from logical.
                 const std::string value_name = make_dummy_name(base_name + "_value");
-                dummy_declarations.push_back("logical, intent(out) :: " + base_name);
+                dummy_declarations.push_back("logical, intent(" + intent + ") :: " + base_name);
                 local_declarations.push_back("integer(c_int), target :: " + value_name);
+                if (binds_caller_storage)
+                {
+                    setup_statements.push_back(value_name + " = merge(1_c_int, 0_c_int, " +
+                                               base_name + ")");
+                }
                 call_arguments.push_back("c_loc(" + value_name + ")");
                 cleanup_statements.push_back(base_name + " = (" + value_name + " /= 0)");
                 continue;
             }
-            dummy_declarations.push_back(FortranScalarPointerType(scalar_pointer.c_type) +
-                                         ", intent(" + intent + "), target :: " + base_name);
+            std::string pointer_type;
+            if (!FortranScalarPointerType(scalar_pointer.c_type, pointer_type))
+            {
+                // An unknown pointee must not silently become integer(c_int): a char, short or
+                // float written through a c_int dummy corrupts the callee's storage. Report it
+                // so the missing case can be added.
+                RecordFortranDiagnostic(
+                    diagnostics, FortranDiagnostic::Severity::warning,
+                    state.class_name + "." + func.method_name + " pointer parameter '" + base_name +
+                        "' has unsupported pointee type '" +
+                        (scalar_pointer.c_type.empty() ? std::string("unknown") :
+                                                         scalar_pointer.c_type) +
+                        "', falling back to integer(c_int)");
+                pointer_type = "integer(c_int)";
+            }
+            dummy_declarations.push_back(pointer_type + ", intent(" + intent +
+                                         "), target :: " + base_name);
             call_arguments.push_back("c_loc(" + base_name + ")");
             continue;
         }
@@ -1973,15 +3222,22 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
                 " :: " + raw_name);
             call_arguments.push_back(raw_name);
         }
-        std::println(stderr, "Fortran: {}.{} parameter '{}' ({}) falls back to type(c_ptr)",
-                     state.class_name, func.method_name, base_name,
-                     param.raw_type.empty() ? std::string("unknown") : param.raw_type);
+        // The emitted declaration is the exact ISO_C_BINDING expansion of the C interface, so
+        // the call is correct; only the wrapper's type sugar is lost.  Warning, not error.
+        RecordFortranDiagnostic(
+            diagnostics, FortranDiagnostic::Severity::warning,
+            state.class_name + "." + func.method_name + " parameter '" + base_name + "' (" +
+                (param.raw_type.empty() ? std::string("unknown") : param.raw_type) +
+                ") falls back to type(c_ptr)");
     }
 
     // Return handling. TBool becomes logical, TClass(wxString) and TString become Fortran
     // strings, a known class becomes its wrapper type, and everything else keeps the
     // ISO_C_BINDING type.
     bool returns_value = !func.return_type.empty() && func.return_type != "void";
+    // The type key a class return resolves through, trimmed to match the type tree; see
+    // TrimFortranTypeName().
+    const std::string return_class_name = TrimFortranTypeName(func.return_arg);
     std::string result_declaration;
     std::string result_assignment;
     std::string result_name = "result_value";
@@ -1994,7 +3250,21 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     {
         returns_value = true;
         result_name = make_dummy_name("result_object");
-        result_declaration = "type(" + state.type_name + ") :: " + result_name;
+        // A Create* factory declared inside class A can return a different class B: for example
+        // wxGenericAnimationCtrl::CreateCompatibleAnimation() returns a wxAnimation. The handle
+        // must be B's, because a wxAnimation pointer stored in a wxGenericAnimationCtrl handle
+        // would be handed to every wx_generic_animation_ctrl_* routine. A return class this run
+        // cannot name keeps A's type, which at least yields a usable handle.
+        std::string result_type = state.type_name;
+        const std::map<std::string, std::string>::const_iterator returned_type_iter =
+            type_names.find(return_class_name);
+        if (returned_type_iter != type_names.end())
+        {
+            // type_names holds the handle's base name; the derived type is spelled <base>_t.
+            result_type = returned_type_iter->second + "_t";
+            state.used_types.insert(return_class_name);
+        }
+        result_declaration = "type(" + result_type + ") :: " + result_name;
     }
     else if (returns_value)
     {
@@ -2019,32 +3289,34 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
                 state.uses_free_cstring = true;
             }
         }
-        else if (returns_class && func.return_arg == "wxString")
+        else if (returns_class && TrimFortranTypeName(func.return_arg) == "wxString")
         {
             result_is_string = true;
             result_name = make_dummy_name("result_text");
             result_declaration = "character(len=:), allocatable :: " + result_name;
             local_declarations.push_back("type(c_ptr) :: " + result_name + "_ptr");
             state.uses_from_wxstring = true;
+            state.used_interfaces.insert(std::string(WX_STRING_DELETE_INTERFACE));
         }
         else if (returns_class)
         {
             const std::map<std::string, std::string>::const_iterator type_iter =
-                type_names.find(func.return_arg);
+                type_names.find(return_class_name);
             if (type_iter != type_names.end())
             {
                 result_name = make_dummy_name("result_object");
                 result_is_wrapper = true;
                 result_declaration = "type(" + type_iter->second + "_t) :: " + result_name;
+                state.used_types.insert(return_class_name);
             }
             else
             {
                 result_name = "result_value";
                 result_declaration = "type(c_ptr) :: result_value";
-                std::println(stderr,
-                             "Fortran: {}.{} returns an unknown class '{}', falling back to "
-                             "type(c_ptr)",
-                             state.class_name, func.method_name, func.return_arg);
+                RecordFortranDiagnostic(diagnostics, FortranDiagnostic::Severity::error,
+                                        state.class_name + "." + func.method_name +
+                                            " returns an unknown class '" + return_class_name +
+                                            "', falling back to type(c_ptr)");
             }
         }
         else if (func.return_type == "TBool" || func.return_type == "TBoolInt")
@@ -2090,16 +3362,20 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
     // Assemble the call expression. The callee name must match the interface identifier
     // emitted for the raw C export, which shortens names over the Fortran identifier cap.
-    std::string call_expression = FortranCInterfaceIdentifier(c_function) + "(";
+    std::string joined_call_arguments;
     for (std::size_t arg_index = 0; arg_index < call_arguments.size(); ++arg_index)
     {
         if (arg_index > 0)
         {
-            call_expression += ", ";
+            joined_call_arguments += ", ";
         }
-        call_expression += call_arguments[arg_index];
+        joined_call_arguments += call_arguments[arg_index];
     }
-    call_expression += ")";
+    // The call line and the result assignment both embed this expression, so wrapping it here
+    // keeps a many-argument method inside free-form Fortran's 132-column limit. Continuation
+    // lines sit one level deeper than the statement body indentation (8).
+    const std::string call_expression = WrapFortranContinuation(
+        FortranCInterfaceIdentifier(c_function) + "(", joined_call_arguments, ")", 12);
 
     if (is_constructor)
     {
@@ -2118,13 +3394,22 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     else if (returns_value && result_is_string)
     {
         result_assignment = result_name + "_ptr = " + call_expression + "\n        " + result_name +
-                            " = from_wxstring(" + result_name +
-                            "_ptr)\n        call wxString_Delete(" + result_name + "_ptr)";
+                            " = from_wxstring(" + result_name + "_ptr)";
+        // A TClass(wxString) accessor normally hands over a `new wxString` (see
+        // IsOwnedWxStringReturn), so its pointer is owned even though the declaration carries the
+        // borrowed TClass marker; TClassOwned reaches the emitters as returns_owned. The exports
+        // in BORROWED_WXSTRING_RETURNS are the exception: they borrow a member string, so freeing
+        // them corrupts the heap. Only a genuinely owned return is released.
+        if (func.returns_owned ||
+            (IsOwnedWxStringReturn(func) && !IsBorrowedWxStringReturn(c_function)))
+        {
+            result_assignment += "\n        call wxString_Delete(" + result_name + "_ptr)";
+        }
     }
     else if (returns_value && result_is_wrapper)
     {
         const std::string owned_flag = func.returns_owned ? ".true." : ".false.";
-        result_assignment = result_name + " = " + type_names.at(func.return_arg) + "_from_ptr(" +
+        result_assignment = result_name + " = " + type_names.at(return_class_name) + "_from_ptr(" +
                             call_expression + ", " + owned_flag + ")";
     }
     else if (returns_value && result_declaration.starts_with("logical"))
@@ -2155,7 +3440,8 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
     if (!returns_value)
     {
-        text << "    subroutine " << identifier << "(" << argument_list << ")\n";
+        text << WrapFortranContinuation("    subroutine " + identifier + "(", argument_list, ")", 8)
+             << "\n";
         for (const std::string& declaration: dummy_declarations)
         {
             text << "        " << declaration << "\n";
@@ -2188,8 +3474,9 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     }
     else
     {
-        text << "    function " << identifier << "(" << argument_list << ") result(" << result_name
-             << ")\n";
+        text << WrapFortranContinuation("    function " + identifier + "(", argument_list,
+                                        ") result(" + result_name + ")", 8)
+             << "\n";
         for (const std::string& declaration: dummy_declarations)
         {
             text << "        " << declaration << "\n";
@@ -2203,7 +3490,21 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         {
             text << "        " << statement << "\n";
         }
-        text << "        " << result_assignment << "\n";
+        if (is_destructor)
+        {
+            // A non-void destructor still has to honour the ownership guard and reset the
+            // handle, or the destroyed object stays owned and valid and the next destroy
+            // double-frees it.
+            text << "        if (self%owned .and. c_associated(self%ptr)) then\n";
+            text << "            " << result_name << " = " << call_expression << "\n";
+            text << "        end if\n";
+            text << "        self%ptr = c_null_ptr\n";
+            text << "        self%owned = .false.\n";
+        }
+        else
+        {
+            text << "        " << result_assignment << "\n";
+        }
         for (const std::string& statement: cleanup_statements)
         {
             text << "        " << statement << "\n";
@@ -2222,6 +3523,88 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
     procedure.is_function = returns_value;
     state.procedures.push_back(std::move(procedure));
     state.public_names.push_back(identifier);
+
+    if (state.recorder != nullptr)
+    {
+        std::vector<std::string> surface_params;
+        const std::size_t first_argument = has_receiver ? 1U : 0U;
+        for (std::size_t declaration_index = first_argument;
+             declaration_index < dummy_declarations.size(); ++declaration_index)
+        {
+            surface_params.push_back(dummy_declarations[declaration_index]);
+        }
+
+        std::string surface_ret = "void";
+        if (returns_value)
+        {
+            surface_ret = result_declaration;
+            const std::size_t separator = surface_ret.find(" :: ");
+            if (separator != std::string::npos)
+            {
+                surface_ret.resize(separator);
+            }
+        }
+        const std::string anchor =
+            std::string(returns_value ? "    function " : "    subroutine ") + identifier + "(";
+
+        if (is_free_function)
+        {
+            SurfaceFreeFunction record;
+            record.name = identifier;
+            record.params = std::move(surface_params);
+            record.ret = surface_ret;
+            record.anchor = anchor;
+            // Only the wrapper-typed result carries %owned (result_assignment sets it from
+            // func.returns_owned); a wxString or owned C string is released inside the wrapper.
+            if (result_is_wrapper && func.returns_owned && !return_class_name.empty())
+            {
+                record.owned = true;
+                record.dispose = FortranDestructorIdentifier(return_class_name);
+            }
+            state.recorder->AddFree(std::move(record));
+        }
+        else
+        {
+            SurfaceMethod record;
+            record.name = identifier;
+            if (func.method_name != identifier)
+            {
+                record.cpp = func.method_name;
+            }
+            if (is_constructor)
+            {
+                record.kind = "function";
+                record.owned = true;
+            }
+            else
+            {
+                record.is_static = !has_receiver;
+                if (is_mixin_method && func.class_name != state.class_name)
+                {
+                    record.from = func.class_name;
+                }
+            }
+            record.params = std::move(surface_params);
+            record.ret = surface_ret;
+            record.anchor = anchor;
+            if (is_constructor)
+            {
+                state.recorder->AddCtor(state.class_name, std::move(record));
+            }
+            else
+            {
+                state.recorder->AddMethod(state.class_name, std::move(record));
+            }
+        }
+    }
+
+    // The callee lives in a raw interface area module, and the receiver is the module's own
+    // wrapper type; record both so the module can import exactly what it calls.
+    state.used_interfaces.insert(FortranCInterfaceIdentifier(c_function));
+    if (!is_free_function)
+    {
+        state.used_types.insert(state.class_name);
+    }
 }
 
 // Collect the valid methods a class module exposes: the class's own methods plus every mixin
@@ -2229,6 +3612,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 static void CollectFortranClassProcedures(FortranClassModuleState& state,
                                           const ClassInfo& class_info, const ParsedFFI& ffi_data,
                                           const std::map<std::string, std::string>& type_names,
+                                          std::vector<FortranDiagnostic>* diagnostics,
                                           std::set<std::string>& emitted_c_functions)
 {
     const auto emit_methods = [&](const ClassInfo& method_owner, bool is_mixin_method)
@@ -2239,12 +3623,12 @@ static void CollectFortranClassProcedures(FortranClassModuleState& state,
             {
                 continue;
             }
-            if (!emitted_c_functions.insert(CFuncName(method)).second)
+            if (!emitted_c_functions.insert(ToLower(CFuncName(method))).second)
             {
                 ++state.deduplicated_count;
                 continue;
             }
-            BuildFortranWrapperProcedure(state, method, state.type_name, type_names,
+            BuildFortranWrapperProcedure(state, method, state.type_name, type_names, diagnostics,
                                          is_mixin_method, false);
         }
     };
@@ -2334,7 +3718,9 @@ static void CollectFortranClassProcedures(FortranClassModuleState& state,
 }
 
 void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& class_info,
-                                     const ParsedFFI& ffi_data)
+                                     const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                     std::vector<FortranDiagnostic>& diagnostics,
+                                     SurfaceRecorder* recorder)
 {
     const std::set<std::string> class_names = CollectFortranClassNames(ffi_data);
     const std::map<std::string, std::string> type_names = BuildFortranTypeIdentifiers(class_names);
@@ -2343,6 +3729,7 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
     state.class_name = class_info.name;
     state.module_name = FortranClassModuleName(class_info.name);
     state.type_name = type_names.at(class_info.name) + "_t";
+    state.recorder = recorder;
 
     std::size_t own_method_count = 0;
     for (const FunctionDecl& method: class_info.methods)
@@ -2358,7 +3745,8 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
     }
 
     std::set<std::string> emitted_c_functions;
-    CollectFortranClassProcedures(state, class_info, ffi_data, type_names, emitted_c_functions);
+    CollectFortranClassProcedures(state, class_info, ffi_data, type_names, &diagnostics,
+                                  emitted_c_functions);
 
     // Interfaces must be built before the public statements are written, because the builder
     // adds a public name for every generic it emits.
@@ -2367,8 +3755,9 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
     output << "! Code generated by kwxgen. DO NOT EDIT.\n";
     output << "module " << state.module_name << "\n";
     output << "    use, intrinsic :: iso_c_binding\n";
-    output << "    use kwx_types\n";
-    output << "    use kwxffi\n";
+    // Only the type modules and raw interface areas this class module actually references,
+    // so an FFI change in another area does not invalidate this file.
+    output << BuildFortranModuleImports(plan, type_names, state.used_types, state.used_interfaces);
 
     std::vector<std::string> string_imports;
     if (state.uses_to_wxstring)
@@ -2415,16 +3804,47 @@ void FortranEmitter::EmitClassModule(std::ostream& output, const ClassInfo& clas
         output << procedure.text << "\n";
     }
     output << "end module " << state.module_name << "\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceClass record;
+        record.name = class_info.name;
+        record.file = state.module_name + ".f90";
+        if (!class_info.parent.empty())
+        {
+            record.parent = class_info.parent;
+        }
+        if (class_info.is_mixin)
+        {
+            record.kind = "mixin";
+        }
+        for (const FortranWrapperProcedure& procedure: state.procedures)
+        {
+            if (procedure.is_destructor)
+            {
+                record.dispose = procedure.identifier;
+                break;
+            }
+        }
+        const std::unordered_map<std::string, std::vector<std::string>>::const_iterator mixin_iter =
+            ffi_data.mixin_map.find(class_info.name);
+        if (mixin_iter != ffi_data.mixin_map.end())
+        {
+            record.mixins = mixin_iter->second;
+        }
+        recorder->AddClass(std::move(record));
+    }
 }
 
-void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const fs::path& outDir)
+void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const FortranModulePlan& plan,
+                                          const fs::path& outDir,
+                                          std::set<std::string>& generated_files,
+                                          std::vector<FortranDiagnostic>& diagnostics,
+                                          SurfaceRecorder* recorder)
 {
     const std::unordered_set<std::string> wrapped_classes = CollectWrappedClasses(ffi_data);
     std::vector<std::string> ordered_classes(wrapped_classes.begin(), wrapped_classes.end());
     std::ranges::sort(ordered_classes);
-
-    std::set<std::string> expected_files { "kwxffi_gen.f90", "kwx_types.f90", "wx_string.f90",
-                                           "wx_events.f90", "wx_free_functions.f90" };
 
     size_t module_count = 0;
     std::set<std::string> generated_modules;
@@ -2470,17 +3890,18 @@ void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const fs::p
         const fs::path module_path = outDir / (module_name + ".f90");
         {
             ConditionalFileWriter output(module_path);
-            EmitClassModule(output, *class_info, ffi_data);
+            if (recorder != nullptr)
+            {
+                recorder->BeginFile(module_name + ".f90");
+            }
+            EmitClassModule(output, *class_info, ffi_data, plan, diagnostics, recorder);
+            if (recorder != nullptr)
+            {
+                recorder->EndFile(output.str());
+            }
         }
-        expected_files.insert(module_name + ".f90");
+        generated_files.insert(module_name + ".f90");
         ++module_count;
-    }
-
-    const std::size_t removed_count =
-        RemoveStaleGeneratedFiles(outDir, expected_files, std::string_view(".f90"));
-    if (removed_count > 0)
-    {
-        std::println(stderr, "  Removed {} stale generated file(s)", removed_count);
     }
 
     std::println(stderr, "  Generated {} class module(s)", module_count);
@@ -2531,7 +3952,12 @@ void FortranEmitter::GenerateClassModules(const ParsedFFI& ffi_data, const fs::p
     return names;
 }
 
-void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const fs::path& outDir)
+void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data,
+                                                const FortranModulePlan& plan,
+                                                const fs::path& outDir,
+                                                std::set<std::string>& generated_files,
+                                                std::vector<FortranDiagnostic>& diagnostics,
+                                                SurfaceRecorder* recorder)
 {
     std::vector<const FunctionDecl*> free_functions;
     free_functions.reserve(ffi_data.free_functions.size());
@@ -2598,6 +4024,12 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const
     FortranClassModuleState state;
     state.class_name = "wx_free_functions";
     state.module_name = "wx_free_functions";
+    state.recorder = recorder;
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile(state.module_name + ".f90");
+        recorder->SetFreeFile(state.module_name + ".f90");
+    }
     // Reserve the raw interface names first so a wrapper whose C export is already snake_case
     // (Null_Bitmap) gets a uniqueness suffix instead of clashing with the imported interface.
     state.used_identifiers = CollectFortranRawInterfaceNames(ffi_data);
@@ -2607,20 +4039,33 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const
     std::set<std::string> emitted_c_functions;
     for (const FunctionDecl* func: free_functions)
     {
-        if (!emitted_c_functions.insert(CFuncName(*func)).second)
+        if (!emitted_c_functions.insert(ToLower(CFuncName(*func))).second)
         {
             ++state.deduplicated_count;
             continue;
         }
-        BuildFortranWrapperProcedure(state, *func, std::string {}, type_names, false, true);
+        BuildFortranWrapperProcedure(state, *func, std::string {}, type_names, &diagnostics, false,
+                                     true);
     }
     if (!string_constants.empty())
     {
-        // The wrappers below read the wxString through wx_string::from_wxstring.
+        // The wrappers below read the wxString through wx_string::from_wxstring and release
+        // the C accessor's buffer through the raw wxString_Delete interface.
         state.uses_from_wxstring = true;
+        state.used_interfaces.insert(std::string(WX_STRING_DELETE_INTERFACE));
+        for (const FortranStringConstant& constant: string_constants)
+        {
+            state.used_interfaces.insert(FortranCInterfaceIdentifier(constant.export_name));
+        }
     }
     if (state.procedures.empty() && string_constants.empty())
     {
+        // BeginFile() already ran, so the surface recorder's file has to be closed before
+        // leaving or the next module's anchors land in a file that was never finished.
+        if (recorder != nullptr)
+        {
+            recorder->EndFile({});
+        }
         return;
     }
 
@@ -2637,8 +4082,7 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const
     output << "! Code generated by kwxgen. DO NOT EDIT.\n";
     output << "module " << state.module_name << "\n";
     output << "    use, intrinsic :: iso_c_binding\n";
-    output << "    use kwx_types\n";
-    output << "    use kwxffi\n";
+    output << BuildFortranModuleImports(plan, type_names, state.used_types, state.used_interfaces);
 
     std::vector<std::string> string_imports;
     if (state.uses_to_wxstring)
@@ -2696,11 +4140,924 @@ void FortranEmitter::GenerateFreeFunctionModule(const ParsedFFI& ffi_data, const
         output << "        result_text = from_wxstring(result_text_ptr)\n";
         output << "        call wxString_Delete(result_text_ptr)\n";
         output << "    end function " << constant.name << "\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = constant.name;
+            item.usage = constant.name + "()";
+            item.form = "function";
+            item.type = "character(len=:), allocatable";
+            item.anchor = "    function " + constant.name + "()";
+            recorder->AddConstant(std::move(item));
+        }
     }
 
     output << "end module " << state.module_name << "\n";
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(output.str());
+    }
+    generated_files.insert(state.module_name + ".f90");
 
     std::println(stderr, "  Free function module: {:L} procedure(s)", state.procedures.size());
+}
+
+// -------------------------------------------------------------------------
+// wx_app.f90 — application lifecycle module (app surface)
+// -------------------------------------------------------------------------
+
+// GenerateApp() writes this text into the app directory. The kwxApp_* bindings it declares are
+// resolved from the kwxFFI bridge (include/kwxapp_host.h, src/kwxapp_host.cpp), so the module has
+// no hand-written counterpart. `module wx_app` and every exported procedure name must stay
+// identical: `use kwxffi` consumer code and the samples bind to those names. The file is a module
+// only — the Fortran consumer still writes the `program` unit that calls wx_initialize /
+// wx_main_loop / wx_shutdown.
+static constexpr std::string_view FORTRAN_APP_MODULE =
+    R"F90APP(! wx_app.f90 - Fortran wrapper for wxWidgets application lifecycle
+! Part of kwxFortran - Fortran bindings for wxWidgets via wxFFI
+!
+! This module provides a high-level Fortran interface to the kwxApp functions.
+! It handles string conversions and provides idiomatic Fortran function signatures.
+!
+! Usage:
+!   use wx_app
+!   ok = wx_initialize()
+!   ! ... create windows ...
+!   exit_code = wx_main_loop()
+
+module wx_app
+    use, intrinsic :: iso_c_binding
+    use kwx_types_controls, only: wxwindow_t
+    implicit none
+    private
+
+    ! Initialization and main loop
+    public :: wx_initialize, wx_main_loop, wx_exit_main_loop
+    public :: wx_shutdown, wx_is_terminating
+
+    ! Application properties
+    public :: wx_set_app_name, wx_get_app_name
+    public :: wx_set_vendor_name, wx_get_vendor_name
+    public :: wx_set_top_window, wx_get_top_window
+    public :: wx_set_exit_on_frame_delete, wx_get_exit_on_frame_delete
+
+    ! System information
+    public :: wx_get_display_size, wx_get_mouse_position
+
+    ! Event processing
+    public :: wx_pending, wx_dispatch, wx_yield, wx_safe_yield
+
+    ! Utilities
+    public :: wx_init_all_image_handlers, wx_bell
+    public :: wx_sleep, wx_milli_sleep
+    public :: wx_enable_tooltips, wx_set_tooltip_delay
+    public :: wx_get_os_version
+    public :: wx_get_os_description, wx_get_user_id, wx_get_user_name
+    public :: wx_find_window_by_id, wx_find_window_by_label, wx_find_window_by_name
+    public :: wx_set_idle_callback, wx_get_idle_interval
+
+    !---------------------------------------------------------------------------
+    ! Private C bindings for kwxApp_* functions (provided by the kwxFFI bridge,
+    ! include/kwxapp_host.h)
+    !---------------------------------------------------------------------------
+    interface
+        function kwxApp_Initialize(argc, argv) bind(C, name="kwxApp_Initialize")
+            import :: c_int, c_ptr
+            integer(c_int), value :: argc
+            type(c_ptr), value :: argv
+            integer(c_int) :: kwxApp_Initialize
+        end function kwxApp_Initialize
+
+        function kwxApp_MainLoop() bind(C, name="kwxApp_MainLoop")
+            import :: c_int
+            integer(c_int) :: kwxApp_MainLoop
+        end function kwxApp_MainLoop
+
+        subroutine kwxApp_ExitMainLoop() bind(C, name="kwxApp_ExitMainLoop")
+        end subroutine kwxApp_ExitMainLoop
+
+        subroutine kwxApp_Shutdown() bind(C, name="kwxApp_Shutdown")
+        end subroutine kwxApp_Shutdown
+
+        function kwxApp_IsTerminating() bind(C, name="kwxApp_IsTerminating")
+            import :: c_int
+            integer(c_int) :: kwxApp_IsTerminating
+        end function kwxApp_IsTerminating
+
+        function kwxApp_GetAppName() bind(C, name="kwxApp_GetAppName")
+            import :: c_ptr
+            type(c_ptr) :: kwxApp_GetAppName
+        end function kwxApp_GetAppName
+
+        subroutine kwxApp_SetAppName(name) bind(C, name="kwxApp_SetAppName")
+            import :: c_char
+            character(kind=c_char), dimension(*), intent(in) :: name
+        end subroutine kwxApp_SetAppName
+
+        function kwxApp_GetVendorName() bind(C, name="kwxApp_GetVendorName")
+            import :: c_ptr
+            type(c_ptr) :: kwxApp_GetVendorName
+        end function kwxApp_GetVendorName
+
+        subroutine kwxApp_SetVendorName(name) bind(C, name="kwxApp_SetVendorName")
+            import :: c_char
+            character(kind=c_char), dimension(*), intent(in) :: name
+        end subroutine kwxApp_SetVendorName
+
+        function kwxApp_GetTopWindow() bind(C, name="kwxApp_GetTopWindow")
+            import :: c_ptr
+            type(c_ptr) :: kwxApp_GetTopWindow
+        end function kwxApp_GetTopWindow
+
+        subroutine kwxApp_SetTopWindow(window) bind(C, name="kwxApp_SetTopWindow")
+            import :: c_ptr
+            type(c_ptr), value :: window
+        end subroutine kwxApp_SetTopWindow
+
+        subroutine kwxApp_SetExitOnFrameDelete(flag) bind(C, name="kwxApp_SetExitOnFrameDelete")
+            import :: c_int
+            integer(c_int), value :: flag
+        end subroutine kwxApp_SetExitOnFrameDelete
+
+        function kwxApp_GetExitOnFrameDelete() bind(C, name="kwxApp_GetExitOnFrameDelete")
+            import :: c_int
+            integer(c_int) :: kwxApp_GetExitOnFrameDelete
+        end function kwxApp_GetExitOnFrameDelete
+
+        subroutine kwxApp_GetDisplaySize(width, height) bind(C, name="kwxApp_GetDisplaySize")
+            import :: c_int
+            integer(c_int), intent(out) :: width, height
+        end subroutine kwxApp_GetDisplaySize
+
+        subroutine kwxApp_GetMousePosition(x, y) bind(C, name="kwxApp_GetMousePosition")
+            import :: c_int
+            integer(c_int), intent(out) :: x, y
+        end subroutine kwxApp_GetMousePosition
+
+        function kwxApp_Pending() bind(C, name="kwxApp_Pending")
+            import :: c_int
+            integer(c_int) :: kwxApp_Pending
+        end function kwxApp_Pending
+
+        subroutine kwxApp_Dispatch() bind(C, name="kwxApp_Dispatch")
+        end subroutine kwxApp_Dispatch
+
+        function kwxApp_Yield() bind(C, name="kwxApp_Yield")
+            import :: c_int
+            integer(c_int) :: kwxApp_Yield
+        end function kwxApp_Yield
+
+        function kwxApp_SafeYield(window) bind(C, name="kwxApp_SafeYield")
+            import :: c_int, c_ptr
+            type(c_ptr), value :: window
+            integer(c_int) :: kwxApp_SafeYield
+        end function kwxApp_SafeYield
+
+        subroutine kwxApp_InitAllImageHandlers() bind(C, name="kwxApp_InitAllImageHandlers")
+        end subroutine kwxApp_InitAllImageHandlers
+
+        subroutine kwxApp_Bell() bind(C, name="kwxApp_Bell")
+        end subroutine kwxApp_Bell
+
+        subroutine kwxApp_FreeString(str) bind(C, name="kwxApp_FreeString")
+            import :: c_ptr
+            type(c_ptr), value :: str
+        end subroutine kwxApp_FreeString
+
+        function kwxApp_GetOsVersion(major, minor) bind(C, name="kwxApp_GetOsVersion")
+            import :: c_ptr, c_int
+            type(c_ptr), value :: major, minor
+            integer(c_int) :: kwxApp_GetOsVersion
+        end function kwxApp_GetOsVersion
+
+        function kwxApp_GetOsDescription() bind(C, name="kwxApp_GetOsDescription")
+            import :: c_ptr
+            type(c_ptr) :: kwxApp_GetOsDescription
+        end function kwxApp_GetOsDescription
+
+        function kwxApp_GetUserId() bind(C, name="kwxApp_GetUserId")
+            import :: c_ptr
+            type(c_ptr) :: kwxApp_GetUserId
+        end function kwxApp_GetUserId
+
+        function kwxApp_GetUserName() bind(C, name="kwxApp_GetUserName")
+            import :: c_ptr
+            type(c_ptr) :: kwxApp_GetUserName
+        end function kwxApp_GetUserName
+
+        subroutine kwxApp_EnableTooltips(enable) bind(C, name="kwxApp_EnableTooltips")
+            import :: c_int
+            integer(c_int), value :: enable
+        end subroutine kwxApp_EnableTooltips
+
+        subroutine kwxApp_SetTooltipDelay(milliseconds) bind(C, name="kwxApp_SetTooltipDelay")
+            import :: c_int
+            integer(c_int), value :: milliseconds
+        end subroutine kwxApp_SetTooltipDelay
+
+        subroutine kwxApp_Sleep(seconds) bind(C, name="kwxApp_Sleep")
+            import :: c_int
+            integer(c_int), value :: seconds
+        end subroutine kwxApp_Sleep
+
+        subroutine kwxApp_MilliSleep(milliseconds) bind(C, name="kwxApp_MilliSleep")
+            import :: c_int
+            integer(c_int), value :: milliseconds
+        end subroutine kwxApp_MilliSleep
+
+        function kwxApp_FindWindowById(id, parent) bind(C, name="kwxApp_FindWindowById")
+            import :: c_ptr, c_int
+            integer(c_int), value :: id
+            type(c_ptr), value :: parent
+            type(c_ptr) :: kwxApp_FindWindowById
+        end function kwxApp_FindWindowById
+
+        function kwxApp_FindWindowByLabel(label, parent) &
+            bind(C, name="kwxApp_FindWindowByLabel")
+            import :: c_ptr
+            type(c_ptr), value :: label, parent
+            type(c_ptr) :: kwxApp_FindWindowByLabel
+        end function kwxApp_FindWindowByLabel
+
+        function kwxApp_FindWindowByName(name, parent) &
+            bind(C, name="kwxApp_FindWindowByName")
+            import :: c_ptr
+            type(c_ptr), value :: name, parent
+            type(c_ptr) :: kwxApp_FindWindowByName
+        end function kwxApp_FindWindowByName
+
+        subroutine kwxApp_SetIdleCallback(interval_ms, callback_func, callback_data) &
+            bind(C, name="kwxApp_SetIdleCallback")
+            import :: c_ptr, c_int, c_funptr
+            integer(c_int), value :: interval_ms
+            type(c_funptr), value :: callback_func
+            type(c_ptr), value :: callback_data
+        end subroutine kwxApp_SetIdleCallback
+
+        function kwxApp_GetIdleInterval() bind(C, name="kwxApp_GetIdleInterval")
+            import :: c_int
+            integer(c_int) :: kwxApp_GetIdleInterval
+        end function kwxApp_GetIdleInterval
+    end interface
+
+contains
+
+    !---------------------------------------------------------------------------
+    ! Initialize wxWidgets application
+    ! Returns .true. on success, .false. on failure
+    !---------------------------------------------------------------------------
+    function wx_initialize() result(success)
+        logical :: success
+        integer(c_int) :: result
+
+        ! Call with no command line args (0, NULL)
+        result = kwxApp_Initialize(0_c_int, c_null_ptr)
+        success = (result /= 0)
+    end function wx_initialize
+
+    !---------------------------------------------------------------------------
+    ! Run the main event loop
+    ! Returns the application exit code
+    !---------------------------------------------------------------------------
+    function wx_main_loop() result(exit_code)
+        integer :: exit_code
+
+        exit_code = int(kwxApp_MainLoop())
+    end function wx_main_loop
+
+    !---------------------------------------------------------------------------
+    ! Exit the main event loop (call from an event handler)
+    !---------------------------------------------------------------------------
+    subroutine wx_exit_main_loop()
+        call kwxApp_ExitMainLoop()
+    end subroutine wx_exit_main_loop
+
+    !---------------------------------------------------------------------------
+    ! Shutdown wxWidgets and clean up
+    !---------------------------------------------------------------------------
+    subroutine wx_shutdown()
+        call kwxApp_Shutdown()
+    end subroutine wx_shutdown
+
+    !---------------------------------------------------------------------------
+    ! Check if the application is terminating
+    !---------------------------------------------------------------------------
+    function wx_is_terminating() result(terminating)
+        logical :: terminating
+
+        terminating = (kwxApp_IsTerminating() /= 0)
+    end function wx_is_terminating
+
+    !---------------------------------------------------------------------------
+    ! Set application name (shown in dialogs, config files, etc.)
+    !---------------------------------------------------------------------------
+    subroutine wx_set_app_name(name)
+        character(len=*), intent(in) :: name
+        character(len=:, kind=c_char), allocatable :: c_name
+
+        c_name = trim(name) // c_null_char
+        call kwxApp_SetAppName(c_name)
+    end subroutine wx_set_app_name
+
+    !---------------------------------------------------------------------------
+    ! Get application name
+    !---------------------------------------------------------------------------
+    function wx_get_app_name() result(name)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
+        character(len=:), allocatable :: name
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=1024), pointer :: f_str
+        integer :: n
+
+        c_str = kwxApp_GetAppName()
+        if (.not. c_associated(c_str)) then
+            name = ""
+            return
+        end if
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            name = ""
+        else
+            name = f_str(1:n-1)
+        end if
+    end function wx_get_app_name
+
+    !---------------------------------------------------------------------------
+    ! Set vendor name
+    !---------------------------------------------------------------------------
+    subroutine wx_set_vendor_name(name)
+        character(len=*), intent(in) :: name
+        character(len=:, kind=c_char), allocatable :: c_name
+
+        c_name = trim(name) // c_null_char
+        call kwxApp_SetVendorName(c_name)
+    end subroutine wx_set_vendor_name
+
+    !---------------------------------------------------------------------------
+    ! Get vendor name
+    !---------------------------------------------------------------------------
+    function wx_get_vendor_name() result(name)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
+        character(len=:), allocatable :: name
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=1024), pointer :: f_str
+        integer :: n
+
+        c_str = kwxApp_GetVendorName()
+        if (.not. c_associated(c_str)) then
+            name = ""
+            return
+        end if
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            name = ""
+        else
+            name = f_str(1:n-1)
+        end if
+    end function wx_get_vendor_name
+
+    !---------------------------------------------------------------------------
+    ! Set top-level window
+    !---------------------------------------------------------------------------
+    subroutine wx_set_top_window(window)
+        class(wxWindow_t), intent(in) :: window
+
+        call kwxApp_SetTopWindow(window%ptr)
+    end subroutine wx_set_top_window
+
+    !---------------------------------------------------------------------------
+    ! Get top-level window
+    !---------------------------------------------------------------------------
+    function wx_get_top_window() result(window)
+        type(wxWindow_t) :: window
+
+        window%ptr = kwxApp_GetTopWindow()
+    end function wx_get_top_window
+
+    !---------------------------------------------------------------------------
+    ! Set whether app exits when last frame is deleted
+    !---------------------------------------------------------------------------
+    subroutine wx_set_exit_on_frame_delete(flag)
+        logical, intent(in) :: flag
+        integer(c_int) :: c_flag
+
+        if (flag) then
+            c_flag = 1
+        else
+            c_flag = 0
+        end if
+        call kwxApp_SetExitOnFrameDelete(c_flag)
+    end subroutine wx_set_exit_on_frame_delete
+
+    !---------------------------------------------------------------------------
+    ! Get whether app exits when last frame is deleted
+    !---------------------------------------------------------------------------
+    function wx_get_exit_on_frame_delete() result(flag)
+        logical :: flag
+
+        flag = (kwxApp_GetExitOnFrameDelete() /= 0)
+    end function wx_get_exit_on_frame_delete
+
+    !---------------------------------------------------------------------------
+    ! Get display size in pixels
+    !---------------------------------------------------------------------------
+    subroutine wx_get_display_size(width, height)
+        integer, intent(out) :: width, height
+        integer(c_int) :: c_width, c_height
+
+        call kwxApp_GetDisplaySize(c_width, c_height)
+        width = int(c_width)
+        height = int(c_height)
+    end subroutine wx_get_display_size
+
+    !---------------------------------------------------------------------------
+    ! Get current mouse position
+    !---------------------------------------------------------------------------
+    subroutine wx_get_mouse_position(x, y)
+        integer, intent(out) :: x, y
+        integer(c_int) :: c_x, c_y
+
+        call kwxApp_GetMousePosition(c_x, c_y)
+        x = int(c_x)
+        y = int(c_y)
+    end subroutine wx_get_mouse_position
+
+    !---------------------------------------------------------------------------
+    ! Check if there are pending events
+    !---------------------------------------------------------------------------
+    function wx_pending() result(has_pending)
+        logical :: has_pending
+
+        has_pending = (kwxApp_Pending() /= 0)
+    end function wx_pending
+
+    !---------------------------------------------------------------------------
+    ! Dispatch the next event
+    !---------------------------------------------------------------------------
+    subroutine wx_dispatch()
+        call kwxApp_Dispatch()
+    end subroutine wx_dispatch
+
+    !---------------------------------------------------------------------------
+    ! Yield to allow pending events to be processed
+    !---------------------------------------------------------------------------
+    function wx_yield() result(yielded)
+        logical :: yielded
+
+        yielded = (kwxApp_Yield() /= 0)
+    end function wx_yield
+
+    !---------------------------------------------------------------------------
+    ! Safe yield (for use from event handlers)
+    !---------------------------------------------------------------------------
+    function wx_safe_yield(window) result(yielded)
+        type(wxWindow_t), intent(in), optional :: window
+        logical :: yielded
+        type(c_ptr) :: win_ptr
+
+        if (present(window)) then
+            win_ptr = window%ptr
+        else
+            win_ptr = c_null_ptr
+        end if
+        yielded = (kwxApp_SafeYield(win_ptr) /= 0)
+    end function wx_safe_yield
+
+    !---------------------------------------------------------------------------
+    ! Initialize all image handlers (PNG, JPEG, etc.)
+    !---------------------------------------------------------------------------
+    subroutine wx_init_all_image_handlers()
+        call kwxApp_InitAllImageHandlers()
+    end subroutine wx_init_all_image_handlers
+
+    !---------------------------------------------------------------------------
+    ! System bell
+    !---------------------------------------------------------------------------
+    subroutine wx_bell()
+        call kwxApp_Bell()
+    end subroutine wx_bell
+
+    !---------------------------------------------------------------------------
+    ! Sleep for a given number of seconds
+    !---------------------------------------------------------------------------
+    subroutine wx_sleep(seconds)
+        integer, intent(in) :: seconds
+        call kwxApp_Sleep(int(seconds, c_int))
+    end subroutine wx_sleep
+
+    !---------------------------------------------------------------------------
+    ! Sleep for a given number of milliseconds
+    !---------------------------------------------------------------------------
+    subroutine wx_milli_sleep(milliseconds)
+        integer, intent(in) :: milliseconds
+        call kwxApp_MilliSleep(int(milliseconds, c_int))
+    end subroutine wx_milli_sleep
+
+    !---------------------------------------------------------------------------
+    ! Enable or disable tooltips globally
+    !---------------------------------------------------------------------------
+    subroutine wx_enable_tooltips(enable)
+        logical, intent(in) :: enable
+        integer(c_int) :: c_enable
+
+        c_enable = 0
+        if (enable) c_enable = 1
+        call kwxApp_EnableTooltips(c_enable)
+    end subroutine wx_enable_tooltips
+
+    !---------------------------------------------------------------------------
+    ! Set tooltip delay in milliseconds
+    !---------------------------------------------------------------------------
+    subroutine wx_set_tooltip_delay(milliseconds)
+        integer, intent(in) :: milliseconds
+        call kwxApp_SetTooltipDelay(int(milliseconds, c_int))
+    end subroutine wx_set_tooltip_delay
+
+    !---------------------------------------------------------------------------
+    ! Get OS version
+    ! Returns OS type integer; major/minor are optional output integers
+    !---------------------------------------------------------------------------
+    function wx_get_os_version(major, minor) result(os_type)
+        integer, intent(out), optional :: major, minor
+        integer :: os_type
+        integer(c_int), target :: c_major, c_minor
+        type(c_ptr) :: p_major, p_minor
+
+        ! Pass pointers if caller wants the values
+        if (present(major)) then
+            p_major = c_loc(c_major)
+        else
+            p_major = c_null_ptr
+        end if
+        if (present(minor)) then
+            p_minor = c_loc(c_minor)
+        else
+            p_minor = c_null_ptr
+        end if
+
+        os_type = int(kwxApp_GetOsVersion(p_major, p_minor))
+        if (present(major)) major = int(c_major)
+        if (present(minor)) minor = int(c_minor)
+    end function wx_get_os_version
+
+    !---------------------------------------------------------------------------
+    ! Get OS description string
+    !---------------------------------------------------------------------------
+    function wx_get_os_description() result(desc)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
+        character(len=:), allocatable :: desc
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=512), pointer :: f_str
+        integer :: n
+
+        c_str = kwxApp_GetOsDescription()
+        if (.not. c_associated(c_str)) then
+            desc = ""
+            return
+        end if
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            desc = ""
+        else
+            desc = f_str(1:n-1)
+        end if
+        call kwxApp_FreeString(c_str)
+    end function wx_get_os_description
+
+    !---------------------------------------------------------------------------
+    ! Get user login ID
+    !---------------------------------------------------------------------------
+    function wx_get_user_id() result(uid)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
+        character(len=:), allocatable :: uid
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=256), pointer :: f_str
+        integer :: n
+
+        c_str = kwxApp_GetUserId()
+        if (.not. c_associated(c_str)) then
+            uid = ""
+            return
+        end if
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            uid = ""
+        else
+            uid = f_str(1:n-1)
+        end if
+        call kwxApp_FreeString(c_str)
+    end function wx_get_user_id
+
+    !---------------------------------------------------------------------------
+    ! Get user display name
+    !---------------------------------------------------------------------------
+    function wx_get_user_name() result(uname)
+        use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_null_char
+        character(len=:), allocatable :: uname
+        type(c_ptr) :: c_str
+        character(kind=c_char, len=256), pointer :: f_str
+        integer :: n
+
+        c_str = kwxApp_GetUserName()
+        if (.not. c_associated(c_str)) then
+            uname = ""
+            return
+        end if
+        call c_f_pointer(c_str, f_str)
+        n = index(f_str, c_null_char)
+        if (n <= 1) then
+            uname = ""
+        else
+            uname = f_str(1:n-1)
+        end if
+        call kwxApp_FreeString(c_str)
+    end function wx_get_user_name
+
+    !---------------------------------------------------------------------------
+    ! Find a window by its integer ID
+    ! parent: search only children of this window (optional, default: all windows)
+    ! Returns wxWindow_t (check %is_valid() before use)
+    !---------------------------------------------------------------------------
+    function wx_find_window_by_id(id, parent) result(window)
+        integer, intent(in) :: id
+        type(wxWindow_t), intent(in), optional :: parent
+        type(wxWindow_t) :: window
+        type(c_ptr) :: parent_ptr
+
+        if (present(parent)) then
+            parent_ptr = parent%ptr
+        else
+            parent_ptr = c_null_ptr
+        end if
+        window%ptr = kwxApp_FindWindowById(int(id, c_int), parent_ptr)
+    end function wx_find_window_by_id
+
+    !---------------------------------------------------------------------------
+    ! Find a window by its user-visible label
+    !---------------------------------------------------------------------------
+    function wx_find_window_by_label(label, parent) result(window)
+        character(len=*), intent(in) :: label
+        type(wxWindow_t), intent(in), optional :: parent
+        type(wxWindow_t) :: window
+        type(c_ptr) :: parent_ptr
+        ! Convert to null-terminated C string
+        character(kind=c_char, len=len(label)+1), target :: c_label
+
+        c_label = label // c_null_char
+        if (present(parent)) then
+            parent_ptr = parent%ptr
+        else
+            parent_ptr = c_null_ptr
+        end if
+        window%ptr = kwxApp_FindWindowByLabel(c_loc(c_label), parent_ptr)
+    end function wx_find_window_by_label
+
+    !---------------------------------------------------------------------------
+    ! Find a window by its programmatic name (set with SetName)
+    !---------------------------------------------------------------------------
+    function wx_find_window_by_name(name, parent) result(window)
+        character(len=*), intent(in) :: name
+        type(wxWindow_t), intent(in), optional :: parent
+        type(wxWindow_t) :: window
+        type(c_ptr) :: parent_ptr
+        character(kind=c_char, len=len(name)+1), target :: c_name
+
+        c_name = name // c_null_char
+        if (present(parent)) then
+            parent_ptr = parent%ptr
+        else
+            parent_ptr = c_null_ptr
+        end if
+        window%ptr = kwxApp_FindWindowByName(c_loc(c_name), parent_ptr)
+    end function wx_find_window_by_name
+
+    !---------------------------------------------------------------------------
+    ! Set idle callback
+    ! interval_ms: polling interval in ms (0 = disabled)
+    ! callback:    c_funptr to a subroutine(data) bind(C) — one-arg idle callback
+    ! data:        optional opaque data pointer passed to callback
+    !---------------------------------------------------------------------------
+    subroutine wx_set_idle_callback(interval_ms, callback, data)
+        integer, intent(in) :: interval_ms
+        type(c_funptr), intent(in), value :: callback
+        type(c_ptr), intent(in), optional :: data
+        type(c_ptr) :: data_ptr
+
+        data_ptr = c_null_ptr
+        if (present(data)) data_ptr = data
+        call kwxApp_SetIdleCallback(int(interval_ms, c_int), callback, data_ptr)
+    end subroutine wx_set_idle_callback
+
+    !---------------------------------------------------------------------------
+    ! Get current idle callback interval (0 if disabled)
+    !---------------------------------------------------------------------------
+    function wx_get_idle_interval() result(interval_ms)
+        integer :: interval_ms
+        interval_ms = int(kwxApp_GetIdleInterval())
+    end function wx_get_idle_interval
+
+end module wx_app
+)F90APP";
+
+// One row per module procedure wx_app.f90 declares, in emission order.  The anchor is the exact
+// leading text of the declaration in the emitted module, which is what CheckLayerTable claims and
+// what EndFile resolves to a 1-based line.
+static const std::array<LayerFunctionSpec, 34> kFortranAppLayer = { {
+    { .name = "wx_initialize",
+      .params = {},
+      .ret = "logical",
+      .anchor = "    function wx_initialize() result(success)" },
+    { .name = "wx_main_loop",
+      .params = {},
+      .ret = "integer",
+      .anchor = "    function wx_main_loop() result(exit_code)" },
+    { .name = "wx_exit_main_loop",
+      .params = {},
+      .ret = "void",
+      .anchor = "    subroutine wx_exit_main_loop()" },
+    { .name = "wx_shutdown",
+      .params = {},
+      .ret = "void",
+      .anchor = "    subroutine wx_shutdown()" },
+    { .name = "wx_is_terminating",
+      .params = {},
+      .ret = "logical",
+      .anchor = "    function wx_is_terminating() result(terminating)" },
+    { .name = "wx_set_app_name",
+      .params = { "name" },
+      .ret = "void",
+      .anchor = "    subroutine wx_set_app_name(name)" },
+    { .name = "wx_get_app_name",
+      .params = {},
+      .ret = "character(len=:), allocatable",
+      .anchor = "    function wx_get_app_name() result(name)" },
+    { .name = "wx_set_vendor_name",
+      .params = { "name" },
+      .ret = "void",
+      .anchor = "    subroutine wx_set_vendor_name(name)" },
+    { .name = "wx_get_vendor_name",
+      .params = {},
+      .ret = "character(len=:), allocatable",
+      .anchor = "    function wx_get_vendor_name() result(name)" },
+    { .name = "wx_set_top_window",
+      .params = { "window" },
+      .ret = "void",
+      .anchor = "    subroutine wx_set_top_window(window)" },
+    { .name = "wx_get_top_window",
+      .params = {},
+      .ret = "type(wxWindow_t)",
+      .anchor = "    function wx_get_top_window() result(window)" },
+    { .name = "wx_set_exit_on_frame_delete",
+      .params = { "flag" },
+      .ret = "void",
+      .anchor = "    subroutine wx_set_exit_on_frame_delete(flag)" },
+    { .name = "wx_get_exit_on_frame_delete",
+      .params = {},
+      .ret = "logical",
+      .anchor = "    function wx_get_exit_on_frame_delete() result(flag)" },
+    { .name = "wx_get_display_size",
+      .params = { "width", "height" },
+      .ret = "void",
+      .anchor = "    subroutine wx_get_display_size(width, height)" },
+    { .name = "wx_get_mouse_position",
+      .params = { "x", "y" },
+      .ret = "void",
+      .anchor = "    subroutine wx_get_mouse_position(x, y)" },
+    { .name = "wx_pending",
+      .params = {},
+      .ret = "logical",
+      .anchor = "    function wx_pending() result(has_pending)" },
+    { .name = "wx_dispatch",
+      .params = {},
+      .ret = "void",
+      .anchor = "    subroutine wx_dispatch()" },
+    { .name = "wx_yield",
+      .params = {},
+      .ret = "logical",
+      .anchor = "    function wx_yield() result(yielded)" },
+    { .name = "wx_safe_yield",
+      .params = { "window" },
+      .ret = "logical",
+      .anchor = "    function wx_safe_yield(window) result(yielded)" },
+    { .name = "wx_init_all_image_handlers",
+      .params = {},
+      .ret = "void",
+      .anchor = "    subroutine wx_init_all_image_handlers()" },
+    { .name = "wx_bell", .params = {}, .ret = "void", .anchor = "    subroutine wx_bell()" },
+    { .name = "wx_sleep",
+      .params = { "seconds" },
+      .ret = "void",
+      .anchor = "    subroutine wx_sleep(seconds)" },
+    { .name = "wx_milli_sleep",
+      .params = { "milliseconds" },
+      .ret = "void",
+      .anchor = "    subroutine wx_milli_sleep(milliseconds)" },
+    { .name = "wx_enable_tooltips",
+      .params = { "enable" },
+      .ret = "void",
+      .anchor = "    subroutine wx_enable_tooltips(enable)" },
+    { .name = "wx_set_tooltip_delay",
+      .params = { "milliseconds" },
+      .ret = "void",
+      .anchor = "    subroutine wx_set_tooltip_delay(milliseconds)" },
+    { .name = "wx_get_os_version",
+      .params = { "major", "minor" },
+      .ret = "integer",
+      .anchor = "    function wx_get_os_version(major, minor) result(os_type)" },
+    { .name = "wx_get_os_description",
+      .params = {},
+      .ret = "character(len=:), allocatable",
+      .anchor = "    function wx_get_os_description() result(desc)" },
+    { .name = "wx_get_user_id",
+      .params = {},
+      .ret = "character(len=:), allocatable",
+      .anchor = "    function wx_get_user_id() result(uid)" },
+    { .name = "wx_get_user_name",
+      .params = {},
+      .ret = "character(len=:), allocatable",
+      .anchor = "    function wx_get_user_name() result(uname)" },
+    { .name = "wx_find_window_by_id",
+      .params = { "id", "parent" },
+      .ret = "type(wxWindow_t)",
+      .anchor = "    function wx_find_window_by_id(id, parent) result(window)" },
+    { .name = "wx_find_window_by_label",
+      .params = { "label", "parent" },
+      .ret = "type(wxWindow_t)",
+      .anchor = "    function wx_find_window_by_label(label, parent) result(window)" },
+    { .name = "wx_find_window_by_name",
+      .params = { "name", "parent" },
+      .ret = "type(wxWindow_t)",
+      .anchor = "    function wx_find_window_by_name(name, parent) result(window)" },
+    { .name = "wx_set_idle_callback",
+      .params = { "interval_ms", "callback", "data" },
+      .ret = "void",
+      .anchor = "    subroutine wx_set_idle_callback(interval_ms, callback, data)" },
+    { .name = "wx_get_idle_interval",
+      .params = {},
+      .ret = "integer",
+      .anchor = "    function wx_get_idle_interval() result(interval_ms)" },
+} };
+
+// Emit the application lifecycle module. The file lives in the app tree, never in the API
+// tree, so Generate() does not write it.
+void FortranEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
+                                 const fs::path& app_dir)
+{
+    ResetDiagnostics();
+    diagnostics_.clear();
+    const DiagnosticSinkScope sink_scope(*this);
+
+    if (!EnsureDirectory(app_dir))
+    {
+        return;
+    }
+
+    // Buffered so the bytes written and the bytes recorded are the same string.
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer, "!");
+    buffer << FORTRAN_APP_MODULE;
+
+    ConditionalFileWriter writer(app_dir / "wx_app.f90");
+    writer << buffer.str();
+
+    RecordSurfaceAppLayer();
+
+    std::println(stderr, "Fortran app: checked wx_app.f90 in {}", app_dir.string());
+}
+
+void FortranEmitter::RecordSurfaceAppLayer() const
+{
+    SurfaceRecorder* const recorder = surface_recorder();
+    if (recorder == nullptr)
+    {
+        return;
+    }
+
+    std::ostringstream buffer;
+    WriteGeneratedAppHeader(buffer, "!");
+    buffer << FORTRAN_APP_MODULE;
+    const std::string text = buffer.str();
+
+    recorder->BeginFile("wx_app.f90");
+    recorder->SetAppGroup("wx/wx_app.f90",
+                          { "App output: written by generate-app, not by generate." });
+    std::ignore = CheckLayerTable(kFortranAppLayer, text, kFortranLayerPrefixes, "wx/wx_app.f90");
+    for (const LayerFunctionSpec& row: kFortranAppLayer)
+    {
+        recorder->AddApp(SurfaceLayerItem { .name = std::string(row.name),
+                                            .params = row.params,
+                                            .ret = row.ret,
+                                            .summary = row.summary,
+                                            .anchor = std::string(row.anchor),
+                                            .owned = row.owned,
+                                            .dispose = row.dispose });
+    }
+    recorder->EndFile(text);
+    recorder->AddAppFile("wx/wx_app.f90");
 }
 
 // -------------------------------------------------------------------------
@@ -2816,7 +5173,9 @@ using FortranDeclarationArities = std::map<std::string, std::set<std::size_t>>;
         state.type_name = type_iter->second + "_t";
 
         std::set<std::string> emitted_c_functions;
-        CollectFortranClassProcedures(state, *class_info, ffi_data, type_names,
+        // This index only resolves names, so a diagnostic a real emission would record is not
+        // collected here.
+        CollectFortranClassProcedures(state, *class_info, ffi_data, type_names, nullptr,
                                       emitted_c_functions);
 
         std::map<std::string, FortranUiProcedure>& module_procedures = index[class_name];
@@ -2854,7 +5213,7 @@ struct FortranUiResolution
         std::string base_identifier;
         if (is_destructor)
         {
-            base_identifier = FortranSanitizeIdentifier(ToSnakeCase(owner), 40) + "_delete";
+            base_identifier = FortranDestructorIdentifier(owner);
         }
         else
         {
@@ -2868,7 +5227,7 @@ struct FortranUiResolution
             return FortranUiResolution { .procedure = &procedure_iter->second, .owner = owner };
         }
     }
-    return {};
+    return FortranUiResolution {};
 }
 
 // Dummy arguments of an emitted wrapper procedure, read back from its own text.  Every dummy
@@ -3104,7 +5463,7 @@ struct FortranUiResolution
         }
         return callable;
     }
-    return {};
+    return UiCallable {};
 }
 
 [[nodiscard]] static UiCallable FortranUiConstructorCallable(const ParsedFFI& ffi_data,
@@ -3114,13 +5473,13 @@ struct FortranUiResolution
     const FunctionDecl* const func = UiFindConstructor(ffi_data, class_name);
     if (func == nullptr)
     {
-        return {};
+        return UiCallable {};
     }
     const FortranUiResolution resolution =
         FindFortranUiProcedure(index, ffi_data, class_name, *func);
     if (resolution.procedure == nullptr)
     {
-        return {};
+        return UiCallable {};
     }
 
     UiCallable callable {};
@@ -3172,7 +5531,7 @@ struct FortranUiResolution
         descriptor.classes.find(class_name);
     if (class_iter == descriptor.classes.end())
     {
-        return {};
+        return UiCallable {};
     }
     const std::map<std::string, UiCallable>::const_iterator role_iter =
         class_iter->second.roles.find(role);
@@ -3524,16 +5883,19 @@ UiDescriptor FortranEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) cons
     MarkFortranUiUnavailable(descriptor.std_buttons.realize, "no_method");
 
     // ---- app ----
-    // A Fortran consumer owns the entry point: it writes the program unit and drives the main
-    // loop, so kwxgen emits no entry procedure. That absence is recorded by emit_entry below;
-    // there is no template to render.
-    descriptor.app.entry = std::string {};
-    descriptor.app.entry_signature = std::string {};
-    // The port supplies wx_set_top_window in its own wx_app.f90, outside the generated
-    // output, so no emitted procedure carries this idiom.
+    // GenerateApp() writes the complete wx_app.f90 module into the app tree, so the entry the
+    // descriptor names is the emitted procedure wx_main_loop. It is a module function, not a
+    // program unit: the Fortran consumer still writes the program unit that calls it.
+    descriptor.app.entry = "wx_main_loop";
+    descriptor.app.entry_signature = "function wx_main_loop() result(exit_code)";
+    descriptor.app.emit_entry = true;
+    // wx_set_top_window is emitted by GenerateApp() in wx_app.f90, not by Generate(), so
+    // VerifyUiDescriptor() also collects declarations from FORTRAN_APP_MODULE.
     descriptor.app.set_top_window = UiCallable {};
-    MarkFortranUiUnavailable(descriptor.app.set_top_window, "hand_maintained");
-    descriptor.app.emit_entry = false;
+    descriptor.app.set_top_window.symbol = "wx_set_top_window";
+    descriptor.app.set_top_window.idiom = "procedure";
+    const UiParam top_window_param { .name = "window", .type = "class(wxWindow_t), intent(in)" };
+    descriptor.app.set_top_window.params = { top_window_param };
 
     return descriptor;
 }
@@ -3639,7 +6001,7 @@ std::vector<std::string> FortranEmitter::VerifyUiDescriptor(const UiDescriptor& 
             {
                 continue;
             }
-            std::ifstream input(entry.path(), std::ios::binary);
+            const std::ifstream input(entry.path(), std::ios::binary);
             if (!input.is_open())
             {
                 continue;
@@ -3649,6 +6011,10 @@ std::vector<std::string> FortranEmitter::VerifyUiDescriptor(const UiDescriptor& 
             CollectFortranDeclarations(buffer.str(), arities);
         }
     }
+
+    // Generate() writes the API tree only; wx_app.f90 comes from GenerateApp() into the app
+    // tree, so the app module's declarations are collected from the text GenerateApp() writes.
+    CollectFortranDeclarations(std::string(FORTRAN_APP_MODULE), arities);
 
     std::vector<std::pair<std::string, const UiCallable*>> callables;
     CollectFortranUiDescriptorCallables(descriptor, callables);

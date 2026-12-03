@@ -22,6 +22,7 @@ class TypeScriptEmitter : public LanguageEmitter
 {
 public:
     void Generate(const ParsedFFI& ffi, const std::filesystem::path& out_dir) override;
+    void GenerateApp(const ParsedFFI& parsed_ffi, const std::filesystem::path& app_dir) override;
     // Intentionally unsupported: this emitter has no independent Verify implementation.
     // Real verification of generated TypeScript is done by VerifyGeneratedFiles() /
     // the `kwxgen verify` command.  Any generic caller receives a guaranteed failure.
@@ -40,30 +41,42 @@ private:
     static void GenerateFfi(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
 
     // Emits kwx_constants_gen.ts — table-backed events, keys, and constants.
-    static void GenerateConstants(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
+    static void GenerateConstants(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
+                                  SurfaceRecorder* recorder);
 
     // Emits kwx_constants_table_gen.cpp — the lazily-filled integer constant table.
     static void GenerateConstantsTableC(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
 
     // Emits kwx_free_functions_gen.ts — free-function TypeScript wrappers.
-    static void GenerateFreeFunctions(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
+    static void GenerateFreeFunctions(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
+                                      SurfaceRecorder* recorder);
 
     // Emits kwx_class_registry_gen.ts — runtime registry of generated wrapper classes.
     static void GenerateClassRegistry(const std::filesystem::path& out_dir);
 
     // Emits wx{Class}_gen.ts for each class that has methods.
-    static void GenerateClassFiles(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
+    static void GenerateClassFiles(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
+                                   SurfaceRecorder* recorder);
 
     // Emits kwx_gen.ts — barrel re-export of all generated modules.
     static void GenerateIndex(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
 
+    // Emits kwxApp.ts — the runtime's application lifecycle layer.
+    static void GenerateAppFile(const std::filesystem::path& app_dir);
+
+    // Records kwxApp.ts in the --wx_surface manifest, from exactly the text GenerateAppFile
+    // emits.  Called at the end of Generate(); does nothing when no recorder is installed.
+    void RecordSurfaceAppLayer() const;
+
     // Emits the body of a single TypeScript class wrapper file.
     static void EmitClassFile(std::ostream& output, const ClassInfo& cls, const ParsedFFI& ffi,
                               const std::unordered_map<std::string, const ClassInfo*>& class_index,
-                              const std::unordered_set<std::string>& wrapped_classes);
+                              const std::unordered_set<std::string>& wrapped_classes,
+                              SurfaceRecorder* recorder);
 
     // Emits kwx_helpers_gen.ts — wxString conversion utilities for generated code.
-    static void GenerateHelpers(const ParsedFFI& ffi, const std::filesystem::path& out_dir);
+    static void GenerateHelpers(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
+                                SurfaceRecorder* recorder);
 
     // The generation sequence without the progress summary, so VerifyUiDescriptor can rebuild
     // the tree from the model the descriptor was built from.

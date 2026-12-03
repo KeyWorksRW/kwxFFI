@@ -425,6 +425,25 @@ defines required roles for that class. The exceptions are the classes listed in 
 tree and the text-like controls whose value a form declares — which publish the roles named
 there as well.
 
+### 2.4 The `app` role is generated for every backend
+
+`hand_maintained` stays in the reason vocabulary (§6) for other roles, but **no `app.*` callable
+uses it any more**: every backend names a generated symbol for `app.set_top_window`, and
+`app.emit_entry` is `true` exactly where the generated file owns the process entry point.
+
+| backend | `emit_entry` | `entry` | `set_top_window` |
+|---|---|---|---|
+| `fortran` | `true` | `wx_main_loop` (`function wx_main_loop() result(exit_code)`) | `wx_set_top_window` |
+| `go` | `true` | `Run` (`func Run(onInit func() bool)`) | `SetTopWindow` |
+| `julia` | `true` | `run_app` (`run_app(setup::Function; app_name::String="wxApp")`) | `kwxapp_settopwindow` |
+| `lua` | `false` | `kwxffi_idiomatic_gen` (host `src/main.cpp` owns the loop) | `SetTopWindow` |
+| `rust` | `false` | `main` (already in the crate's host; not emitted) | `app_host::set_top_window` |
+| `typescript` | `true` | `run` (`run(): number`) | `setTopWindow` |
+
+The entry shapes are deliberately not unified; each reproduces the signature the consumer repo
+already publishes. `docs/runtime_contract.md` lists the files each backend owns and the one
+host file (`kwxLuaJIT/src/main.cpp`) that stays outside the generated tree.
+
 ---
 
 ## 3. Closed role vocabulary

@@ -21,9 +21,12 @@ extern "C"
         delete self;
     }
 
-    EXPORT int wxToolBar_AddControl(wxToolBar* self, wxControl* ctrl)
+    // Signature change: this returns the created tool and forwards the control's toolbar label.
+    // Both used to be dropped here, so a port could reach neither the tool handle nor the label.
+    EXPORT wxToolBarToolBase* wxToolBar_AddControl(wxToolBar* self, wxControl* ctrl,
+                                                   const wxString& label = wxEmptyString)
     {
-        return self->AddControl(ctrl) != nullptr;
+        return self->AddControl(ctrl, label);
     }
 
     EXPORT wxToolBarToolBase* wxToolBar_AddSeparator(wxToolBar* self)
@@ -33,17 +36,30 @@ extern "C"
 
     EXPORT wxToolBarToolBase* wxToolBar_AddTool(wxToolBar* self, int toolid, const wxString& label,
                                                 const wxBitmap& bitmap, const wxBitmap& bmpDisabled,
-                                                wxItemKind kind = wxITEM_NORMAL,
-                                                const wxString& shortHelp = wxEmptyString,
-                                                const wxString& longHelp = wxEmptyString,
-                                                wxObject* data = nullptr)
+                                                wxItemKind kind, const wxString& shortHelp,
+                                                const wxString& longHelp, wxObject* data)
     {
         // the full AddTool() function
         //
         // If bmpDisabled is wxNullBitmap, a shadowed version of the normal bitmap
         // is created and used as the disabled image.
-        return self->AddTool(toolid, label, bitmap, bmpDisabled, wxITEM_NORMAL, shortHelp, longHelp,
-                             data);
+        //
+        // `kind` must reach wxToolBar::AddTool unchanged: forcing a normal tool here made a
+        // dropdown/check/radio tool fail wx's own SetDropdownMenu() assertion.
+        return self->AddTool(toolid, label, bitmap, bmpDisabled, kind, shortHelp, longHelp, data);
+    }
+
+    // The wxBitmapBundle overload of wxToolBar::AddTool: the bundle picks the variant that fits
+    // the current bitmap size and DPI. `kind` is forwarded, never forced.
+    EXPORT wxToolBarToolBase* wxToolBar_AddToolBundle(wxToolBar* self, int toolid,
+                                                      const wxString& label,
+                                                      const wxBitmapBundle& bitmap,
+                                                      const wxBitmapBundle& bmpDisabled, int kind,
+                                                      const wxString& shortHelp,
+                                                      const wxString& longHelp, wxObject* data)
+    {
+        return self->AddTool(toolid, label, bitmap, bmpDisabled, (wxItemKind) kind, shortHelp,
+                             longHelp, data);
     }
 
     EXPORT int wxToolBar_DeleteTool(wxToolBar* self, int id)
@@ -51,6 +67,17 @@ extern "C"
         return self->DeleteTool(id);
     }
 
+    // Frees a tool detached by wxToolBar_RemoveTool. A tool that is still attached to a toolbar
+    // is owned by that toolbar; deleting it here would leave the toolbar with a dangling entry.
+    EXPORT void wxToolBar_DeleteDetachedTool(wxToolBar* self, wxToolBarToolBase* tool)
+    {
+        wxUnusedVar(self);
+        if (tool == nullptr || tool->GetToolBar() != nullptr)
+        {
+            return;
+        }
+        delete tool;
+    }
     EXPORT int wxToolBar_DeleteToolByPos(wxToolBar* self, int pos)
     {
         return self->DeleteToolByPos(pos);
@@ -136,6 +163,11 @@ extern "C"
         return self->RemoveTool(id);
     }
 
+    // Re-attaches a tool detached by wxToolBar_RemoveTool.
+    EXPORT wxToolBarToolBase* wxToolBar_AddDetachedTool(wxToolBar* self, wxToolBarToolBase* tool)
+    {
+        return self->AddTool(tool);
+    }
     EXPORT void wxToolBar_SetMargins(wxToolBar* self, int x, int y)
     {
 #ifdef __WIN32__
@@ -230,9 +262,9 @@ extern "C"
         return (void*) self->FindToolForPosition((wxCoord) x, (wxCoord) y);
     }
 
-    EXPORT void* wxToolBar_FindById(wxToolBar* self, int id)
+    EXPORT wxToolBarToolBase* wxToolBar_FindById(wxToolBar* self, int id)
     {
-        return (void*) self->FindById(id);
+        return self->FindById(id);
     }
 
     EXPORT int wxToolBar_GetToolPos(wxToolBar* self, int id)
@@ -302,7 +334,7 @@ extern "C"
         return self->GetDirection();
     }
 
-    EXPORT void* wxToolBar_GetToolByPos(wxToolBar* self, int pos)
+    EXPORT wxToolBarToolBase* wxToolBar_GetToolByPos(wxToolBar* self, int pos)
     {
         return self->GetToolByPos(pos);
     }

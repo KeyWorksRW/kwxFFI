@@ -6,6 +6,37 @@
 #include <wx/app.h>
 #include <wx/appprogress.h>
 
+// The wxApp override hooks (the kwxApp class) live in include/kwx_helper_hooks.h, which
+// kwx_wrapper.h does not pull in.
+#include "kwx_helper_hooks.h"
+
+// wxApp is a channel-specific class (wx/msw/app.h, wx/osx/app.h, ...), so the wxApp hook
+// exists only where GUI wxWidgets does.  src/kwx_hooks.cpp gates kwxApp the same way.
+#if wxUSE_GUI
+    #define KWX_HAVE_APP_HOOK 1
+#else
+    #define KWX_HAVE_APP_HOOK 0
+#endif
+
+namespace
+{
+    // The wxApp override hooks live in kwxApp: wxApp itself has no storage for them.  The
+    // application object is created by the kwxFFI bridge itself (src/kwxapp_host.cpp, generated
+    // by `kwxgen generate-app --lang cpp`), which subclasses wxApp as kwxAppImpl and owns
+    // wxTheApp from kwxApp_Initialize() until kwxApp_Shutdown().  A process that starts
+    // wxWidgets through the console path instead gets a wxAppConsole, and a host that installs a
+    // plain wxApp of its own gets neither, so the object wxApp_GetApp() returns is usually NOT a
+    // kwxApp.  Casting it to kwxApp* would be undefined behaviour and writing the callback
+    // through it would corrupt the application object, so install only when it really is a
+    // kwxApp.  An application that must pre-process events from a plain wxApp uses wxEventFilter
+    // with wxEvtHandler_AddFilter (include/kwx_core_extra.h,
+    // include/kwx_helper_eventfilter.h), which is the route wxWidgets itself uses in 3.3.
+    kwxApp* AsKwxApp(wxApp* self)
+    {
+        return dynamic_cast<kwxApp*>(self);
+    }
+}  // namespace
+
 extern "C"
 {
     EXPORT void* wxApp_GetApp()
@@ -50,73 +81,147 @@ extern "C"
         self->ExitMainLoop();
     }
 
+    // Command-line accessors.  wxAppConsoleBase stores the process argc/argv for the
+    // lifetime of the application; each accessor copies what it returns so the caller
+    // owns it (GetCommandLine -> new wxString, GetArgvArray -> new wxArrayString).
+    EXPORT int wxApp_GetArgc(wxApp* self)
+    {
+        return self->argc;
+    }
+
+    EXPORT wxString* wxApp_GetCommandLine(wxApp* self)
+    {
+        const wxString command_line = self->argc > 0 ? self->argv[0] : wxString();
+        return new wxString(command_line);
+    }
+
+    EXPORT wxArrayString* wxApp_GetArgvArray(wxApp* self)
+    {
+        return new wxArrayString(self->argv.GetArguments());
+    }
+
     // ---- Phase 5: wxApp override hooks (include/kwx_helper_hooks.h) ----
 
-    // The portability matrix resolves an ovh row to both kwxApp_SetOn<Method>
-    // and wxApp_SetOn<Method>, so the same setter is exported under the base
-    // name.  Both take the same kwxApp object; the cast is safe because only
-    // kwxApp_SetOn* can install the callbacks this forwards to.
+    // The portability matrix resolves an ovh row to both kwxApp_SetOn<Method> and
+    // wxApp_SetOn<Method>, so the same setter is exported under the base name.  The
+    // callbacks themselves live in kwxApp (include/kwx_helper_hooks.h); the cast is guarded
+    // because the application object created by the host executable is a plain wxApp.
 
 #if KWX_HAVE_APP_HOOK
 
     EXPORT void wxApp_SetOnOnCmdLineParsed(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnCmdLineParsed(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnCmdLineParsed(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnOnInitCmdLine(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnInitCmdLine(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnInitCmdLine(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnOnExit(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnExit(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnExit(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnFilterEvent(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnFilterEvent(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnFilterEvent(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnGetClassInfo(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnGetClassInfo(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnGetClassInfo(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnOnAssertFailure(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnAssertFailure(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnAssertFailure(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnCreateTraits(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnCreateTraits(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnCreateTraits(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnOnFatalException(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnFatalException(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnFatalException(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnOnUnhandledException(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnUnhandledException(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnUnhandledException(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnStoreCurrentException(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnStoreCurrentException(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnStoreCurrentException(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnOnExceptionInMainLoop(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnOnExceptionInMainLoop(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnExceptionInMainLoop(pFunction);
+        }
     }
 
     EXPORT void wxApp_SetOnRethrowStoredException(wxApp* self, void* pFunction)
     {
-        static_cast<kwxApp*>(self)->SetOnRethrowStoredException(pFunction);
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnRethrowStoredException(pFunction);
+        }
+    }
+
+    // OnInit/OnRun had no override slot on kwxApp, so the sample's base call could
+    // not be reached from a hook.  They follow the same guarded install as the other
+    // setters (the host executable's application object is a plain wxApp).
+    EXPORT void wxApp_SetOnOnInit(wxApp* self, void* pFunction)
+    {
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnInit(pFunction);
+        }
+    }
+
+    EXPORT void wxApp_SetOnOnRun(wxApp* self, void* pFunction)
+    {
+        if (kwxApp* hook_app = AsKwxApp(self))
+        {
+            hook_app->SetOnOnRun(pFunction);
+        }
     }
 
 #else  // !KWX_HAVE_APP_HOOK
@@ -197,7 +302,70 @@ extern "C"
         wxUnusedVar(pFunction);
     }
 
+    EXPORT void wxApp_SetOnOnInit(wxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
+    }
+
+    EXPORT void wxApp_SetOnOnRun(wxApp* self, void* pFunction)
+    {
+        wxUnusedVar(self);
+        wxUnusedVar(pFunction);
+    }
+
 #endif  // KWX_HAVE_APP_HOOK
+
+    // ---- Callable base implementations (plan section 6.2) ----
+    //
+    // A port that overrides OnInit/OnExit/OnRun/... writes the sample's
+    // `wxApp::OnInit()` base call.  Each export runs the wxWidgets implementation
+    // through a qualified call, so a kwxApp override (the callback plumbing) is not
+    // re-entered.  wxAppConsoleBase_*/wxAppConsole_* carry the same callable base
+    // under the base-class names (src/kwx_hooks.cpp), matching the dual
+    // <Base>_/kwx<Base>_ spelling the portability matrix resolves an override row
+    // to.
+
+    EXPORT int wxApp_OnInit(wxApp* self)
+    {
+        return self->wxApp::OnInit();
+    }
+
+    EXPORT int wxApp_OnExit(wxApp* self)
+    {
+        return self->wxApp::OnExit();
+    }
+
+    EXPORT int wxApp_OnRun(wxApp* self)
+    {
+        return self->wxApp::OnRun();
+    }
+
+    EXPORT int wxApp_OnCmdLineParsed(wxApp* self, wxCmdLineParser* parser)
+    {
+        return self->wxApp::OnCmdLineParsed(*parser);
+    }
+
+    EXPORT void wxApp_OnInitCmdLine(wxApp* self, wxCmdLineParser* parser)
+    {
+        self->wxApp::OnInitCmdLine(*parser);
+    }
+
+    EXPORT int wxApp_FilterEvent(wxApp* self, wxEvent* event)
+    {
+        return self->wxApp::FilterEvent(*event);
+    }
+
+    EXPORT void wxApp_OnAssertFailure(wxApp* self, char* file, int line, char* func, char* cond,
+                                      char* msg)
+    {
+        const wxString file_text = file != nullptr ? wxString::FromUTF8(file) : wxString();
+        const wxString func_text = func != nullptr ? wxString::FromUTF8(func) : wxString();
+        const wxString cond_text = cond != nullptr ? wxString::FromUTF8(cond) : wxString();
+        const wxString msg_text = msg != nullptr ? wxString::FromUTF8(msg) : wxString();
+        self->wxApp::OnAssertFailure(file_text.c_str(), line, func_text.c_str(), cond_text.c_str(),
+                                     msg_text.c_str());
+    }
 
     // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
     EXPORT void* wxApp_GetAppDisplayName(void* pObject)

@@ -60,9 +60,12 @@ extern "C"
     // wxNumValidatorBase / wxFloatingPointValidatorBase / wxPrivate::wxNumValidator
     // surface for T == double, which is what the factory constructs. The receiver is
     // always the pointer a factory returned; nothing else is a valid argument.
-    EXPORT void* wxMakeFloatingPointValidatorWithPrecision(int precision, double* value, int style)
+    // Returns a caller-owned validator: wxWindowBase::SetValidator clones it, so the
+    // original has to be released with wxValidator_Delete once the window took its clone.
+    EXPORT wxValidator* wxMakeFloatingPointValidatorWithPrecision(int precision, double* value,
+                                                                  int style)
     {
-        return static_cast<void*>(new wxFloatingPointValidator<double>(precision, value, style));
+        return new wxFloatingPointValidator<double>(precision, value, style);
     }
 
     EXPORT void wxFloatingPointValidator_SetPrecision(void* validator, int precision)
@@ -106,6 +109,26 @@ extern "C"
         static_cast<wxFloatingPointValidator<double>*>(validator)->SetRange(min, max);
     }
 
+    // wxFloatingPointValidator<float> — the float instantiation of the same template.  The
+    // handle must not reach the double accessors above, because a
+    // wxFloatingPointValidator<float> is a different type and casting it to the double
+    // specialization is undefined behaviour.
+    EXPORT wxValidator* wxFloatingPointValidatorFloat_Create(float* value, int style)
+    {
+        return new wxFloatingPointValidator<float>(value, style);
+    }
+
+    EXPORT void wxFloatingPointValidatorFloat_SetPrecision(void* validator, int precision)
+    {
+        static_cast<wxFloatingPointValidator<float>*>(validator)->SetPrecision(
+            static_cast<unsigned>(precision));
+    }
+
+    EXPORT void wxFloatingPointValidatorFloat_SetFactor(void* validator, double factor)
+    {
+        static_cast<wxFloatingPointValidator<float>*>(validator)->SetFactor(factor);
+    }
+
     EXPORT void wxValidator_Delete(wxValidator* self)
     {
         delete self;
@@ -143,9 +166,14 @@ extern "C"
         wxValidator::SuppressBellOnError(doIt);
     }
 
+    // wxTextValidator RETAINS the wxString* and transfers through it in both directions
+    // (wx/valtext.h:151, valtext.cpp:64-68).  Handing it the caller's object is what makes
+    // TransferToWindow/TransferFromWindow reach the caller's storage; a null val is legal
+    // and leaves the validator with no storage to transfer.
     EXPORT void* wxTextValidator_Create(int style, void* val)
     {
-        return (void*) new wxTextValidator((long) style, new wxString);
+        return static_cast<void*>(
+            new wxTextValidator(static_cast<long>(style), static_cast<wxString*>(val)));
     }
 
     EXPORT int wxTextValidator_GetStyle(wxTextValidator* self)
@@ -292,6 +320,13 @@ extern "C"
     EXPORT void* wxGenericValidator_CreateBool(int* value)
     {
         return new kwxGenericValidatorBool(value);
+    }
+
+    // The real bool* constructor: TransferFromWindow writes one byte through it, so a caller
+    // that owns a bool uses this instead of the int-backed adapter above.
+    EXPORT void* wxGenericValidator_CreateBoolPointer(void* value)
+    {
+        return new wxGenericValidator(static_cast<bool*>(value));
     }
 
     // All of these retain the caller's pointer; see the comment on the class block in

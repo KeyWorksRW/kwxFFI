@@ -3,7 +3,10 @@
 
 #include "kwx_wrapper.h"
 
+#include <wx/imagtiff.h>
+#include <wx/imagwebp.h>
 #include <wx/quantize.h>
+#include <wx/versioninfo.h>
 
 extern "C"
 {
@@ -490,6 +493,30 @@ extern "C"
         return wxImage::GetDefaultLoadFlags();
     }
 
+    EXPORT void wxImage_HSVtoRGB(double hue, double saturation, double value, double* red,
+                                 double* green, double* blue)
+    {
+        if (!red || !green || !blue)
+            return;
+        const wxImage::RGBValue rgb = wxImage::HSVtoRGB(wxImage::HSVValue(hue, saturation, value));
+        *red = rgb.red;
+        *green = rgb.green;
+        *blue = rgb.blue;
+    }
+
+    EXPORT void wxImage_RGBtoHSV(int red, int green, int blue, double* hue, double* saturation,
+                                 double* value)
+    {
+        if (!hue || !saturation || !value)
+            return;
+        const wxImage::HSVValue hsv = wxImage::RGBtoHSV(
+            wxImage::RGBValue(static_cast<unsigned char>(red), static_cast<unsigned char>(green),
+                              static_cast<unsigned char>(blue)));
+        *hue = hsv.hue;
+        *saturation = hsv.saturation;
+        *value = hsv.value;
+    }
+
     EXPORT void wxImage_SetLoadFlags(wxImage* self, int flags)
     {
         self->SetLoadFlags(flags);
@@ -819,6 +846,159 @@ extern "C"
     {
 #if wxUSE_GIF
         return new wxGIFHandler();
+#else
+        return nullptr;
+#endif
+    }
+
+    EXPORT wxImageHandler* wxTIFFHandler_Create()
+    {
+#if wxUSE_LIBTIFF
+        return new wxTIFFHandler();
+#else
+        return nullptr;
+#endif
+    }
+
+    EXPORT wxImageHandler* wxWEBPHandler_Create()
+    {
+#if wxUSE_LIBWEBP
+        return new wxWEBPHandler();
+#else
+        return nullptr;
+#endif
+    }
+
+    // ── wxVersionInfo ────────────────────────────────────────────────
+
+    EXPORT wxVersionInfo* wxVersionInfo_Create()
+    {
+        return new wxVersionInfo();
+    }
+
+    EXPORT wxVersionInfo* wxVersionInfo_CreateFromVersion(const wxString* name, int major,
+                                                          int minor, int micro, int revision,
+                                                          const wxString* description,
+                                                          const wxString* copyright)
+    {
+        return new wxVersionInfo(*name, major, minor, micro, revision, *description, *copyright);
+    }
+
+    EXPORT void wxVersionInfo_Copy(wxVersionInfo* self, const wxVersionInfo* other)
+    {
+        *self = *other;
+    }
+
+    EXPORT void wxVersionInfo_Delete(wxVersionInfo* self)
+    {
+        delete self;
+    }
+
+    EXPORT int wxVersionInfo_AtLeast(wxVersionInfo* self, int major, int minor, int micro)
+    {
+        return self->AtLeast(major, minor, micro);
+    }
+
+    EXPORT int wxVersionInfo_IsOk(wxVersionInfo* self)
+    {
+        return self->IsOk();
+    }
+
+    EXPORT int wxVersionInfo_HasDescription(wxVersionInfo* self)
+    {
+        return self->HasDescription();
+    }
+
+    EXPORT int wxVersionInfo_HasCopyright(wxVersionInfo* self)
+    {
+        return self->HasCopyright();
+    }
+
+    EXPORT wxString* wxVersionInfo_GetName(wxVersionInfo* self)
+    {
+        // borrowed: valid while the version info lives
+        return const_cast<wxString*>(&self->GetName());
+    }
+
+    EXPORT int wxVersionInfo_GetMajor(wxVersionInfo* self)
+    {
+        return self->GetMajor();
+    }
+
+    EXPORT int wxVersionInfo_GetMinor(wxVersionInfo* self)
+    {
+        return self->GetMinor();
+    }
+
+    EXPORT int wxVersionInfo_GetMicro(wxVersionInfo* self)
+    {
+        return self->GetMicro();
+    }
+
+    EXPORT int wxVersionInfo_GetRevision(wxVersionInfo* self)
+    {
+        return self->GetRevision();
+    }
+
+    EXPORT wxString* wxVersionInfo_GetDescription(wxVersionInfo* self)
+    {
+        // borrowed: valid while the version info lives
+        return const_cast<wxString*>(&self->GetDescription());
+    }
+
+    EXPORT wxString* wxVersionInfo_GetCopyright(wxVersionInfo* self)
+    {
+        // borrowed: valid while the version info lives
+        return const_cast<wxString*>(&self->GetCopyright());
+    }
+
+    EXPORT wxString* wxVersionInfo_GetVersionString(wxVersionInfo* self)
+    {
+        return new wxString(self->GetVersionString());
+    }
+
+    EXPORT wxString* wxVersionInfo_GetNumericVersionString(wxVersionInfo* self)
+    {
+        return new wxString(self->GetNumericVersionString());
+    }
+
+    EXPORT wxString* wxVersionInfo_ToString(wxVersionInfo* self)
+    {
+        return new wxString(self->ToString());
+    }
+
+    // Library versions are statics on the concrete handlers, not on wxImageHandler.
+    EXPORT wxVersionInfo* wxPNGHandler_GetLibraryVersionInfo()
+    {
+#if wxUSE_LIBPNG
+        return new wxVersionInfo(wxPNGHandler::GetLibraryVersionInfo());
+#else
+        return nullptr;
+#endif
+    }
+
+    EXPORT wxVersionInfo* wxJPEGHandler_GetLibraryVersionInfo()
+    {
+#if wxUSE_LIBJPEG
+        return new wxVersionInfo(wxJPEGHandler::GetLibraryVersionInfo());
+#else
+        return nullptr;
+#endif
+    }
+
+    EXPORT wxVersionInfo* wxTIFFHandler_GetLibraryVersionInfo()
+    {
+#if wxUSE_LIBTIFF
+        return new wxVersionInfo(wxTIFFHandler::GetLibraryVersionInfo());
+#else
+        return nullptr;
+#endif
+    }
+
+    EXPORT wxVersionInfo* wxWEBPHandler_GetLibraryVersionInfo()
+    {
+#if wxUSE_LIBWEBP
+        return new wxVersionInfo(wxWEBPHandler::GetLibraryVersionInfo());
 #else
         return nullptr;
 #endif

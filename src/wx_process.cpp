@@ -365,4 +365,12 @@ extern "C"
     {
         return (int) ((wxOutputStream*) pObject)->SeekO((wxFileOffset) pos, (wxSeekMode) mode);
     }
+    // ---- Phase 6 residual wave R8a ----
+    EXPORT void wxProcess_SetPid(wxProcess* self, long pid)
+    {
+        if (self != nullptr)
+        {
+            self->SetPid(pid);
+        }
+    }
 }

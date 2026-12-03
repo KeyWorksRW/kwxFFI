@@ -403,6 +403,35 @@ extern "C"
         *bitmap = ((wxBitmapDataObject*) self)->GetBitmap();
     }
 
+    EXPORT void* ImageDataObject_Create(wxImage* image)
+    {
+        return (void*) new wxImageDataObject(image ? *image : wxNullImage);
+    }
+
+    EXPORT void* ImageDataObject_CreateEmpty()
+    {
+        return (void*) new wxImageDataObject();
+    }
+
+    EXPORT void ImageDataObject_Delete(wxImageDataObject* self)
+    {
+        delete self;
+    }
+
+    EXPORT void ImageDataObject_SetImage(wxImageDataObject* self, wxImage* image)
+    {
+        if (!self || !image)
+            return;
+        self->SetImage(*image);
+    }
+
+    EXPORT wxImage* ImageDataObject_GetImage(wxImageDataObject* self)
+    {
+        if (!self)
+            return nullptr;
+        return new wxImage(self->GetImage());
+    }
+
     EXPORT void* DropSource_Create(wxDataObject* data, wxWindow* win, void* copy, void* move,
                                    void* none)
     {
@@ -614,8 +643,9 @@ extern "C"
     }
     EXPORT wxString* kwxTextDropTarget_GetDropText(void* self)
     {
-        // Borrowed: the copy lives in the helper's hook state.
-        return const_cast<wxString*>(&((kwxTextDropTarget*) self)->GetDropText());
+        // Owned by the caller, which releases it with wxString_Delete. It must be a copy:
+        // the helper keeps the text in its own hook state for the lifetime of the target.
+        return new wxString(((kwxTextDropTarget*) self)->GetDropText());
     }
 
     // ---- kwxFileDropTarget ----
@@ -669,8 +699,9 @@ extern "C"
     }
     EXPORT wxArrayString* kwxFileDropTarget_GetDropFiles(void* self)
     {
-        // Borrowed: the copy lives in the helper's hook state.
-        return const_cast<wxArrayString*>(&((kwxFileDropTarget*) self)->GetDropFiles());
+        // Owned by the caller, which releases it with wxArrayString_Delete. It must be a copy:
+        // the helper keeps the array in its own hook state for the lifetime of the target.
+        return new wxArrayString(((kwxFileDropTarget*) self)->GetDropFiles());
     }
 
     EXPORT int wxDropTarget_GetData(void* self)
@@ -686,6 +717,13 @@ extern "C"
     EXPORT void wxDropTarget_SetDataObject(void* self, void* dataObject)
     {
         ((wxDropTarget*) self)->SetDataObject((wxDataObject*) dataObject);
+    }
+
+    // Callable base implementation under the wxDropTarget name the sample uses.
+    // Qualified, so a kwxDropTarget override (and its hook) is bypassed.
+    EXPORT int wxDropTarget_OnDrop(void* self, int x_coord, int y_coord)
+    {
+        return ((wxDropTarget*) self)->wxDropTarget::OnDrop(x_coord, y_coord) ? 1 : 0;
     }
 
     EXPORT void* kwxDragDataObject_Create(void* self, wxString* format, void* fnGetDataSize,

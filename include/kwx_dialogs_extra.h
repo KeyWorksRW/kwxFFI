@@ -18,6 +18,11 @@ void wxCredentialEntryDialog_SetPassword(TSelf(wxCredentialEntryDialog) pObject,
                                          TClass(wxString) password);
 void wxCredentialEntryDialog_SetUser(TSelf(wxCredentialEntryDialog) pObject, TClass(wxString) user);
 void wxCredentialEntryDialog_Delete(TSelf(wxCredentialEntryDialog) pObject);
+// GetCredentials() returns wxWebCredentials by value; it crosses in component form.  The caller
+// supplies the wxString and wxSecretValue it owns and each is written through.
+void wxCredentialEntryDialog_GetCredentials(TSelf(wxCredentialEntryDialog) pObject,
+                                            TClass(wxString) user_out,
+                                            TClass(wxSecretValue) password_out);
 
 TClassDefExtend(wxDirFilterListCtrl, wxChoice) TClass(wxDirFilterListCtrl)
     wxDirFilterListCtrl_Create(TClass(wxGenericDirCtrl) parent, int id, TPoint(x, y),
@@ -183,6 +188,35 @@ void wxNumValidator_SetValue(TSelf(wxNumValidator) pObject, long value);
 void wxNumValidator_SetValueDouble(TSelf(wxNumValidator) pObject, double value);
 void wxNumValidator_Delete(TSelf(wxNumValidator) pObject);
 
+// wxIntegerValidator<unsigned long> — the concrete integer validator for an unsigned
+// field (wxIntegerValidator<T> itself is a template, wx/valnum.h:359). The range is
+// inclusive; pass 0 and the type maximum for "no range".
+TClassDefExtend(wxIntegerValidator, wxValidator) TClass(wxIntegerValidator)
+    wxIntegerValidator_Create(TUInt min_value, TUInt max_value, int style);
+// wxIntegerValidator<T>(T* value, T min, T max, int style) (wx/valnum.h:384) — binds the
+// validator to the CALLER's storage instead of a value it owns: TransferToWindow() reads
+// *value and TransferFromWindow() writes it, so the pointer is retained and the storage must
+// outlive the validator. Pass null for the owned-value behaviour of wxIntegerValidator_Create.
+TClass(wxIntegerValidator)
+    wxIntegerValidator_CreateWithValue(TUIntOut value, TUInt min_value, TUInt max_value, int style);
+// wxIntegerValidator<int> — the signed 32-bit instantiation, same caller-storage contract as
+// CreateWithValue. The accessors above travel as TUInt, so a negative value is read back as its
+// 32-bit pattern rather than as a negative number.
+TClass(wxIntegerValidator)
+    wxIntegerValidator_CreateWithInt(TIntInOut value, int min_value, int max_value, int style);
+// wxIntegerValidator<unsigned short> — the 16-bit instantiation. Its range is the unsigned
+// short range, so min_value/max_value above 65535 are truncated when the validator is built.
+TClass(wxIntegerValidator)
+    wxIntegerValidator_CreateWithUShort(unsigned short* value, unsigned short min_value,
+                                        unsigned short max_value, int style);
+void wxIntegerValidator_Delete(TSelf(wxIntegerValidator) pObject);
+int wxIntegerValidator_GetStyle(TSelf(wxIntegerValidator) pObject);
+TUInt wxIntegerValidator_GetValue(TSelf(wxIntegerValidator) pObject);
+void wxIntegerValidator_SetRange(TSelf(wxIntegerValidator) pObject, TUInt min_value,
+                                 TUInt max_value);
+void wxIntegerValidator_SetStyle(TSelf(wxIntegerValidator) pObject, int style);
+void wxIntegerValidator_SetValue(TSelf(wxIntegerValidator) pObject, TUInt value);
+
 TClassDef(wxRichToolTip) TClass(wxRichToolTip)
     wxRichToolTip_Create(TClass(wxString) title, TClass(wxString) message);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
@@ -192,6 +226,10 @@ void wxRichToolTip_SetBackgroundColour(TSelf(wxRichToolTip) pObject, TClass(wxCo
 void wxRichToolTip_SetBackgroundColourSingle(TSelf(wxRichToolTip) pObject, TClass(wxColour) colour);
 void wxRichToolTip_SetIcon(TSelf(wxRichToolTip) pObject, int icon);
 void wxRichToolTip_SetIconBitmap(TSelf(wxRichToolTip) pObject, TClass(wxBitmap) icon);
+// wx 3.3's custom-icon setter takes a wxBitmapBundle (wx/richtooltip.h). SetIconBitmap above
+// reaches it only through the implicit wxBitmap conversion, which drops the asset to a single
+// size; this is the form to use for an SVG-backed bundle (wxBitmapBundle_FromSVGFile).
+void wxRichToolTip_SetIconBundle(TSelf(wxRichToolTip) pObject, TClass(wxBitmapBundle) icon);
 void wxRichToolTip_SetTimeout(TSelf(wxRichToolTip) pObject, unsigned milliseconds,
                               unsigned show_delay);
 void wxRichToolTip_ShowFor(TSelf(wxRichToolTip) pObject, TClass(wxWindow) win, TClass(wxRect) rect);
@@ -225,6 +263,12 @@ void wxRichMessageDialog_ShowDetailedText(TSelf(wxRichMessageDialog) pObject,
 void wxRichMessageDialog_SetFooterText(TSelf(wxRichMessageDialog) pObject, TClass(wxString) text);
 void wxRichMessageDialog_SetFooterIcon(TSelf(wxRichMessageDialog) pObject, int icon);
 void wxRichMessageDialog_Delete(TSelf(wxRichMessageDialog) pObject);
+
+// ---- Phase 6 residual wave R8a: the remaining wxRichMessageDialog accessors ----
+TString wxRichMessageDialog_GetCheckBoxText(TSelf(wxRichMessageDialog) pObject);
+TString wxRichMessageDialog_GetDetailedText(TSelf(wxRichMessageDialog) pObject);
+int wxRichMessageDialog_GetFooterIcon(TSelf(wxRichMessageDialog) pObject);
+TString wxRichMessageDialog_GetFooterText(TSelf(wxRichMessageDialog) pObject);
 
 TClassDefExtend(wxAddRemoveCtrl, wxPanel) TClass(wxAddRemoveCtrl)
     wxAddRemoveCtrl_Create(TClass(wxWindow) parent, int id, TPoint(x, y), TSize(width, height),

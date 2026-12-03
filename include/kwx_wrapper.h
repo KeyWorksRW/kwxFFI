@@ -236,13 +236,27 @@ int copyStrToBuf(void* dst, wxString& src);
     events like EVT_LEFT_CLICK and EVT_MOTION. These callbacks invoke the
     corresponding closure. Due to reference counting, a single closure can
     handle a range of events.
+
+    The handle wxClosure_Create() returns belongs to the language that created
+    it: binding it does not transfer ownership, so destroying a window removes
+    only that window's binding and the handle may be bound again afterwards
+    (see KwxClosureRegistry in src/kwx_wrapper.cpp).  m_refcount counts the live
+    bindings; dropping the last one sends the null-event notification and leaves
+    the handle idle rather than freed.  A port that wants a short-lived handle
+    back calls its Delete() (wxObject_Delete).
 */
 class wxClosure : public wxClientData
 {
 protected:
-    int m_refcount;    // callbacks reference count the closures
+    int m_refcount;    // live wxCallback bindings
+    bool m_notified;   // null-event notification sent for this binding group
+    bool m_parked;     // currently in the idle list (see KwxClosureRegistry)
     ClosureFun m_fun;  // the foreign function to call
     void* m_data;      // the associated data, passed along with the function call
+
+    // Sends the null-event notification once per group of bindings.
+    void NotifyDestroyed();
+
 public:
     wxClosure(ClosureFun fun, void* data);
     ~wxClosure();
@@ -388,7 +402,7 @@ public:
     void SetEnterResult(int result) { m_drop_hook.result = result; }
     void SetDragOverResult(int result) { m_drop_hook.result = result; }
 
-    int GetDropResult() const { return m_drop_hook.def; }
+    int GetDropResult() const { return m_drop_hook.result; }
 };
 
 class kwxDragDataObject : public wxDataObjectSimple
@@ -490,7 +504,7 @@ public:
     void SetDragOverResult(int result) { m_drop_hook.result = result; }
     void SetDropTextResult(int result) { m_drop_hook.result = result; }
 
-    int GetDropResult() const { return m_drop_hook.def; }
+    int GetDropResult() const { return m_drop_hook.result; }
     const wxString& GetDropText() const { return m_drop_hook.text; }
 };
 
@@ -570,7 +584,7 @@ public:
     void SetDragOverResult(int result) { m_drop_hook.result = result; }
     void SetDropFilesResult(int result) { m_drop_hook.result = result; }
 
-    int GetDropResult() const { return m_drop_hook.def; }
+    int GetDropResult() const { return m_drop_hook.result; }
     const wxArrayString& GetDropFiles() const { return m_drop_hook.files; }
 };
 
@@ -851,7 +865,7 @@ public:
 
     void* GetPreviewCanvas() { return (void*) m_previewCanvas; }
 
-    void* GetControlBar() { return (void*) m_controlBar; }
+    wxPreviewControlBar* GetControlBar() { return m_controlBar; }
 
     void* GetPrintPreview() { return (void*) m_printPreview; }
 };

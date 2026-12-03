@@ -265,6 +265,20 @@ inline std::vector<FortranParam> ExpandParamToFortran(const Param& p)
         return result;
     }
 
+    // TArrayObject(n, tp, p) is `int n, TClass(tp) * p` -- a count plus the address of a
+    // caller-owned table of object pointers.  The raw C interface sees the table as c_ptr,
+    // exactly as it does for the int table above.
+    if (p.macro_name == "TArrayObject")
+    {
+        std::vector<std::string> names = FortranSplitMacroArg(p.macro_arg);
+        if (names.size() >= 3)
+        {
+            result.push_back({ "integer(c_int)", "c_int", FortranEscapeName(names[0]) });
+            result.push_back({ "type(c_ptr)", "c_ptr", FortranEscapeName(names[2]) });
+        }
+        return result;
+    }
+
     if (p.macro_name == "TByteString" || p.macro_name == "TByteStringLazy")
     {
         auto names = FortranSplitMacroArg(p.macro_arg);
@@ -396,6 +410,8 @@ inline std::vector<FortranParam> ExpandParamToFortran(const Param& p)
         result.push_back({ "integer(c_size_t)", "c_size_t", name });
     else if (raw == "TInt64" || raw == "int64_t")
         result.push_back({ "integer(c_int64_t)", "c_int64_t", name });
+    else if (raw == "char" || raw == "signed char")
+        result.push_back({ "character(c_char)", "c_char", name });
     else if (raw == "TUInt8" || raw == "unsigned char")
         result.push_back({ "integer(c_int8_t)", "c_int8_t", name });
     else if (raw.find('*') != std::string::npos)

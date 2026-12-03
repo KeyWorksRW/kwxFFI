@@ -109,6 +109,25 @@ extern "C"
         return new wxFrame(parent, id, *title, wxPoint(x, y), wxSize(width, height), style);
     }
 
+    EXPORT wxFrame* wxFrame_CreateWithBackgroundStyle(wxWindow* parent, int id, wxString* title,
+                                                      int x, int y, int width, int height,
+                                                      int style, int backgroundStyle)
+    {
+        // Two-step construction: the background style has to be set before Create(), which is the
+        // only time wxWindowBase::SetBackgroundStyle() accepts wxBG_STYLE_TRANSPARENT.
+        wxFrame* frame = new wxFrame();
+        frame->SetBackgroundStyle(static_cast<wxBackgroundStyle>(backgroundStyle));
+
+        if (!frame->Create(parent, (wxWindowID) id, title ? *title : wxString(), wxPoint(x, y),
+                           wxSize(width, height), (long) style))
+        {
+            delete frame;
+            return nullptr;
+        }
+
+        return frame;
+    }
+
     EXPORT wxStatusBar* wxFrame_CreateStatusBar(wxFrame* self, int number, int style, int id)
     {
         return self->CreateStatusBar(number, style, id);

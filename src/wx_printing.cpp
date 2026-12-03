@@ -182,9 +182,9 @@ extern "C"
         return (void*) self->GetPreviewCanvas();
     }
 
-    EXPORT void* kwxPreviewFrame_GetControlBar(kwxPreviewFrame* self)
+    EXPORT wxPreviewControlBar* kwxPreviewFrame_GetControlBar(kwxPreviewFrame* self)
     {
-        return (void*) self->GetControlBar();
+        return self->GetControlBar();
     }
 
     EXPORT void* kwxPreviewFrame_GetPrintPreview(kwxPreviewFrame* self)

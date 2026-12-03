@@ -84,6 +84,36 @@ extern "C"
         return self->SetHelpLabel(*label);
     }
 
+    EXPORT int wxMessageDialog_SetOKLabelId(wxMessageDialog* self, int labelId)
+    {
+        return self->SetOKLabel(wxMessageDialogBase::ButtonLabel(labelId));
+    }
+
+    EXPORT int wxMessageDialog_SetOKCancelLabelsId(wxMessageDialog* self, int okId, int cancelId)
+    {
+        return self->SetOKCancelLabels(wxMessageDialogBase::ButtonLabel(okId),
+                                       wxMessageDialogBase::ButtonLabel(cancelId));
+    }
+
+    EXPORT int wxMessageDialog_SetYesNoLabelsId(wxMessageDialog* self, int yesId, int noId)
+    {
+        return self->SetYesNoLabels(wxMessageDialogBase::ButtonLabel(yesId),
+                                    wxMessageDialogBase::ButtonLabel(noId));
+    }
+
+    EXPORT int wxMessageDialog_SetYesNoCancelLabelsId(wxMessageDialog* self, int yesId, int noId,
+                                                      int cancelId)
+    {
+        return self->SetYesNoCancelLabels(wxMessageDialogBase::ButtonLabel(yesId),
+                                          wxMessageDialogBase::ButtonLabel(noId),
+                                          wxMessageDialogBase::ButtonLabel(cancelId));
+    }
+
+    EXPORT int wxMessageDialog_SetHelpLabelId(wxMessageDialog* self, int labelId)
+    {
+        return self->SetHelpLabel(wxMessageDialogBase::ButtonLabel(labelId));
+    }
+
     // ---- wxRichMessageDialog (wxMessageDialog with a checkbox and details) ----
     EXPORT void* wxRichMessageDialog_Create(wxWindow* parent, wxString* message, wxString* caption,
                                             int style)
@@ -120,5 +150,22 @@ extern "C"
     EXPORT void wxRichMessageDialog_Delete(wxRichMessageDialog* self)
     {
         delete self;
+    }
+    // ---- Phase 6 residual wave R8a ----
+    EXPORT char* wxRichMessageDialog_GetCheckBoxText(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? nullptr : ::wxStrdup(self->GetCheckBoxText().utf8_str());
+    }
+    EXPORT char* wxRichMessageDialog_GetDetailedText(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? nullptr : ::wxStrdup(self->GetDetailedText().utf8_str());
+    }
+    EXPORT int wxRichMessageDialog_GetFooterIcon(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? 0 : self->GetFooterIcon();
+    }
+    EXPORT char* wxRichMessageDialog_GetFooterText(wxRichMessageDialog* self)
+    {
+        return self == nullptr ? nullptr : ::wxStrdup(self->GetFooterText().utf8_str());
     }
 }

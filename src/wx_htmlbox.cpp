@@ -378,4 +378,34 @@ extern "C"
     {
         return (void*) ((wxHtmlWinParser*) pObject)->GetWindowInterface();
     }
+
+    // ---- Embedded controls / tag introspection for the html/widget sample ----
+    EXPORT void* wxHtmlWidgetCell_Create(void* wnd, int width)
+    {
+        return (void*) new wxHtmlWidgetCell((wxWindow*) wnd, width);
+    }
+
+    EXPORT void wxHtmlWidgetCell_Delete(void* pObject)
+    {
+        delete (wxHtmlWidgetCell*) pObject;
+    }
+
+    EXPORT void* wxHtmlTag_GetName(void* pObject)
+    {
+        wxString name = ((wxHtmlTag*) pObject)->GetName();
+        return new wxString(name);
+    }
+
+    EXPORT int wxHtmlTag_GetParamAsInt(void* pObject, void* par, int* value)
+    {
+        return ((wxHtmlTag*) pObject)->GetParamAsInt(*(wxString*) par, value);
+    }
+
+    EXPORT void* wxHtmlWinParser_GetHTMLWindow(void* pObject)
+    {
+        wxHtmlWinParser* parser = (wxHtmlWinParser*) pObject;
+        wxHtmlWindowInterface* iface = parser->GetWindowInterface();
+        // Null for a parser created without a window interface (wxHtmlDCRenderer use).
+        return iface ? (void*) iface->GetHTMLWindow() : nullptr;
+    }
 }
