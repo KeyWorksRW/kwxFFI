@@ -3,34 +3,35 @@ name: "Sample gate"
 # Per-language compile gate for the demand a wxWidgets sample places on the bindings
 # (plan §4.4, M4; `kwxgen sample-gate`).
 #
-# Per pull request: a cheap subset (8 samples) through all six adapters.
-# Nightly: the full corpus through all six adapters.
+# MANUAL ONLY for now: the gate is red on every language while the surface is incomplete
+# (Phases 4-8 of the plan close the gaps), so it is deliberately NOT wired to
+# `pull_request` or `schedule`. Run it from the Actions tab (workflow_dispatch):
+#   mode: cheap  -> a cheap subset (8 samples) through all six adapters
+#   mode: full   -> the full corpus through all six adapters
 #
-# The gate is red while the surface is incomplete (Phases 4-8 of the plan close the gaps),
-# so both jobs are `continue-on-error` for now: a red gate is *reported*, not a build
-# breaker. Phase 8 removes `continue-on-error` and fails the build on exit 1.
+# The gate stays `continue-on-error` so a red result is *reported*, not a build breaker.
+# Phase 8 removes `continue-on-error` and fails the build on exit 1 — and at that point the
+# `pull_request`/`schedule` triggers can be restored.
 #
 # `tests/checks/sample_gate.py` (run by `python tests/run_checks.py`) is the cheap-subset
 # harness; it fails only when an adapter cannot produce a verdict or when the TypeScript
 # adapter stops passing on `minimal`.
 
 on:
-  pull_request:
-    paths:
-      - 'include/**'
-      - 'src/**'
-      - 'kwxgen/**'
-      - 'tests/sample_gate/**'
-      - 'tests/checks/sample_gate.py'
-      - '.github/workflows/sample-gate.yml'
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       samples:
         description: 'Sample corpus root inside the checkout'
         required: false
         default: 'wxSamples/samples'
+      mode:
+        description: 'Which corpus to run through the adapters'
+        required: false
+        default: cheap
+        type: choice
+        options:
+          - cheap
+          - full
 
 concurrency:
   group: "sample-gate-${{ github.ref }}"
@@ -42,7 +43,7 @@ env:
 
 jobs:
   gate:
-    name: ${{ matrix.lang }} (${{ github.event_name == 'schedule' && 'full' || 'cheap' }})
+    name: ${{ matrix.lang }} (${{ github.event.inputs.mode || 'cheap' }})
     runs-on: ubuntu-latest
     # Advisory until Phase 8 makes the surface complete; see the header comment.
     continue-on-error: true
@@ -84,15 +85,15 @@ jobs:
             fortran) sudo apt-get install -y gfortran ;;
           esac
 
-      - name: Run the gate (cheap subset on pull requests)
-        if: github.event_name != 'schedule'
+      - name: Run the gate (cheap subset)
+        if: github.event.inputs.mode != 'full'
         run: |
           python tests/checks/sample_gate.py \
             --kwxgen build/kwxgen/bin/Release/kwxgen \
             --samples "$KWX_SAMPLES"
 
-      - name: Run the gate (full corpus nightly)
-        if: github.event_name == 'schedule'
+      - name: Run the gate (full corpus)
+        if: github.event.inputs.mode == 'full'
         run: |
           build/kwxgen/bin/Release/kwxgen sample-gate \
             --headers include \
