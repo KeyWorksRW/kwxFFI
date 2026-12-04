@@ -10,6 +10,7 @@
 
 #include "../file_writer.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <algorithm>
 #include <array>
@@ -1065,7 +1066,8 @@ static std::vector<GoParam>
             go_param.go_type = "uintptr";
             go_param.cgo_expr = "C.uintptr_t(" + go_param.name + ")";
         }
-        else if (raw_type == "TArrayLen" || raw_type == "TByteStringLen")
+        else if (raw_type == "TArrayLen" || raw_type == "TStringLen" ||
+                 raw_type == "TByteStringLen")
         {
             // Array length: the C wrapper declares it as int, so both layers use C.int.
             go_param.go_type = "int";
@@ -1095,6 +1097,16 @@ static std::vector<GoParam>
         {
             go_param.go_type = "int64";
             go_param.cgo_expr = "C.longlong(" + go_param.name + ")";
+        }
+        else if (raw_type == "uint64_t" || raw_type == "TUInt64")
+        {
+            go_param.go_type = "uint64";
+            go_param.cgo_expr = "C.uint64_t(" + go_param.name + ")";
+        }
+        else if (raw_type == "ptrdiff_t")
+        {
+            go_param.go_type = "int64";
+            go_param.cgo_expr = "C.ptrdiff_t(" + go_param.name + ")";
         }
         else if (raw_type == "TInt64*" || raw_type == "int64_t*" || raw_type == "const TInt64*" ||
                  raw_type == "const int64_t*")
@@ -1155,10 +1167,9 @@ static std::vector<GoParam>
         }
         else
         {
-            // An error, not a silent default: the emitted signature no longer matches the model.
-            ReportDiagnostic(DiagnosticSeverity::error, "unknown parameter type '" + raw_type +
-                                                            "' for parameter '" + go_param.name +
-                                                            "' — emitted as int");
+            // A type that reaches this fallback is always an error: the emitted signature no
+            // longer matches the model.
+            ReportUnmappedScalarType("go", raw_type, go_param.name + " parameter");
             go_param.go_type = "int";
             go_param.cgo_expr = "C.int(" + go_param.name + ")";
         }
@@ -1207,7 +1218,8 @@ static std::vector<GoParam>
 
 // Get Go return type string for a function declaration.
 static std::string GoReturnType(const FunctionDecl& func_decl, const std::string& go_class_name,
-                                const std::unordered_set<std::string>& wrapped_classes)
+                                const std::unordered_set<std::string>& wrapped_classes,
+                                const std::string& context = {})
 {
     // True constructors (no self param) return *ClassName.  A classless declaration (a free
     // function marked is_constructor) has no wrapper type to name, so fall through to the
@@ -1297,8 +1309,9 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
         return "int64";
     }
     if (func_decl.return_type == "int" || func_decl.return_type == "long" ||
-        func_decl.return_type == "TArrayLen" || func_decl.return_type == "TByteStringLen" ||
-        func_decl.return_type == "size_t" || func_decl.return_type == "time_t")
+        func_decl.return_type == "TArrayLen" || func_decl.return_type == "TStringLen" ||
+        func_decl.return_type == "TByteStringLen" || func_decl.return_type == "size_t" ||
+        func_decl.return_type == "time_t")
     {
         return "int";
     }
@@ -1359,6 +1372,18 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
     {
         return "int64";
     }
+    if (func_decl.return_type == "char")
+    {
+        return "byte";
+    }
+    if (func_decl.return_type == "uint64_t" || func_decl.return_type == "TUInt64")
+    {
+        return "uint64";
+    }
+    if (func_decl.return_type == "ptrdiff_t")
+    {
+        return "int64";
+    }
     if (func_decl.return_type == "void*")
     {
         return "unsafe.Pointer";
@@ -1382,9 +1407,8 @@ static std::string GoReturnType(const FunctionDecl& func_decl, const std::string
         return "unsafe.Pointer";
     }
 
-    ReportDiagnostic(DiagnosticSeverity::error, "unknown return type '" + func_decl.return_type +
-                                                    "' for " + CFuncName(func_decl) +
-                                                    " — emitted as int");
+    ReportUnmappedScalarType("go", func_decl.return_type,
+                             context.empty() ? CFuncName(func_decl) : context);
     return "int";
 }
 
@@ -1548,8 +1572,9 @@ static std::string GlueReturnType(const FunctionDecl& func_decl)
         return "int64";
     }
     if (func_decl.return_type == "int" || func_decl.return_type == "long" ||
-        func_decl.return_type == "TArrayLen" || func_decl.return_type == "TByteStringLen" ||
-        func_decl.return_type == "size_t" || func_decl.return_type == "time_t")
+        func_decl.return_type == "TArrayLen" || func_decl.return_type == "TStringLen" ||
+        func_decl.return_type == "TByteStringLen" || func_decl.return_type == "size_t" ||
+        func_decl.return_type == "time_t")
     {
         return "int";
     }

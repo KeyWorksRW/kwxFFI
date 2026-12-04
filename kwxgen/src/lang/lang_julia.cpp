@@ -176,12 +176,12 @@ static void EmitCCallWrapper(std::ostream& output, const CCallInfo& info,
 static void EmitFunctionWrapper(std::ostream& output, const FunctionDecl& func)
 {
     const std::string cName = CFuncName(func);
-    const std::string retType = JuliaReturnType(func.return_type, func.return_macro);
+    const std::string retType = JuliaReturnType(func.return_type, func.return_macro, cName);
 
     std::vector<JuliaParam> jParams;
     for (const auto& param: func.params)
     {
-        std::vector<JuliaParam> expanded = ExpandParamToJulia(param);
+        std::vector<JuliaParam> expanded = ExpandParamToJulia(param, cName);
         for (auto& julia_param: expanded)
         {
             julia_param.name = JuliaEscapeName(julia_param.name);
@@ -3023,7 +3023,8 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
             continue;
         }
 
-        const std::string retType = JuliaReturnType(constant.return_type, std::string());
+        const std::string retType =
+            JuliaReturnType(constant.return_type, std::string(), constant.constant_name);
         if (retType == "Cint" && constant.return_type != "int" && constant.return_type != "TBool" &&
             constant.return_type != "TBoolInt" && constant.return_type != "TArrayLen" &&
             constant.return_type != "TByteStringLen" &&

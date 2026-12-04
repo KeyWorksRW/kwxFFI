@@ -16,10 +16,13 @@
 #undef TClassDef
 #undef TClassDefExtend
 #undef TChar
+#undef TUInt
 #undef TUInt8
 #undef TUInt16
 #undef TInt64
 #undef TIntPtr
+#undef TUInt32
+#undef TUInt64
 #undef TBool
 #undef TBoolInt
 #undef TIntOut
@@ -97,6 +100,9 @@
 
 /* 64 bit integer */
 #define TInt64 int64_t
+
+/* 64 bit unsigned integer */
+#define TUInt64 uint64_t
 
 /* unsigned integer */
 #define TUInt uint32_t

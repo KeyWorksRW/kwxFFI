@@ -59,13 +59,14 @@ static void EmitCDecl(std::ostream& stream, const std::string& return_type,
 // Emit a C declaration from a FunctionDecl.
 static void EmitFunctionCDecl(std::ostream& stream, const FunctionDecl& func)
 {
-    const std::string ret_type = LuaJITReturnType(func.return_type, func.return_macro);
+    const std::string ret_type =
+        LuaJITReturnType(func.return_type, func.return_macro, CFuncName(func));
     const std::string func_name = CFuncName(func);
 
     std::vector<LuaCParam> c_params;
     for (const auto& param: func.params)
     {
-        std::vector<LuaCParam> expanded = ExpandParamToC(param);
+        std::vector<LuaCParam> expanded = ExpandParamToC(param, func_name);
         for (auto& c_param: expanded)
         {
             c_param.name = LuaEscapeName(c_param.name);

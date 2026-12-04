@@ -7,6 +7,7 @@
 
 #include "../model.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <sstream>
 #include <string>
@@ -40,7 +41,8 @@ inline std::string RustEscapeName(const std::string& name)
 
 // Convert a return type to its Rust FFI equivalent (for extern "C" declarations).
 inline std::string RustFFIReturnType(const std::string& return_type,
-                                     const std::string& return_macro)
+                                     const std::string& return_macro,
+                                     const std::string& context = {})
 {
     if (return_type == "void" || return_type.empty())
     {
@@ -58,13 +60,20 @@ inline std::string RustFFIReturnType(const std::string& return_type,
     {
         return "*mut c_void";
     }
-    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TByteStringLen")
+    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TStringLen" ||
+        return_type == "TByteStringLen")
     {
         return "c_int";
     }
-    if (return_type == "long" || return_type == "time_t")
+    if (return_type == "long")
     {
         return "c_long";
+    }
+    // time_t is a 64-bit value on every supported platform; c_long is 32 bits on Windows, which
+    // truncated wxDateTime_GetTicks() (issue #65).
+    if (return_type == "time_t")
+    {
+        return "i64";
     }
     if (return_type == "TInt64" || return_type == "int64_t")
     {
@@ -74,9 +83,14 @@ inline std::string RustFFIReturnType(const std::string& return_type,
     {
         return "c_uint";
     }
-    if (return_type == "unsigned long" || return_type == "wxUIntPtr")
+    if (return_type == "unsigned long")
     {
         return "c_ulong";
+    }
+    // wxUIntPtr is pointer-sized, so c_ulong (32 bits on Windows) mis-stated the ABI.
+    if (return_type == "wxUIntPtr")
+    {
+        return "usize";
     }
     if (return_type == "uintptr_t")
     {
@@ -102,6 +116,42 @@ inline std::string RustFFIReturnType(const std::string& return_type,
     {
         return "u8";
     }
+    if (return_type == "TUInt16" || return_type == "unsigned short")
+    {
+        return "u16";
+    }
+    if (return_type == "TUInt32" || return_type == "TUInt")
+    {
+        return "u32";
+    }
+    if (return_type == "unsigned char")
+    {
+        return "u8";
+    }
+    if (return_type == "char")
+    {
+        return "c_char";
+    }
+    if (return_type == "signed char" || return_type == "int8_t")
+    {
+        return "i8";
+    }
+    if (return_type == "int16_t")
+    {
+        return "i16";
+    }
+    if (return_type == "int32_t")
+    {
+        return "i32";
+    }
+    if (return_type == "uint64_t" || return_type == "TUInt64")
+    {
+        return "u64";
+    }
+    if (return_type == "intptr_t" || return_type == "TIntPtr" || return_type == "ptrdiff_t")
+    {
+        return "isize";
+    }
     if (return_type == "void*")
     {
         return "*mut c_void";
@@ -113,7 +163,7 @@ inline std::string RustFFIReturnType(const std::string& return_type,
         return "*mut c_void";
     }
 
-    // Fallback
+    ReportUnmappedScalarType("rust", return_type, context);
     return "c_int";
 }
 
@@ -196,7 +246,8 @@ inline std::vector<std::string> RustSplitMacroArg(const std::string& arg)
 }
 
 // Expand a Param to one or more Rust FFI parameters (for extern "C" declarations).
-inline std::vector<RustFFIParam> ExpandParamToRustFFI(const Param& param)
+inline std::vector<RustFFIParam> ExpandParamToRustFFI(const Param& param,
+                                                      const std::string& context = {})
 {
     std::vector<RustFFIParam> result;
 
@@ -288,6 +339,19 @@ inline std::vector<RustFFIParam> ExpandParamToRustFFI(const Param& param)
     {
         const std::string name = param.param_name.empty() ? "arr" : param.param_name;
         result.push_back({ "*mut c_void", RustEscapeName(name) });
+        return result;
+    }
+
+    // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+    // caller-owned table of object pointers.
+    if (param.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = RustSplitMacroArg(param.macro_arg);
+        if (names.size() >= 3)
+        {
+            result.push_back({ "c_int", RustEscapeName(names[0]) });
+            result.push_back({ "*mut c_void", RustEscapeName(names[2]) });
+        }
         return result;
     }
 
@@ -383,13 +447,19 @@ inline std::vector<RustFFIParam> ExpandParamToRustFFI(const Param& param)
     const std::string name = RustEscapeName(param.param_name.empty() ? "arg" : param.param_name);
     const std::string raw_type = param.raw_type;
 
-    if (raw_type.empty() || raw_type == "int")
+    if (raw_type.empty() || raw_type == "int" || raw_type == "TArrayLen" ||
+        raw_type == "TStringLen" || raw_type == "TByteStringLen")
     {
         result.push_back({ "c_int", name });
     }
     else if (raw_type == "long")
     {
         result.push_back({ "c_long", name });
+    }
+    // time_t is 64-bit on every supported platform; c_long is 32 bits on Windows.
+    else if (raw_type == "time_t")
+    {
+        result.push_back({ "i64", name });
     }
     else if (raw_type == "TInt64" || raw_type == "int64_t")
     {
@@ -399,9 +469,14 @@ inline std::vector<RustFFIParam> ExpandParamToRustFFI(const Param& param)
     {
         result.push_back({ "c_uint", name });
     }
-    else if (raw_type == "unsigned long" || raw_type == "wxUIntPtr")
+    else if (raw_type == "unsigned long")
     {
         result.push_back({ "c_ulong", name });
+    }
+    // wxUIntPtr is pointer-sized: c_ulong is 32 bits on Windows.
+    else if (raw_type == "wxUIntPtr")
+    {
+        result.push_back({ "usize", name });
     }
     else if (raw_type == "uintptr_t")
     {
@@ -419,13 +494,51 @@ inline std::vector<RustFFIParam> ExpandParamToRustFFI(const Param& param)
     {
         result.push_back({ "usize", name });
     }
+    else if (raw_type == "TUInt16" || raw_type == "unsigned short")
+    {
+        result.push_back({ "u16", name });
+    }
+    else if (raw_type == "TUInt32" || raw_type == "TUInt")
+    {
+        result.push_back({ "u32", name });
+    }
+    else if (raw_type == "unsigned char")
+    {
+        result.push_back({ "u8", name });
+    }
+    else if (raw_type == "char")
+    {
+        result.push_back({ "c_char", name });
+    }
+    else if (raw_type == "signed char" || raw_type == "int8_t")
+    {
+        result.push_back({ "i8", name });
+    }
+    else if (raw_type == "int16_t")
+    {
+        result.push_back({ "i16", name });
+    }
+    else if (raw_type == "int32_t")
+    {
+        result.push_back({ "i32", name });
+    }
+    else if (raw_type == "uint64_t" || raw_type == "TUInt64")
+    {
+        result.push_back({ "u64", name });
+    }
+    else if (raw_type == "intptr_t" || raw_type == "TIntPtr" || raw_type == "ptrdiff_t")
+    {
+        result.push_back({ "isize", name });
+    }
     else if (raw_type.find('*') != std::string::npos)
     {
         result.push_back({ "*mut c_void", name });
     }
     else
     {
-        result.push_back({ "c_int", name });  // fallback
+        ReportUnmappedScalarType("rust", raw_type,
+                                 context + " parameter '" + param.param_name + "'");
+        result.push_back({ "c_int", name });
     }
 
     return result;

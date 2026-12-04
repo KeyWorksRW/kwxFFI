@@ -11,6 +11,7 @@
 #include "../file_writer.h"
 #include "lang_common.h"
 #include "rust_type_map.h"
+#include "scalar_types.h"
 
 #include <algorithm>
 #include <array>
@@ -128,13 +129,14 @@ static void EmitExternDecl(std::ostream& out, const std::string& funcName,
 // Emit an extern "C" declaration from a FunctionDecl.
 static void EmitFunctionExternDecl(std::ostream& out, const FunctionDecl& func)
 {
-    const std::string retType = RustFFIReturnType(func.return_type, func.return_macro);
+    const std::string retType =
+        RustFFIReturnType(func.return_type, func.return_macro, CFuncName(func));
     const std::string funcName = CFuncName(func);
 
     std::vector<RustFFIParam> params;
     for (const auto& param: func.params)
     {
-        std::vector<RustFFIParam> expanded = ExpandParamToRustFFI(param);
+        std::vector<RustFFIParam> expanded = ExpandParamToRustFFI(param, funcName);
         for (auto& rust_param: expanded)
         {
             params.push_back(std::move(rust_param));
@@ -175,11 +177,16 @@ static void EmitFunctionExternDecl(std::ostream& out, const FunctionDecl& func)
         return "*mut c_void";
     }
     if (func.return_type == "int" || func.return_type == "TArrayLen" ||
-        func.return_type == "TByteStringLen")
+        func.return_type == "TStringLen" || func.return_type == "TByteStringLen")
     {
         return "i32";
     }
-    if (func.return_type == "long" || func.return_type == "time_t")
+    if (func.return_type == "long")
+    {
+        return "i64";
+    }
+    // time_t is 64-bit on every supported platform.
+    if (func.return_type == "time_t")
     {
         return "i64";
     }
@@ -191,13 +198,23 @@ static void EmitFunctionExternDecl(std::ostream& out, const FunctionDecl& func)
     {
         return "u32";
     }
-    if (func.return_type == "unsigned long" || func.return_type == "wxUIntPtr")
+    if (func.return_type == "unsigned long")
     {
         return "u64";
+    }
+    // wxUIntPtr now returns usize from the FFI layer, so the wrapper must match.
+    if (func.return_type == "wxUIntPtr")
+    {
+        return "usize";
     }
     if (func.return_type == "uintptr_t")
     {
         return "usize";
+    }
+    if (func.return_type == "TIntPtr" || func.return_type == "intptr_t" ||
+        func.return_type == "ptrdiff_t")
+    {
+        return "isize";
     }
     if (func.return_type == "double")
     {
@@ -215,6 +232,38 @@ static void EmitFunctionExternDecl(std::ostream& out, const FunctionDecl& func)
     {
         return "u8";
     }
+    if (func.return_type == "TUInt16" || func.return_type == "unsigned short")
+    {
+        return "u16";
+    }
+    if (func.return_type == "TUInt32" || func.return_type == "TUInt")
+    {
+        return "u32";
+    }
+    if (func.return_type == "unsigned char")
+    {
+        return "u8";
+    }
+    if (func.return_type == "char")
+    {
+        return "c_char";
+    }
+    if (func.return_type == "signed char" || func.return_type == "int8_t")
+    {
+        return "i8";
+    }
+    if (func.return_type == "int16_t")
+    {
+        return "i16";
+    }
+    if (func.return_type == "int32_t")
+    {
+        return "i32";
+    }
+    if (func.return_type == "uint64_t" || func.return_type == "TUInt64")
+    {
+        return "u64";
+    }
     if (func.return_type == "size_t")
     {
         return "usize";
@@ -228,6 +277,7 @@ static void EmitFunctionExternDecl(std::ostream& out, const FunctionDecl& func)
         return "*mut c_void";
     }
 
+    ReportUnmappedScalarType("rust", func.return_type, CFuncName(func));
     return "i32";
 }
 
@@ -277,6 +327,26 @@ static void EmitFunctionExternDecl(std::ostream& out, const FunctionDecl& func)
     if (safeType == "usize")
     {
         return callExpr + " as usize";
+    }
+    if (safeType == "isize")
+    {
+        return callExpr + " as isize";
+    }
+    if (safeType == "u16")
+    {
+        return callExpr + " as u16";
+    }
+    if (safeType == "i16")
+    {
+        return callExpr + " as i16";
+    }
+    if (safeType == "i8")
+    {
+        return callExpr + " as i8";
+    }
+    if (safeType == "c_char")
+    {
+        return callExpr + " as c_char";
     }
 
     // Pointers pass through
@@ -628,6 +698,20 @@ struct RustConvertContext
         return result;
     }
 
+    // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus a caller-owned table.
+    if (param.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = RustSplitMacroArg(param.macro_arg);
+        if (names.size() >= 3)
+        {
+            const std::string count_name = UniqueParamName(RustSafeParamName(names[0]), context);
+            const std::string array_name = UniqueParamName(RustSafeParamName(names[2]), context);
+            result.push_back({ count_name, "i32", count_name + " as c_int", {}, {}, false });
+            result.push_back({ array_name, "*mut c_void", array_name, {}, {}, false });
+        }
+        return result;
+    }
+
     // Single parameter
     RustSafeParam safe_param;
     safe_param.name = UniqueParamName(
@@ -747,7 +831,8 @@ struct RustConvertContext
     else
     {
         const std::string& raw_type = param.raw_type;
-        if (raw_type.empty() || raw_type == "int")
+        if (raw_type.empty() || raw_type == "int" || raw_type == "TArrayLen" ||
+            raw_type == "TStringLen" || raw_type == "TByteStringLen")
         {
             safe_param.safe_type = "i32";
             safe_param.ffi_expr = safe_param.name + " as c_int";
@@ -767,15 +852,71 @@ struct RustConvertContext
             safe_param.safe_type = "u32";
             safe_param.ffi_expr = safe_param.name + " as c_uint";
         }
-        else if (raw_type == "unsigned long" || raw_type == "wxUIntPtr")
+        else if (raw_type == "unsigned long")
         {
             safe_param.safe_type = "u64";
             safe_param.ffi_expr = safe_param.name + " as c_ulong";
+        }
+        // wxUIntPtr now reaches the FFI layer as usize.
+        else if (raw_type == "wxUIntPtr")
+        {
+            safe_param.safe_type = "usize";
+            safe_param.ffi_expr = safe_param.name + " as usize";
         }
         else if (raw_type == "uintptr_t")
         {
             safe_param.safe_type = "usize";
             safe_param.ffi_expr = safe_param.name + " as usize";
+        }
+        else if (raw_type == "time_t")
+        {
+            safe_param.safe_type = "i64";
+            safe_param.ffi_expr = safe_param.name + " as i64";
+        }
+        else if (raw_type == "TUInt16" || raw_type == "unsigned short")
+        {
+            safe_param.safe_type = "u16";
+            safe_param.ffi_expr = safe_param.name + " as u16";
+        }
+        else if (raw_type == "TUInt32" || raw_type == "TUInt")
+        {
+            safe_param.safe_type = "u32";
+            safe_param.ffi_expr = safe_param.name + " as u32";
+        }
+        else if (raw_type == "unsigned char")
+        {
+            safe_param.safe_type = "u8";
+            safe_param.ffi_expr = safe_param.name + " as u8";
+        }
+        else if (raw_type == "char")
+        {
+            safe_param.safe_type = "c_char";
+            safe_param.ffi_expr = safe_param.name + " as c_char";
+        }
+        else if (raw_type == "signed char" || raw_type == "int8_t")
+        {
+            safe_param.safe_type = "i8";
+            safe_param.ffi_expr = safe_param.name + " as i8";
+        }
+        else if (raw_type == "int16_t")
+        {
+            safe_param.safe_type = "i16";
+            safe_param.ffi_expr = safe_param.name + " as i16";
+        }
+        else if (raw_type == "int32_t")
+        {
+            safe_param.safe_type = "i32";
+            safe_param.ffi_expr = safe_param.name + " as i32";
+        }
+        else if (raw_type == "uint64_t" || raw_type == "TUInt64")
+        {
+            safe_param.safe_type = "u64";
+            safe_param.ffi_expr = safe_param.name + " as u64";
+        }
+        else if (raw_type == "intptr_t" || raw_type == "TIntPtr" || raw_type == "ptrdiff_t")
+        {
+            safe_param.safe_type = "isize";
+            safe_param.ffi_expr = safe_param.name + " as isize";
         }
         else if (raw_type == "double")
         {
@@ -804,6 +945,10 @@ struct RustConvertContext
         }
         else
         {
+            const std::string func_name =
+                context.func != nullptr ? CFuncName(*context.func) : std::string();
+            ReportUnmappedScalarType("rust", raw_type,
+                                     func_name + " parameter '" + safe_param.name + "'");
             safe_param.safe_type = "i32";
             safe_param.ffi_expr = safe_param.name + " as c_int";
         }

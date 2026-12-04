@@ -2252,13 +2252,13 @@ static std::string EmitInstanceMethod(std::ostream& output, const AncestorMember
 static void EmitSymbolDef(std::ostream& output, const FunctionDecl& func)
 {
     const std::string func_name = CFuncName(func);
-    const std::string result_str = TsFFIReturnType(func.return_type, func.return_macro);
+    const std::string result_str = TsFFIReturnType(func.return_type, func.return_macro, func_name);
 
     // Build the parameters array
     std::vector<TsFFIParam> params;
     for (const auto& param: func.params)
     {
-        const std::vector<TsFFIParam> expanded = ExpandParamToTsFFI(param);
+        const std::vector<TsFFIParam> expanded = ExpandParamToTsFFI(param, func_name);
         params.insert(params.end(), expanded.begin(), expanded.end());
     }
 
@@ -3990,9 +3990,8 @@ void TypeScriptEmitter::GenerateFfi(const ParsedFFI& ffi, const fs::path& out_di
         {
             continue;  // duplicate C export name
         }
-        output << "  " << cnst.export_name
-               << ": { parameters: [], result: " << TsFFIReturnType(cnst.return_type, "")
-               << " },\n";
+        output << "  " << cnst.export_name << ": { parameters: [], result: "
+               << TsFFIReturnType(cnst.return_type, "", cnst.constant_name) << " },\n";
     }
 
     // Integer constant table accessors (always available — defined in the generated

@@ -346,12 +346,13 @@ static void EmitFortranInterface(std::ostream& output, const std::string& cName,
 static void EmitFunctionInterface(std::ostream& output, const FunctionDecl& func)
 {
     const std::string cName = CFuncName(func);
-    const FortranReturnInfo retInfo = FortranReturnType(func.return_type, func.return_macro);
+    const FortranReturnInfo retInfo =
+        FortranReturnType(func.return_type, func.return_macro, CFuncName(func));
 
     std::vector<FortranParam> fParams;
     for (const auto& param: func.params)
     {
-        std::vector<FortranParam> expanded = ExpandParamToFortran(param);
+        std::vector<FortranParam> expanded = ExpandParamToFortran(param, CFuncName(func));
         for (auto&& fort_param: expanded)
         {
             fParams.push_back(std::move(fort_param));
@@ -3213,7 +3214,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
 
         // Unsupported shape: reuse the raw ISO_C_BINDING expansion so the call still matches
         // the kwxffi interface exactly, and report the loss of type information once per method.
-        for (const FortranParam& raw_param: ExpandParamToFortran(param))
+        for (const FortranParam& raw_param: ExpandParamToFortran(param, c_function))
         {
             const std::string raw_name = make_dummy_name(raw_param.name);
             dummy_declarations.push_back(
@@ -3326,7 +3327,7 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         else
         {
             const FortranReturnInfo return_info =
-                FortranReturnType(func.return_type, func.return_macro);
+                FortranReturnType(func.return_type, func.return_macro, c_function);
             result_declaration = return_info.fortran_type + " :: result_value";
         }
     }

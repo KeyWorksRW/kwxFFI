@@ -50,6 +50,7 @@ set(KWXGEN_SRC_FILES
     src/lang/lang_cpphost.h    # Declarations for the C++ host bridge generator (generate-app --lang cpp)
     src/lang/lang_rust.h       # Declarations for the Rust FFI generator
     src/lang/rust_type_map.h   # Rust type mapping for the FFI declarations
+    src/lang/scalar_types.h    # Canonical scalar-type table shared by every backend
     src/md_files_gen.h          # Header for agent-oriented markdown doc generation
     src/profile.h               # Declarations for the generation profile filter
     src/ui_descriptor.h        # Language-neutral UI descriptor, vocabularies and IR checker

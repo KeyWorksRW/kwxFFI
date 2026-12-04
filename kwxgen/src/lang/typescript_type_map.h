@@ -31,6 +31,7 @@
 
 #include "../model.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <sstream>
 #include <string>
@@ -86,7 +87,8 @@ inline std::vector<std::string> TsSplitMacroArg(const std::string& arg)
 
 // Convert a kwx return type to a native type string (quoted, ready to embed in TS source).
 // Returns "\"void\"" for void/empty, "\"i32\"" for int, "\"pointer\"" for pointer types, etc.
-inline std::string TsFFIReturnType(const std::string& return_type, const std::string& return_macro)
+inline std::string TsFFIReturnType(const std::string& return_type, const std::string& return_macro,
+                                   const std::string& context = {})
 {
     if (return_type == "void" || return_type.empty())
     {
@@ -104,7 +106,8 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"pointer\"";
     }
-    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TByteStringLen")
+    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TStringLen" ||
+        return_type == "TByteStringLen")
     {
         return "\"i32\"";
     }
@@ -148,6 +151,36 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"u8\"";
     }
+    // The TypeScript runtime (NativeType in kwxTypeScript/src/kwx_platform.ts and the allow-list
+    // in kwxts/tools/gen_bindings.cpp) supports only pointer, function, i32, u32, u8, usize, i64,
+    // u64, f32, f64.  There is no u16/i16/i8/isize, so 16-bit and 8-bit signed values widen to
+    // i32/u8 and the C++ thunk narrows at the call site; 64-bit values use i64/u64, which the
+    // runtime already marshals as bigint.
+    if (return_type == "TUInt16" || return_type == "unsigned short")
+    {
+        return "\"u32\"";
+    }
+    if (return_type == "TUInt32" || return_type == "TUInt")
+    {
+        return "\"u32\"";
+    }
+    if (return_type == "unsigned char")
+    {
+        return "\"u8\"";
+    }
+    if (return_type == "char" || return_type == "signed char" || return_type == "int8_t" ||
+        return_type == "int16_t" || return_type == "int32_t")
+    {
+        return "\"i32\"";
+    }
+    if (return_type == "uint64_t" || return_type == "TUInt64")
+    {
+        return "\"u64\"";
+    }
+    if (return_type == "intptr_t" || return_type == "TIntPtr" || return_type == "ptrdiff_t")
+    {
+        return "\"i64\"";
+    }
     if (return_type == "TUInt8")
     {
         return "\"u8\"";
@@ -161,13 +194,14 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"pointer\"";
     }
-    // Fallback
+    ReportUnmappedScalarType("typescript", return_type, context);
     return "\"i32\"";
 }
 
 // Expand a single kwx Param into one or more native FFI TsFFIParam entries.
 // Geometry macros expand to multiple scalar params; most types expand to exactly one.
-inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
+inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in,
+                                                  const std::string& context = {})
 {
     std::vector<TsFFIParam> result;
 
@@ -258,6 +292,19 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
         {
             result.push_back({ "\"i32\"", TsEscapeName(names[0]) });
             result.push_back({ "\"pointer\"", TsEscapeName(names[1]) });
+        }
+        return result;
+    }
+
+    // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+    // caller-owned table of object pointers, so the shape matches TArrayInt.
+    if (param_in.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = TsSplitMacroArg(param_in.macro_arg);
+        if (names.size() >= 3ULL)
+        {
+            result.push_back({ "\"i32\"", TsEscapeName(names[0]) });
+            result.push_back({ "\"pointer\"", TsEscapeName(names[2]) });
         }
         return result;
     }
@@ -383,7 +430,8 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
         TsEscapeName(param_in.param_name.empty() ? "arg_" : param_in.param_name);
     const std::string& rtype = param_in.raw_type;
 
-    if (rtype.empty() || rtype == "int")
+    if (rtype.empty() || rtype == "int" || rtype == "TArrayLen" || rtype == "TStringLen" ||
+        rtype == "TByteStringLen")
     {
         result.push_back({ "\"i32\"", pname });
     }
@@ -423,13 +471,40 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
     {
         result.push_back({ "\"i64\"", pname });
     }
+    else if (rtype == "TUInt16" || rtype == "unsigned short")
+    {
+        result.push_back({ "\"u32\"", pname });
+    }
+    else if (rtype == "TUInt32" || rtype == "TUInt")
+    {
+        result.push_back({ "\"u32\"", pname });
+    }
+    else if (rtype == "unsigned char")
+    {
+        result.push_back({ "\"u8\"", pname });
+    }
+    else if (rtype == "char" || rtype == "signed char" || rtype == "int8_t" || rtype == "int16_t" ||
+             rtype == "int32_t")
+    {
+        result.push_back({ "\"i32\"", pname });
+    }
+    else if (rtype == "uint64_t" || rtype == "TUInt64")
+    {
+        result.push_back({ "\"u64\"", pname });
+    }
+    else if (rtype == "intptr_t" || rtype == "TIntPtr" || rtype == "ptrdiff_t")
+    {
+        result.push_back({ "\"i64\"", pname });
+    }
     else if (rtype.find('*') != std::string::npos)
     {
         result.push_back({ "\"pointer\"", pname });
     }
     else
     {
-        result.push_back({ "\"i32\"", pname });  // fallback
+        ReportUnmappedScalarType("typescript", rtype,
+                                 context + " parameter '" + param_in.param_name + "'");
+        result.push_back({ "\"i32\"", pname });
     }
 
     return result;
