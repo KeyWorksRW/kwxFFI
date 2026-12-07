@@ -401,7 +401,8 @@ enum class FortranParamKind
         raw == "int64_t" || raw == "TBool" || raw == "TBoolInt" || raw == "TChar" ||
         raw == "char" || raw == "unsigned char" || raw == "TUInt8" || raw == "TUInt16" ||
         raw == "TUInt32" || raw == "TUInt" || raw == "unsigned short" || raw == "intptr_t" ||
-        raw == "TIntPtr" || raw == "TArrayLen" || raw == "TByteStringLen")
+        raw == "TIntPtr" || raw == "TArrayLen" || raw == "TByteStringLen" || raw == "TUInt64" ||
+        raw == "uint64_t")
     {
         return FortranParamKind::scalar;
     }

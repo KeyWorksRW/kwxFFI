@@ -19,6 +19,8 @@
 
 #include <wx/thread.h>
 
+#include "kwx_helper_hooks.h"
+
 // Entry callback: receives the foreign object, returns the thread exit code.
 typedef void* (*kwxThreadEntryFunc)(void* pObject);
 
@@ -35,10 +37,18 @@ private:
     kwxThreadEntryFunc m_entry_func;
     kwxThreadTestDestroyFunc m_test_destroy_func;
     kwxThreadOnExitFunc m_on_exit_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxThread(void* pObject, void* entryFunc, wxThreadKind kind = wxTHREAD_DETACHED);
     ~kwxThread() override = default;
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnTestDestroy(void* pFunction)
     {

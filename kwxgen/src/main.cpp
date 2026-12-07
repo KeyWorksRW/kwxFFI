@@ -40,6 +40,7 @@
 #include "events_parser.h"
 #include "exports_gen.h"
 #include "file_writer.h"
+#include "hook_signatures.h"
 #include "json_dump.h"
 #include "keys_parser.h"
 #include "lang/lang_common.h"
@@ -775,10 +776,12 @@ static void PrintDenoOutput(const std::string& output, const std::string& log_pa
     }
 }
 
-static ParsedFFI RunParsers(const fs::path& headers_dir, const fs::path& defs_file)
+// Load the model from the headers directory and the defs file.  Returns false when an input
+// that must exist is missing or unreadable (the hook-signature corpus), so a command exits
+// non-zero instead of generating from a silently incomplete model.
+[[nodiscard]] static bool RunParsers(const fs::path& headers_dir, const fs::path& defs_file,
+                                     ParsedFFI& parsed_ffi)
 {
-    ParsedFFI parsed_ffi;
-
     // Parse events
     const fs::path events_file = headers_dir / "kwx_events.h";
     if (fs::exists(events_file))
@@ -864,7 +867,35 @@ static ParsedFFI RunParsers(const fs::path& headers_dir, const fs::path& defs_fi
         std::println(stderr, "  Duplicate C symbols skipped: {:L}", duplicate_count);
     }
 
-    return parsed_ffi;
+    // The hook-signature corpus is a sibling of the defs file, the same companion-discovery
+    // idea ParseDefs() uses for `gen/<stem>_gen.cpp`.  A missing corpus is an error: a consumer
+    // that regenerates without it would silently lose every hook's real C shape.
+    const fs::path corpus_file = defs_file.parent_path() / "kwx_hook_signatures.tsv";
+    std::vector<std::string> corpus_diagnostics;
+    std::vector<std::string> corpus_warnings;
+    parsed_ffi.hook_signatures =
+        ParseHookSignatures(corpus_file, corpus_diagnostics, corpus_warnings);
+    for (const std::string& message: corpus_diagnostics)
+    {
+        std::println(stderr, "  Error: {}", message);
+    }
+    for (const std::string& message: corpus_warnings)
+    {
+        std::println(stderr, "  Warning: {}", message);
+    }
+    if (!corpus_diagnostics.empty())
+    {
+        return false;
+    }
+    std::println(stderr, "  Hook signatures: {:L} ({:L} unsupported)",
+                 parsed_ffi.hook_signatures.size(),
+                 std::ranges::count_if(parsed_ffi.hook_signatures,
+                                       [](const HookSignature& signature)
+                                       {
+                                           return !signature.supported;
+                                       }));
+
+    return true;
 }
 
 // Parse a NAME<TAB>VALUE dump produced by kwx_constants_dump.  Blank lines and lines
@@ -1581,7 +1612,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -1640,7 +1675,11 @@ int main(int argc, char* argv[])
             }
 
             std::println(stderr, "Parsing...");
-            ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+            ParsedFFI parsed_ffi;
+            if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+            {
+                return 1;
+            }
             parsed_ffi.lib_name = args.lib_name;
             if (!ApplyConstantsValues(args, parsed_ffi))
             {
@@ -1741,7 +1780,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -1799,8 +1842,9 @@ int main(int argc, char* argv[])
             }
 
             const std::size_t error_count = emitter->ErrorCount();
+            const std::size_t warning_count = emitter->WarningCount();
             std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
-                         emitter->WarningCount());
+                         warning_count);
 
             // The manifest is built from the staging emission, while that tree still exists.
             if (want_surface)
@@ -1822,6 +1866,14 @@ int main(int argc, char* argv[])
             {
                 std::println(stderr, "Check: FAILED - {} error-severity diagnostic(s)",
                              error_count);
+                return 1;
+            }
+            // A clean check means the run produced both the right bytes and no diagnostic at
+            // all: a warning is an unresolved model fact, so CI has to see it as a failure.
+            if (warning_count != 0)
+            {
+                std::println(stderr, "Check: FAILED - {} warning-severity diagnostic(s)",
+                             warning_count);
                 return 1;
             }
             if (!identical)
@@ -1900,7 +1952,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -1930,8 +1986,8 @@ int main(int argc, char* argv[])
         // App output is a build gate too: a backend that flagged its app surface as wrong must
         // not leave the run reporting success.
         const std::size_t error_count = emitter->ErrorCount();
-        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
-                     emitter->WarningCount());
+        const std::size_t warning_count = emitter->WarningCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count, warning_count);
         if (error_count != 0)
         {
             std::ignore = fs::remove_all(staging_dir);
@@ -1944,6 +2000,14 @@ int main(int argc, char* argv[])
         {
             const bool identical = CompareGeneratedTree(staging_dir, app_dir, true);
             std::ignore = fs::remove_all(staging_dir);
+            // Same rule as the API-tree check: a warning is an unresolved fact, so `--check`
+            // cannot report OK while one was emitted.
+            if (warning_count != 0)
+            {
+                std::println(stderr, "Check: FAILED - {} warning-severity diagnostic(s)",
+                             warning_count);
+                return 1;
+            }
             if (!identical)
             {
                 std::println("Check: DIFFERENCES FOUND");
@@ -2004,7 +2068,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -2140,7 +2208,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -2167,12 +2239,20 @@ int main(int argc, char* argv[])
 
         // Same gate as 'generate': a corpus the emitter flagged must not pass the check.
         const std::size_t error_count = emitter.ErrorCount();
-        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count,
-                     emitter.WarningCount());
+        const std::size_t warning_count = emitter.WarningCount();
+        std::println(stderr, "Diagnostics: {} error(s), {} warning(s)", error_count, warning_count);
         if (error_count != 0)
         {
             std::ignore = fs::remove_all(temp_dir);
             std::println(stderr, "Check: FAILED - {} error-severity diagnostic(s)", error_count);
+            return 1;
+        }
+        // `check` is the CI gate, so an unresolved model fact (a warning) fails it too.
+        if (warning_count != 0)
+        {
+            std::ignore = fs::remove_all(temp_dir);
+            std::println(stderr, "Check: FAILED - {} warning-severity diagnostic(s)",
+                         warning_count);
             return 1;
         }
 
@@ -2263,7 +2343,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -2516,7 +2600,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
             return 1;
@@ -2549,7 +2637,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {
@@ -2628,7 +2720,11 @@ int main(int argc, char* argv[])
         }
 
         std::println(stderr, "Parsing...");
-        ParsedFFI parsed_ffi = RunParsers(args.headers_dir, args.defs_file);
+        ParsedFFI parsed_ffi;
+        if (!RunParsers(args.headers_dir, args.defs_file, parsed_ffi))
+        {
+            return 1;
+        }
         parsed_ffi.lib_name = args.lib_name;
         if (!ApplyConstantsValues(args, parsed_ffi))
         {

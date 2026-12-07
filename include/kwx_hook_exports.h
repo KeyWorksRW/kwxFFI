@@ -38,6 +38,9 @@ EXPORT void kwxAppConsole_SetOnOnUnhandledException(TSelf(kwxAppConsole) pObject
 EXPORT void kwxAppConsole_SetOnStoreCurrentException(TSelf(kwxAppConsole) pObject, void* pFunction);
 EXPORT void kwxAppConsole_SetOnRethrowStoredException(TSelf(kwxAppConsole) pObject,
                                                       void* pFunction);
+// Family-wide result publisher: a void-only binding publishes a hook's status here before its
+// callback returns, so a hook shape the runtime cannot return through the thunk still works.
+EXPORT void kwxAppConsole_SetHookResult(TSelf(kwxAppConsole) pObject, void* result);
 EXPORT void kwxAppConsole_SetOnCreateTraits(TSelf(kwxAppConsole) pObject, void* pFunction);
 
 TClassDefExtend(wxAppConsole, wxAppConsoleBase) EXPORT
@@ -93,6 +96,7 @@ EXPORT void kwxApp_SetOnOnUnhandledException(TSelf(kwxApp) pObject, void* pFunct
 EXPORT void kwxApp_SetOnStoreCurrentException(TSelf(kwxApp) pObject, void* pFunction);
 EXPORT void kwxApp_SetOnOnExceptionInMainLoop(TSelf(kwxApp) pObject, void* pFunction);
 EXPORT void kwxApp_SetOnRethrowStoredException(TSelf(kwxApp) pObject, void* pFunction);
+EXPORT void kwxApp_SetHookResult(TSelf(kwxApp) pObject, void* result);
 
 // wxDebugReportUpload hooks: the wxWidgets sample derives from the class only to
 // log the server reply, so the helper publishes that reply through a callback.
@@ -114,6 +118,7 @@ EXPORT void kwxDebugReportUpload_SetOnServerReplyResult(TSelf(kwxDebugReportUplo
 TClassDefExtend(kwxObject, wxObject) EXPORT void* kwxObject_Create(void* pObject);
 EXPORT void kwxObject_Delete(TSelf(kwxObject) pObject);
 EXPORT void kwxObject_SetOnGetClassInfo(TSelf(kwxObject) pObject, void* pFunction);
+EXPORT void kwxObject_SetHookResult(TSelf(kwxObject) pObject, void* result);
 
 // kwxWindow -- a plain wxWindow whose DoGetBestClientSize() override is a hook, for
 // the samples that subclass wxWindow only to size themselves (font.cpp:154-156).
@@ -135,6 +140,7 @@ TClassDefExtend(kwxPanel, wxPanel) EXPORT TClass(kwxPanel)
 EXPORT void kwxPanel_Delete(TSelf(kwxPanel) pObject);
 EXPORT void kwxPanel_SetOnTransferDataFromWindow(TSelf(kwxPanel) pObject, void* pFunction);
 EXPORT void kwxPanel_SetOnTransferDataToWindow(TSelf(kwxPanel) pObject, void* pFunction);
+EXPORT void kwxPanel_SetHookResult(TSelf(kwxPanel) pObject, void* result);
 // The best-size callback receives two int* outputs (width, height) so no wxSize
 // crosses the boundary; the scroll callback receives the deltas and a
 // const wxRect* that is null when the caller passed no rectangle.
@@ -174,6 +180,7 @@ EXPORT void kwxScrolledWindow_SetOnGetSizeAvailableForScrollTarget(TSelf(kwxScro
                                                                    void* pFunction);
 EXPORT void kwxScrolledWindow_SetOnShouldScrollToChildOnFocus(TSelf(kwxScrolledWindow) pObject,
                                                               void* pFunction);
+EXPORT void kwxScrolledWindow_SetHookResult(TSelf(kwxScrolledWindow) pObject, void* result);
 EXPORT void kwxScrolledWindow_SetOnScrollWindow(TSelf(kwxScrolledWindow) pObject, void* pFunction);
 // Run the wxWidgets scroll for the call currently being dispatched to the ScrollWindow
 // hook (the rect is replayed too).  Only meaningful inside that hook.
@@ -195,6 +202,7 @@ TClassDefExtend(kwxDialog, wxDialog) EXPORT TClass(kwxDialog)
                      TRect(x, y, width, height), long style);
 EXPORT void kwxDialog_SetOnTransferDataFromWindow(TSelf(kwxDialog) pObject, void* pFunction);
 EXPORT void kwxDialog_SetOnTransferDataToWindow(TSelf(kwxDialog) pObject, void* pFunction);
+EXPORT void kwxDialog_SetHookResult(TSelf(kwxDialog) pObject, void* result);
 EXPORT TBool kwxDialogOnTransferDataFromWindowBase(TClass(kwxDialog) pObject);
 EXPORT TBool kwxDialogOnTransferDataToWindowBase(TClass(kwxDialog) pObject);
 
@@ -251,10 +259,12 @@ EXPORT void kwxNativeWindow_GetNotifyButtonRect(TSelf(kwxNativeWindow) pObject, 
                                                 TRectOut(x, y, width, height));
 EXPORT void kwxNativeWindow_SetNotifyResult(TSelf(kwxNativeWindow) pObject, void* result,
                                             uintptr_t value);
+EXPORT void kwxNativeWindow_SetHookResult(TSelf(kwxNativeWindow) pObject, void* result);
 
 TClassDefExtend(kwxEvtHandler, wxEvtHandler) EXPORT void* kwxEvtHandler_Create(void* pObject);
 EXPORT void kwxEvtHandler_Delete(TSelf(kwxEvtHandler) pObject);
 EXPORT void kwxEvtHandler_SetOnProcessEvent(TSelf(kwxEvtHandler) pObject, void* pFunction);
+EXPORT void kwxEvtHandler_SetHookResult(TSelf(kwxEvtHandler) pObject, void* result);
 
 // A frame a port can override ProcessEvent on.  kwxEvtHandler_SetOnProcessEvent
 // is only valid on a kwxEvtHandler helper object and must never be handed a
@@ -356,6 +366,13 @@ EXPORT void kwxValidator_SetOnClone(TSelf(kwxValidator) pObject, void* pFunction
 EXPORT void kwxValidator_SetOnValidate(TSelf(kwxValidator) pObject, void* pFunction);
 EXPORT void kwxValidator_SetOnTransferFromWindow(TSelf(kwxValidator) pObject, void* pFunction);
 EXPORT void kwxValidator_SetOnTransferToWindow(TSelf(kwxValidator) pObject, void* pFunction);
+// Result publishers: a void-only binding cannot return a value from its callback, so it publishes
+// the answer here before the callback returns. The override honours a published value ahead of the
+// callback's own return value.
+EXPORT void kwxValidator_SetCloneResult(TSelf(kwxValidator) pObject, void* object);
+EXPORT void kwxValidator_SetValidateResult(TSelf(kwxValidator) pObject, TBool result);
+EXPORT void kwxValidator_SetTransferFromWindowResult(TSelf(kwxValidator) pObject, TBool result);
+EXPORT void kwxValidator_SetTransferToWindowResult(TSelf(kwxValidator) pObject, TBool result);
 
 TClassDefExtend(kwxPreferencesPage, wxPreferencesPage) EXPORT
     void* kwxPreferencesPage_Create(void* pObject);
@@ -444,6 +461,7 @@ EXPORT void kwxHtmlListBox_Delete(TSelf(kwxHtmlListBox) pObject);
 EXPORT void kwxHtmlListBox_SetOnOnGetItem(TSelf(kwxHtmlListBox) pObject, void* pFunction);
 EXPORT void kwxHtmlListBox_SetOnGetSelectedTextColour(TSelf(kwxHtmlListBox) pObject,
                                                       void* pFunction);
+EXPORT void kwxHtmlListBox_SetHookResult(TSelf(kwxHtmlListBox) pObject, void* result);
 
 // wxHtmlListBox already owns a block in include/kwx_html.h, so its <Base>_SetOn
 // spellings are declared there rather than in a second block header here.
@@ -455,6 +473,7 @@ EXPORT void kwxVListBox_Delete(TSelf(kwxVListBox) pObject);
 EXPORT void kwxVListBox_SetOnOnDrawItem(TSelf(kwxVListBox) pObject, void* pFunction);
 EXPORT void kwxVListBox_SetOnOnDrawSeparator(TSelf(kwxVListBox) pObject, void* pFunction);
 EXPORT void kwxVListBox_SetOnOnMeasureItem(TSelf(kwxVListBox) pObject, void* pFunction);
+EXPORT void kwxVListBox_SetHookResult(TSelf(kwxVListBox) pObject, void* result);
 
 // wxVListBox already owns a block in include/kwx_classes_sync.h, so its
 // <Base>_SetOn spellings are declared there rather than in a second block header
@@ -473,6 +492,7 @@ EXPORT void kwxRendererNative_Delete(TSelf(kwxRendererNative) pObject);
 EXPORT void kwxRendererNative_SetOnDrawHeaderButton(TSelf(kwxRendererNative) pObject,
                                                     void* pFunction);
 EXPORT void kwxRendererNative_SetOnGetVersion(TSelf(kwxRendererNative) pObject, void* pFunction);
+EXPORT void kwxRendererNative_SetHookResult(TSelf(kwxRendererNative) pObject, void* result);
 
 TClassDef(wxRendererNative) EXPORT
     void wxRendererNative_SetOnDrawHeaderButton(TSelf(wxRendererNative) pObject, void* pFunction);
@@ -537,6 +557,7 @@ TClassDefExtend(kwxModalDialogHook, wxModalDialogHook) EXPORT
 EXPORT void kwxModalDialogHook_Delete(TSelf(kwxModalDialogHook) pObject);
 EXPORT void kwxModalDialogHook_SetOnEnter(TSelf(kwxModalDialogHook) pObject, void* pFunction);
 EXPORT void kwxModalDialogHook_SetOnExit(TSelf(kwxModalDialogHook) pObject, void* pFunction);
+EXPORT void kwxModalDialogHook_SetHookResult(TSelf(kwxModalDialogHook) pObject, void* result);
 EXPORT void kwxModalDialogHook_CaptureEnterDialog(TSelf(kwxModalDialogHook) pObject, TBool capture);
 
 TClassDef(wxModalDialogHook) EXPORT
@@ -560,6 +581,7 @@ EXPORT void kwxAddRemoveAdaptor_SetOnCanAdd(TSelf(kwxAddRemoveAdaptor) pObject, 
 EXPORT void kwxAddRemoveAdaptor_SetOnCanRemove(TSelf(kwxAddRemoveAdaptor) pObject, void* pFunction);
 EXPORT void kwxAddRemoveAdaptor_SetOnAdd(TSelf(kwxAddRemoveAdaptor) pObject, void* pFunction);
 EXPORT void kwxAddRemoveAdaptor_SetOnRemove(TSelf(kwxAddRemoveAdaptor) pObject, void* pFunction);
+EXPORT void kwxAddRemoveAdaptor_SetHookResult(TSelf(kwxAddRemoveAdaptor) pObject, void* result);
 EXPORT void kwxAddRemoveAdaptor_SetItemsCtrl(TSelf(kwxAddRemoveAdaptor) pObject,
                                              TClass(wxWindow) ctrl);
 EXPORT void kwxAddRemoveAdaptor_SetCanAdd(TSelf(kwxAddRemoveAdaptor) pObject, TBool value);
@@ -608,6 +630,7 @@ TClassDefExtend(kwxAppTraits, wxAppTraits) EXPORT void* kwxAppTraits_Create(void
 EXPORT void kwxAppTraits_Delete(TSelf(kwxAppTraits) pObject);
 EXPORT void kwxAppTraits_SetOnCreateLogTarget(TSelf(kwxAppTraits) pObject, void* pFunction);
 EXPORT void kwxAppTraits_SetOnCreateRenderer(TSelf(kwxAppTraits) pObject, void* pFunction);
+EXPORT void kwxAppTraits_SetHookResult(TSelf(kwxAppTraits) pObject, void* result);
 EXPORT TClass(wxLog) kwxAppTraits_SetLogTarget(TSelf(kwxAppTraits) pObject, TClass(wxLog) target);
 
 TClassDefExtend(wxAppTraits, wxAppTraitsBase) EXPORT
@@ -620,6 +643,7 @@ EXPORT void kwxDocument_Delete(TSelf(kwxDocument) pObject);
 EXPORT void kwxDocument_SetOnDoOpenDocument(TSelf(kwxDocument) pObject, void* pFunction);
 EXPORT void kwxDocument_SetOnDoSaveDocument(TSelf(kwxDocument) pObject, void* pFunction);
 EXPORT void kwxDocument_SetOnGetClassInfo(TSelf(kwxDocument) pObject, void* pFunction);
+EXPORT void kwxDocument_SetHookResult(TSelf(kwxDocument) pObject, void* result);
 EXPORT void kwxDocument_SetOnIsModified(TSelf(kwxDocument) pObject, void* pFunction);
 EXPORT void kwxDocument_SetOnModify(TSelf(kwxDocument) pObject, void* pFunction);
 EXPORT void kwxDocument_SetOnOnCreate(TSelf(kwxDocument) pObject, void* pFunction);
@@ -750,6 +774,7 @@ EXPORT void kwxFileSystemHandler_Delete(TSelf(kwxFileSystemHandler) pObject);
 EXPORT void kwxFileSystemHandler_SetOnCanOpen(TSelf(kwxFileSystemHandler) pObject, void* pFunction);
 EXPORT void kwxFileSystemHandler_SetOnOpenFile(TSelf(kwxFileSystemHandler) pObject,
                                                void* pFunction);
+EXPORT void kwxFileSystemHandler_SetHookResult(TSelf(kwxFileSystemHandler) pObject, void* result);
 
 TClassDefExtend(kwxHtmlTagHandler, wxHtmlTagHandler) EXPORT
     void* kwxHtmlTagHandler_Create(void* pObject);
@@ -757,6 +782,7 @@ EXPORT void kwxHtmlTagHandler_Delete(TSelf(kwxHtmlTagHandler) pObject);
 EXPORT void kwxHtmlTagHandler_SetOnGetSupportedTags(TSelf(kwxHtmlTagHandler) pObject,
                                                     void* pFunction);
 EXPORT void kwxHtmlTagHandler_SetOnHandleTag(TSelf(kwxHtmlTagHandler) pObject, void* pFunction);
+EXPORT void kwxHtmlTagHandler_SetHookResult(TSelf(kwxHtmlTagHandler) pObject, void* result);
 // The TypeScript runtime exposes one fixed `void (*)(void*, void*, void*)` thunk, so a
 // string return cannot cross it: the supported-tag list ("A,B,C" — wxWidgets tokenizes
 // on ", ") is a plain setter, and HandleTag's bool result is published through
@@ -771,11 +797,13 @@ EXPORT void* kwxHtmlTagHandler_GetParser(TSelf(kwxHtmlTagHandler) pObject);
 TClassDefExtend(kwxEvent, wxEvent) EXPORT void* kwxEvent_Create(void* pObject);
 EXPORT void kwxEvent_Delete(TSelf(kwxEvent) pObject);
 EXPORT void kwxEvent_SetOnClone(TSelf(kwxEvent) pObject, void* pFunction);
+EXPORT void kwxEvent_SetHookResult(TSelf(kwxEvent) pObject, void* result);
 
 TClassDefExtend(kwxVariantData, wxVariantData) EXPORT void* kwxVariantData_Create(void* pObject);
 EXPORT void kwxVariantData_Delete(TSelf(kwxVariantData) pObject);
 EXPORT void kwxVariantData_SetOnEq(TSelf(kwxVariantData) pObject, void* pFunction);
 EXPORT void kwxVariantData_SetOnGetType(TSelf(kwxVariantData) pObject, void* pFunction);
+EXPORT void kwxVariantData_SetHookResult(TSelf(kwxVariantData) pObject, void* result);
 
 TClassDefExtend(kwxWizardPage, wxWizardPage) EXPORT void* kwxWizardPage_Create(void* pObject);
 EXPORT void kwxWizardPage_Delete(TSelf(kwxWizardPage) pObject);
@@ -792,6 +820,7 @@ EXPORT void kwxWizardPage_SetOnTransferDataFromWindowOut(TSelf(kwxWizardPage) pO
                                                          void* pFunction);
 EXPORT void kwxWizardPage_SetOnTransferDataToWindowOut(TSelf(kwxWizardPage) pObject,
                                                        void* pFunction);
+EXPORT void kwxWizardPage_SetHookResult(TSelf(kwxWizardPage) pObject, void* result);
 
 // The same hook family on the page class that owns the chain.  The leading
 // void* pObject makes the generator emit a one-call constructor and is the
@@ -816,6 +845,7 @@ EXPORT void kwxWizardPageSimple_SetOnTransferDataFromWindowOut(TSelf(kwxWizardPa
                                                                void* pFunction);
 EXPORT void kwxWizardPageSimple_SetOnTransferDataToWindowOut(TSelf(kwxWizardPageSimple) pObject,
                                                              void* pFunction);
+EXPORT void kwxWizardPageSimple_SetHookResult(TSelf(kwxWizardPageSimple) pObject, void* result);
 
 TClassDefExtend(kwxPopupTransientWindow, wxPopupTransientWindow) EXPORT
     TClass(kwxPopupTransientWindow)
@@ -829,6 +859,8 @@ EXPORT void kwxPopupTransientWindow_SetOnProcessLeftDown(TSelf(kwxPopupTransient
                                                          void* pFunction);
 EXPORT void kwxPopupTransientWindow_SetOnOnDismiss(TSelf(kwxPopupTransientWindow) pObject,
                                                    void* pFunction);
+EXPORT void kwxPopupTransientWindow_SetHookResult(TSelf(kwxPopupTransientWindow) pObject,
+                                                  void* result);
 EXPORT void kwxPopupTransientWindow_CallBasePopup(TSelf(kwxPopupTransientWindow) pObject,
                                                   TClass(wxWindow) focus);
 EXPORT TBool kwxPopupTransientWindow_CallBaseShow(TSelf(kwxPopupTransientWindow) pObject,

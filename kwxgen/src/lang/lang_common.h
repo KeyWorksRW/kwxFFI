@@ -14,15 +14,18 @@
 #include "../file_writer.h"
 #include "../model.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
 #include <ostream>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 constexpr std::string_view WX_PREFIX { "wx" };
 constexpr std::string_view KWX_PREFIX { "kwx" };
@@ -47,6 +50,72 @@ struct StockCursorAlias
 inline constexpr StockCursorAlias STOCK_CURSOR_ALIASES[] = {
     { "CURSOR_HOURGLASS", "CURSOR_WATCH" },
 };
+
+// A scoped wxWidgets enum whose value the C surface accepts as a plain integer but exports no
+// accessor for, so a ported sample otherwise has to hard-code the number.
+//
+// Membership rule: the value is fixed by wxWidgets (an `enum class` the FFI wrapper casts to
+// int), no `exp...()` accessor exists for it, and a port needs to name it.  An entry here is an
+// emit-time constant only: it must never become a new kwxFFI export, or the C++ layer would stop
+// compiling and `coverage --require-parity` would report a constant with no FFI source.  A
+// backend that emits a constant table binds every entry it has no accessor for.
+//
+// The name is the enumerator's own spelling with its enum name as the prefix, because these
+// types reuse enumerator spellings (`Invalid`, `Edit`) that other enums also use.  The leading
+// `wx` is dropped like every other constant a binding exposes (`wxPG_AUTO_SORT` -> `PG_AUTO_SORT`).
+struct EnumConstant
+{
+    std::string_view name;  // binding identifier a port writes
+    long long value;
+};
+
+inline constexpr EnumConstant ENUM_CONSTANTS[] = {
+    // wxPGPropertyValuesFlags (wx/propgrid/propgriddefs.h:137) — the `flags` argument of the
+    // wxPropertyGridInterface setters (HideProperty, Sort, SetPropertyColour, GetPropertyValues)
+    // and the deprecated `wxPG_*` compatibility spelling minus its `wx` prefix.
+    { "PGPropertyValuesFlags_DontRecurse", 0x00000000LL },
+    { "PGPropertyValuesFlags_KeepStructure", 0x00000010LL },
+    { "PGPropertyValuesFlags_Recurse", 0x00000020LL },
+    { "PGPropertyValuesFlags_IncAttributes", 0x00000040LL },
+    { "PGPropertyValuesFlags_RecurseStarts", 0x00000080LL },
+    { "PGPropertyValuesFlags_Force", 0x00000100LL },
+    { "PGPropertyValuesFlags_SortTopLevelOnly", 0x00000200LL },
+    // wxPGKeyboardAction (wx/propgrid/propgrid.h:442) — AddActionTrigger/ClearActionTriggers.
+    { "PGKeyboardAction_Invalid", 0 },
+    { "PGKeyboardAction_NextProperty", 1 },
+    { "PGKeyboardAction_PrevProperty", 2 },
+    { "PGKeyboardAction_ExpandProperty", 3 },
+    { "PGKeyboardAction_CollapseProperty", 4 },
+    { "PGKeyboardAction_CancelEdit", 5 },
+    { "PGKeyboardAction_Edit", 6 },
+    { "PGKeyboardAction_PressButton", 7 },
+    // wxStockPreferencesPage::Kind — documented on wxStockPreferencesPage_Create's `kind`
+    // parameter ("0 = General, 1 = Advanced", include/kwx_hook_exports.h) and compared against
+    // the enumerators in src/kwx_hooks.cpp, so the values are fixed by wxWidgets.
+    { "Kind_General", 0 },
+    { "Kind_Advanced", 1 },
+};
+
+// The enum constants this run must declare: every table entry whose accessor the parsed surface
+// does not already provide, so a real export always wins and no name is declared twice.
+[[nodiscard]] inline std::vector<EnumConstant> CollectEnumConstants(const ParsedFFI& parsed_ffi)
+{
+    std::vector<EnumConstant> constants;
+    for (const EnumConstant& entry: ENUM_CONSTANTS)
+    {
+        const bool has_accessor =
+            std::ranges::any_of(parsed_ffi.constants,
+                                [&entry](const ConstantDecl& constant)
+                                {
+                                    return constant.constant_name == entry.name;
+                                });
+        if (!has_accessor)
+        {
+            constants.push_back(entry);
+        }
+    }
+    return constants;
+}
 
 // Create `dir` and any missing parents.  Reports an error diagnostic and returns false when the
 // directory cannot be created: every emitter writes its whole tree into a directory it must

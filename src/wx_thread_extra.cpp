@@ -71,11 +71,18 @@ bool kwxThread::TestDestroy()
     // A registered callback decides whether the thread should stop; that is what makes Pause()
     // and Delete() work, because the base implementation only reports a cancellation the thread
     // already observed. Without a callback the wxWidgets default behavior applies.
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_test_destroy_func)
     {
         return wxThread::TestDestroy();
     }
-    return m_test_destroy_func(m_object) != 0;
+    const int callback_result = m_test_destroy_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxThread::OnExit()
@@ -213,6 +220,11 @@ extern "C"
     {
         kwxThread* thread = static_cast<kwxThread*>(self);
         thread->SetOnExit(pFunction);
+    }
+
+    EXPORT void wxThread_SetHookResult(wxThread* self, void* result)
+    {
+        static_cast<kwxThread*>(self)->SetHookResult(result);
     }
 
     // -----------------------------------------------------------------------

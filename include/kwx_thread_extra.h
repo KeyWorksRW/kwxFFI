@@ -48,6 +48,9 @@ void wxThread_SetPriority(TSelf(wxThread) pObject, int priority);
 int wxThread_GetPriority(TSelf(wxThread) pObject);
 void wxThread_SetOnTestDestroy(TSelf(wxThread) pObject, void* pFunction);
 void wxThread_SetOnExit(TSelf(wxThread) pObject, void* pFunction);
+// Result publisher for TestDestroy(); a runtime whose callback trampoline cannot return a
+// value publishes the answer here instead.
+void wxThread_SetHookResult(TSelf(wxThread) pObject, void* result);
 
 // ---------------------------------------------------------------------------
 // wxSemaphore

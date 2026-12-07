@@ -65,6 +65,9 @@ void kwxComboCtrl_SetOnButtonClick(TSelf(kwxComboCtrl) pObject, void* pFunction)
 void kwxComboCtrl_SetOnAnimateShow(TSelf(kwxComboCtrl) pObject, void* pFunction);
 void kwxComboCtrl_SetOnDoSetPopupControl(TSelf(kwxComboCtrl) pObject, void* pFunction);
 void kwxComboCtrl_SetOnDoShowPopup(TSelf(kwxComboCtrl) pObject, void* pFunction);
+// Result publisher for the value-returning overrides (AnimateShow); a runtime whose
+// callback trampoline cannot return a value publishes it here instead.
+void kwxComboCtrl_SetHookResult(TSelf(kwxComboCtrl) pObject, void* result);
 
 // ---------------------------------------------------------------------------
 // kwxOwnerDrawnComboBox: wxOwnerDrawnComboBox with callback overrides.
@@ -85,6 +88,10 @@ void kwxOwnerDrawnComboBox_SetOnDrawBackground(TSelf(kwxOwnerDrawnComboBox) pObj
 void kwxOwnerDrawnComboBox_SetOnMeasureItem(TSelf(kwxOwnerDrawnComboBox) pObject, void* pFunction);
 void kwxOwnerDrawnComboBox_SetOnMeasureItemWidth(TSelf(kwxOwnerDrawnComboBox) pObject,
                                                  void* pFunction);
+// Result publisher for the value-returning measure overrides (OnMeasureItem /
+// OnMeasureItemWidth); a runtime whose callback trampoline cannot return a value
+// publishes it here instead.
+void kwxOwnerDrawnComboBox_SetHookResult(TSelf(kwxOwnerDrawnComboBox) pObject, void* result);
 // The typed setters above carry the (dc, rect, item, flags) callback a runtime whose
 // trampoline forwards a full signature can install.  A runtime that forwards pointers only
 // installs the *WithData form instead: the callback receives (data, dc, rect) and reads the

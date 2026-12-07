@@ -611,6 +611,11 @@ extern "C"
         self->SetOnAnimateShow(pFunction);
     }
 
+    EXPORT void kwxComboCtrl_SetHookResult(kwxComboCtrl* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void kwxComboCtrl_SetOnDoSetPopupControl(kwxComboCtrl* self, void* pFunction)
     {
         self->SetOnDoSetPopupControl(pFunction);
@@ -664,6 +669,11 @@ extern "C"
                                                             void* pFunction)
     {
         self->SetOnMeasureItemWidth(pFunction);
+    }
+
+    EXPORT void kwxOwnerDrawnComboBox_SetHookResult(kwxOwnerDrawnComboBox* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     EXPORT void kwxOwnerDrawnComboBox_SetOnDrawItemWithData(kwxOwnerDrawnComboBox* self,
@@ -929,9 +939,17 @@ void kwxComboCtrl::OnButtonClick()
 
 bool kwxComboCtrl::AnimateShow(const wxRect& rect, int flags)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_animate_show_func)
     {
-        return m_animate_show_func(m_object, rect.x, rect.y, rect.width, rect.height, flags) != 0;
+        const int callback_result =
+            m_animate_show_func(m_object, rect.x, rect.y, rect.width, rect.height, flags);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     }
     return wxComboCtrl::AnimateShow(rect, flags);
 }
@@ -1048,6 +1066,8 @@ wxCoord kwxOwnerDrawnComboBox::OnMeasureItem(size_t item) const
     m_pending_item = static_cast<int>(item);
     m_pending_flags = 0;
 
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_measure_item_data_func)
     {
         // Cleared first: a callback that publishes nothing answers -1, i.e. "use the
@@ -1061,7 +1081,16 @@ wxCoord kwxOwnerDrawnComboBox::OnMeasureItem(size_t item) const
     }
     if (m_measure_item_func)
     {
-        return m_measure_item_func(m_object, item);
+        const int callback_result = m_measure_item_func(m_object, item);
+        if (m_hook_result.publish)
+        {
+            return static_cast<int>(m_hook_result.value);
+        }
+        return callback_result;
+    }
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
     }
     return wxOwnerDrawnComboBox::OnMeasureItem(item);
 }
@@ -1071,6 +1100,8 @@ wxCoord kwxOwnerDrawnComboBox::OnMeasureItemWidth(size_t item) const
     m_pending_item = static_cast<int>(item);
     m_pending_flags = 0;
 
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_measure_item_width_data_func)
     {
         m_measure_item_width_result = -1;
@@ -1082,7 +1113,16 @@ wxCoord kwxOwnerDrawnComboBox::OnMeasureItemWidth(size_t item) const
     }
     if (m_measure_item_width_func)
     {
-        return m_measure_item_width_func(m_object, item);
+        const int callback_result = m_measure_item_width_func(m_object, item);
+        if (m_hook_result.publish)
+        {
+            return static_cast<int>(m_hook_result.value);
+        }
+        return callback_result;
+    }
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
     }
     return wxOwnerDrawnComboBox::OnMeasureItemWidth(item);
 }

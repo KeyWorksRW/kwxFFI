@@ -69,7 +69,19 @@
 #include <wx/wizard.h>
 
 #include <bit>
+#include <cstdint>
 #include <string>
+
+// Scratch slot a hook override fills by calling its Set<Hook>Result publisher, then reads to
+// produce its C++ return value.  `publish` is false until the callback answers, so an override
+// can tell "the script declined this case" (keep the wxWidgets default) from "the script answered
+// zero" (return 0).  Every hook that has to return a value uses one of these; a hook whose C
+// shape the runtime cannot express returns `fallback` instead and is reported unsupported.
+struct kwxHookResult
+{
+    bool publish = false;
+    std::int64_t value = 0;
+};
 
 // ---------------------------------------------------------------------------
 // wxAppConsole callbacks
@@ -113,9 +125,19 @@ private:
     kwxAppConsoleBoolFunc m_on_unhandled_exception_func;
     kwxAppConsoleBoolFunc m_rethrow_stored_exception_func;
     kwxAppConsoleTraitsFunc m_create_traits_func;
+    // Scratch slot the SetHookResult publisher fills.  A void-only binding cannot return a value
+    // from its callback, so it publishes the answer here instead; each override resets it before
+    // the call and prefers a published value over the callback's own return value.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxAppConsole(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnOnInit(void* pFunction) { m_on_init_func = (kwxAppConsoleBoolFunc) pFunction; }
     void SetOnOnCmdLineParsed(void* pFunction)
@@ -213,9 +235,17 @@ private:
     kwxAppConsoleBoolFunc m_store_current_exception_func;
     kwxAppConsoleBoolFunc m_on_exception_in_main_loop_func;
     kwxAppConsoleBoolFunc m_rethrow_stored_exception_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxApp(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnOnInit(void* pFunction) { m_on_init_func = (kwxAppConsoleBoolFunc) pFunction; }
     void SetOnOnRun(void* pFunction) { m_on_run_func = (kwxAppConsoleExitFunc) pFunction; }
@@ -291,9 +321,17 @@ class kwxObject : public wxObject
 private:
     void* m_object;
     kwxObjectClassInfoFunc m_get_class_info_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxObject(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnGetClassInfo(void* pFunction)
     {
@@ -342,9 +380,17 @@ class kwxEvtHandler : public wxEvtHandler
 private:
     void* m_object;
     kwxAppEventFunc m_process_event_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxEvtHandler(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnProcessEvent(void* pFunction) { m_process_event_func = (kwxAppEventFunc) pFunction; }
 
@@ -401,6 +447,8 @@ private:
     kwxAppConsoleBoolFunc m_transfer_data_to_window_func;
     kwxPanelBestSizeFunc m_do_get_best_client_size_func;
     kwxPanelScrollFunc m_scroll_window_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
     // the ScrollWindow() call currently being dispatched, replayed by ScrollWindowBase()
     int m_last_dx;
     int m_last_dy;
@@ -410,6 +458,12 @@ private:
 public:
     kwxPanel(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size,
              long style = wxTAB_TRAVERSAL | wxNO_BORDER);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnTransferDataFromWindow(void* pFunction)
     {
@@ -464,6 +518,8 @@ private:
     kwxScrolledSizeAvailableFunc m_get_size_available_func;
     kwxScrolledChildFocusFunc m_should_scroll_to_child_func;
     kwxScrolledScrollFunc m_scroll_window_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
     // the ScrollWindow() call currently being dispatched, replayed by ScrollWindowBase()
     int m_last_dx;
     int m_last_dy;
@@ -473,6 +529,12 @@ private:
 public:
     kwxScrolledWindow(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
                       const wxSize& size, long style = wxScrolledWindowStyle);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnOnDraw(void* pFunction) { m_on_draw_func = (kwxScrolledDrawFunc) pFunction; }
     void SetOnGetSizeAvailableForScrollTarget(void* pFunction)
@@ -512,10 +574,18 @@ private:
     void* m_object;
     kwxAppConsoleBoolFunc m_transfer_data_from_window_func;
     kwxAppConsoleBoolFunc m_transfer_data_to_window_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxDialog(void* pObject, wxWindow* parent, wxWindowID id, const wxString& title,
               const wxPoint& pos, const wxSize& size, long style = wxDEFAULT_DIALOG_STYLE);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnTransferDataFromWindow(void* pFunction)
     {
@@ -785,6 +855,12 @@ private:
     kwxValidatorValidateFunc m_validate_func;
     kwxAppConsoleBoolFunc m_transfer_from_window_func;
     kwxAppConsoleBoolFunc m_transfer_to_window_func;
+    // Scratch slots the publishers fill. `Clone()` cannot be const-correct with a
+    // mutable cache otherwise, so each slot is mutable.
+    mutable kwxHookResult m_clone_result;
+    mutable kwxHookResult m_validate_result;
+    mutable kwxHookResult m_transfer_from_result;
+    mutable kwxHookResult m_transfer_to_result;
 
 public:
     explicit kwxValidator(void* pObject);
@@ -798,6 +874,30 @@ public:
     void SetOnTransferToWindow(void* pFunction)
     {
         m_transfer_to_window_func = (kwxAppConsoleBoolFunc) pFunction;
+    }
+
+    // Result publishers. A void-only binding cannot return a value from its callback, so it
+    // publishes the answer here instead; the override honours it ahead of the callback's own
+    // return value.
+    void SetCloneResult(void* object)
+    {
+        m_clone_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(object));
+        m_clone_result.publish = true;
+    }
+    void SetValidateResult(bool result)
+    {
+        m_validate_result.value = result ? 1 : 0;
+        m_validate_result.publish = true;
+    }
+    void SetTransferFromWindowResult(bool result)
+    {
+        m_transfer_from_result.value = result ? 1 : 0;
+        m_transfer_from_result.publish = true;
+    }
+    void SetTransferToWindowResult(bool result)
+    {
+        m_transfer_to_result.value = result ? 1 : 0;
+        m_transfer_to_result.publish = true;
     }
 
     wxObject* Clone() const override;
@@ -926,10 +1026,18 @@ private:
     void* m_object;
     kwxHtmlListBoxItemFunc m_on_get_item_func;
     kwxHtmlListBoxColourFunc m_get_selected_text_colour_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxHtmlListBox(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
                    const wxSize& size, long style);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnOnGetItem(void* pFunction)
     {
@@ -966,10 +1074,18 @@ private:
     kwxVListBoxDrawFunc m_on_draw_item_func;
     kwxVListBoxDrawFunc m_on_draw_separator_func;
     kwxVListBoxMeasureFunc m_on_measure_item_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxVListBox(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint& pos,
                 const wxSize& size, long style);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnOnDrawItem(void* pFunction) { m_on_draw_item_func = (kwxVListBoxDrawFunc) pFunction; }
     void SetOnOnDrawSeparator(void* pFunction)
@@ -1017,9 +1133,17 @@ private:
     void* m_object;
     kwxRendererHeaderButtonFunc m_draw_header_button_func;
     kwxRendererVersionFunc m_get_version_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxRendererNative(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnDrawHeaderButton(void* pFunction)
     {
@@ -1054,9 +1178,17 @@ private:
     kwxModalDialogEnterFunc m_enter_func;
     kwxModalDialogExitFunc m_exit_func;
     bool m_capture_enter_dialog;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxModalDialogHook(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnEnter(void* pFunction) { m_enter_func = (kwxModalDialogEnterFunc) pFunction; }
     void SetOnExit(void* pFunction) { m_exit_func = (kwxModalDialogExitFunc) pFunction; }
@@ -1089,6 +1221,8 @@ class kwxNativeWindow : public wxNativeWindow
 private:
     void* m_object;
     kwxNativeWindowNotifyFunc m_notify_func = nullptr;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 protected:
     // Delivers a native notification to the language callback.  The MSW
@@ -1097,11 +1231,28 @@ protected:
     // public header must not carry a platform guard.
     bool InvokeMSWNotify(int idCtrl, void* lParam, void* result)
     {
-        return m_notify_func != nullptr && m_notify_func(m_object, idCtrl, lParam, result) != 0;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (m_notify_func == nullptr)
+        {
+            return false;
+        }
+        const int callback_result = m_notify_func(m_object, idCtrl, lParam, result);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     }
 
 public:
     kwxNativeWindow(void* pObject, wxWindow* parent, wxWindowID id, void* handle);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnMSWNotify(void* pFunction) { m_notify_func = (kwxNativeWindowNotifyFunc) pFunction; }
 };
@@ -1231,9 +1382,17 @@ private:
     kwxAppTraitsLogFunc m_create_log_target_func;
     kwxAppTraitsRendererFunc m_create_renderer_func;
     wxLog* m_log_target;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxAppTraits(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnCreateLogTarget(void* pFunction)
     {
@@ -1269,9 +1428,17 @@ class kwxEvent : public wxEvent
 private:
     void* m_object;
     kwxEventCloneFunc m_clone_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxEvent(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnClone(void* pFunction) { m_clone_func = (kwxEventCloneFunc) pFunction; }
 
@@ -1300,9 +1467,17 @@ private:
     void* m_object;
     kwxVariantDataEqFunc m_eq_func;
     kwxVariantDataTypeFunc m_get_type_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxVariantData(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnEq(void* pFunction) { m_eq_func = (kwxVariantDataEqFunc) pFunction; }
     void SetOnGetType(void* pFunction) { m_get_type_func = (kwxVariantDataTypeFunc) pFunction; }
@@ -1344,9 +1519,17 @@ private:
     kwxWizardPageGetPageOutFunc m_get_prev_out_func;
     kwxWizardPageTransferOutFunc m_transfer_data_from_window_out_func;
     kwxWizardPageTransferOutFunc m_transfer_data_to_window_out_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxWizardPage(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnGetNext(void* pFunction) { m_get_next_func = (kwxWizardPageFunc) pFunction; }
     void SetOnGetPrev(void* pFunction) { m_get_prev_func = (kwxWizardPageFunc) pFunction; }
@@ -1406,10 +1589,18 @@ private:
     kwxWizardPageGetPageOutFunc m_get_prev_out_func;
     kwxWizardPageTransferOutFunc m_transfer_data_from_window_out_func;
     kwxWizardPageTransferOutFunc m_transfer_data_to_window_out_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxWizardPageSimple(void* pObject, wxWizard* parent, wxWizardPage* prev, wxWizardPage* next,
                         const wxBitmapBundle& bitmap);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnGetNext(void* pFunction) { m_get_next_func = (kwxWizardPageFunc) pFunction; }
     void SetOnGetPrev(void* pFunction) { m_get_prev_func = (kwxWizardPageFunc) pFunction; }
@@ -1465,9 +1656,17 @@ private:
     kwxPopupShowFunc m_show_func;
     kwxPopupLeftDownFunc m_process_left_down_func;
     kwxTimerFunc m_on_dismiss_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxPopupTransientWindow(void* pObject, wxWindow* parent, int style);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnPopup(void* pFunction) { m_popup_func = (kwxPopupFunc) pFunction; }
     void SetOnShow(void* pFunction) { m_show_func = (kwxPopupShowFunc) pFunction; }
@@ -1552,12 +1751,22 @@ private:
     // the call in flight can answer; IsModified() is const, hence mutable.
     mutable bool m_published;
     mutable bool m_result_bool;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.  Used by
+    // GetClassInfo() only; the m_published/m_result_bool pair above stays the
+    // mechanism for the other value-returning hooks.
+    mutable kwxHookResult m_hook_result;
 
 public:
     // parent is the owning document for a child/details document; the base
     // constructor moves the new object into parent->m_childDocuments and does not
     // register it with the document manager.
     explicit kwxDocument(void* pObject, wxDocument* parent = nullptr);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnDoOpenDocument(void* pFunction)
     {
@@ -1833,9 +2042,17 @@ private:
     void* m_object;
     kwxFileSystemCanOpenFunc m_can_open_func;
     kwxFileSystemOpenFileFunc m_open_file_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxFileSystemHandler(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnCanOpen(void* pFunction) { m_can_open_func = (kwxFileSystemCanOpenFunc) pFunction; }
     void SetOnOpenFile(void* pFunction)
@@ -1880,9 +2097,17 @@ private:
     void* m_handle_tag_data;
     kwxHtmlTagHandlerWithDataFunc m_handle_tag_with_data_func;
     int m_handle_tag_result;  // published HandleTag result
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxHtmlTagHandler(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnGetSupportedTags(void* pFunction)
     {
@@ -1938,9 +2163,17 @@ private:
     wxWindow* m_items_ctrl;
     bool m_can_add;
     bool m_can_remove;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     explicit kwxAddRemoveAdaptor(void* pObject);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnGetItemsCtrl(void* pFunction)
     {

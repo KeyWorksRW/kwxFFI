@@ -88,7 +88,8 @@ inline FortranReturnInfo FortranReturnType(const std::string& return_type,
     }
     if (return_type == "unsigned" || return_type == "unsigned int")
     {
-        // Fortran has no unsigned; use c_int
+        // Fortran has no unsigned; use c_int. c_int and c_int32_t are the same kind, so a
+        // result declared here still matches the integer(c_int32_t) dummy a parameter uses.
         info.fortran_type = "integer(c_int)";
         info.import_sym = "c_int";
         return info;
@@ -458,7 +459,7 @@ inline std::vector<FortranParam> ExpandParamToFortran(const Param& p,
     else if (raw == "long")
         result.push_back({ "integer(c_long)", "c_long", name });
     else if (raw == "unsigned" || raw == "unsigned int")
-        result.push_back({ "integer(c_int)", "c_int", name });
+        result.push_back({ "integer(c_int32_t)", "c_int32_t", name });
     else if (raw == "time_t")
         result.push_back({ "integer(c_int64_t)", "c_int64_t", name });
     else if (raw == "unsigned long")

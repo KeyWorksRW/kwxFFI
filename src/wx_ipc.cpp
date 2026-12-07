@@ -98,6 +98,11 @@ extern "C"
         ((kwxConnection*) self)->SetOnDisconnect(pFunction);
     }
 
+    EXPORT void kwxConnection_SetHookResult(void* self, void* result)
+    {
+        ((kwxConnection*) self)->SetHookResult(result);
+    }
+
     EXPORT void* kwxServer_Create(void* kwxObject, void* connectFunc)
     {
         return new kwxServer(kwxObject, connectFunc);

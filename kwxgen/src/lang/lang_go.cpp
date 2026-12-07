@@ -4,7 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
-// CR: [11-28-2026]
+// CR: [12-05-2026]
 
 #include "lang_go.h"
 
@@ -4764,6 +4764,9 @@ void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& o
                           return left->constant_name < right->constant_name;
                       });
 
+    // Enumeration values the C surface takes as a plain integer and exports no accessor for.
+    const std::vector<EnumConstant> enum_constants = CollectEnumConstants(parsed_ffi);
+
     if (recorder != nullptr)
     {
         recorder->BeginFile("constants_gen.go");
@@ -4789,15 +4792,40 @@ void GoEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& o
             recorder->AddConstant(std::move(item));
         }
     }
+    // Close the variable declaration group before opening the next one: a Go declaration group
+    // runs to its own matching `)`, so a `const (` inside an unterminated `var (` is a parse error.
     writer << ")\n";
+
+    if (!enum_constants.empty())
+    {
+        writer << "\n// Enumeration values accepted as plain integers by the C surface.\n";
+        writer << "const (\n";
+        for (const EnumConstant& enum_constant: enum_constants)
+        {
+            const std::string enum_name(enum_constant.name);
+            writer << "\t" << enum_name << " int32 = " << enum_constant.value << "\n";
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = enum_name;
+                item.usage = enum_name;
+                item.form = "const";
+                item.type = "int32";
+                item.value = enum_constant.value;
+                item.anchor = "\t" + enum_name + " int32 =";
+                recorder->AddConstant(std::move(item));
+            }
+        }
+        writer << ")\n";
+    }
 
     if (recorder != nullptr)
     {
         recorder->EndFile(writer.str());
     }
     std::ignore = writer.Flush();
-    std::println(stderr, "  constants_gen.go: {:L} constants{}", sorted.size(),
-                 writer.WasWritten() ? "" : " (unchanged)");
+    std::println(stderr, "  constants_gen.go: {:L} constants{}",
+                 sorted.size() + enum_constants.size(), writer.WasWritten() ? "" : " (unchanged)");
 }
 
 // -------------------------------------------------------------------------

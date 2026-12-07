@@ -1452,7 +1452,8 @@ CoverageInfo LuaJITEmitter::Coverage(const ParsedFFI& ffi_data) const
 static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject,
                                 const std::vector<std::pair<std::string, std::string>>& entries,
                                 const std::unordered_set<std::string>& wstring_names = {},
-                                const std::unordered_set<std::string>& borrowed_wstring_names = {})
+                                const std::unordered_set<std::string>& borrowed_wstring_names = {},
+                                const std::vector<EnumConstant>& enum_constants = {})
 {
     stream << "\nlocal C = ffi.C\n\n";
 
@@ -1519,8 +1520,30 @@ static void EmitLazySymbolTable(std::ostream& stream, const std::string& subject
         stream << "    " << symbol_name << " = \"" << export_name << "\",\n";
     }
     stream << "}\n\n";
+
+    // Enumeration values the C surface accepts as a plain integer and exports no accessor for.
+    // They carry no symbol, so they are literals served ahead of the lazy accessor table.  The
+    // block is omitted entirely when there are none, so the events and keys modules (which pass
+    // no table) keep their exact previous bytes.
+    if (!enum_constants.empty())
+    {
+        stream << "local _enum_values = {\n";
+        for (const EnumConstant& enum_constant: enum_constants)
+        {
+            stream << "    " << enum_constant.name << " = " << enum_constant.value << ",\n";
+        }
+        stream << "}\n\n";
+    }
     stream << "local M = setmetatable({}, {\n";
     stream << "    __index = function(self, name)\n";
+    if (!enum_constants.empty())
+    {
+        stream << "        local literal = _enum_values[name]\n";
+        stream << "        if literal ~= nil then\n";
+        stream << "            rawset(self, name, literal)\n";
+        stream << "            return literal\n";
+        stream << "        end\n";
+    }
     stream << "        local symbol = _symbols[name]\n";
     stream << "        if symbol == nil then\n";
     stream << "            return nil\n";
@@ -1802,8 +1825,10 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
                           return left.first < right.first;
                       });
 
+    // Enumeration values the C surface accepts as a plain integer and exports no accessor for.
+    const std::vector<EnumConstant> enum_constants = CollectEnumConstants(ffi_data);
     EmitLazySymbolTable(writer, "Scalar, wxString and pointer constants exported as accessors",
-                        entries, wstring_names, borrowed_wstring_names);
+                        entries, wstring_names, borrowed_wstring_names, enum_constants);
 
     if (recorder != nullptr)
     {
@@ -1833,11 +1858,23 @@ void LuaJITEmitter::GenerateConstants(const ParsedFFI& ffi_data, const fs::path&
             }
             recorder->AddConstant(std::move(item));
         }
+        // The enum literals live in the second table, after every accessor entry.
+        for (const EnumConstant& enum_constant: enum_constants)
+        {
+            SurfaceItem item;
+            item.name = enum_constant.name;
+            item.usage = enum_constant.name;
+            item.form = "const";
+            item.type = "number";
+            item.value = enum_constant.value;
+            item.anchor = "    " + std::string(enum_constant.name) + " = ";
+            recorder->AddConstant(std::move(item));
+        }
         recorder->EndFile(writer.str());
     }
 
     std::println(stderr, "  kwxffi_constants_gen.lua:    {:L} constants",
-                 ffi_data.constants.size());
+                 ffi_data.constants.size() + enum_constants.size());
 }
 
 // -------------------------------------------------------------------------

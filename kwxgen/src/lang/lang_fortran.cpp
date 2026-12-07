@@ -4,7 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
-// CR: [11-30-2026]
+// CR: [12-04-2026]
 
 #include "lang_fortran.h"
 
@@ -958,6 +958,40 @@ void FortranEmitter::GenerateFreeFunctions(const ParsedFFI& ffi_data, std::ostre
 // kwxffi_<area>.f90 — raw C interface modules
 // -------------------------------------------------------------------------
 
+// Emit the enumeration values the C surface accepts as a plain integer but exports no accessor
+// for (see ENUM_CONSTANTS).  They have no C symbol, so they cannot be `bind(C)` interface
+// functions like every other constant: they are module `parameter` declarations, written after
+// the interface block because an interface body may only declare procedures.
+static void EmitFortranEnumConstants(const ParsedFFI& ffi_data, std::ostream& output,
+                                     SurfaceRecorder* recorder)
+{
+    const std::vector<EnumConstant> enum_constants = CollectEnumConstants(ffi_data);
+    if (enum_constants.empty())
+    {
+        return;
+    }
+
+    output << "  ! Enumeration values accepted as plain integers by the C surface.\n";
+    for (const EnumConstant& enum_constant: enum_constants)
+    {
+        const std::string enum_name(enum_constant.name);
+        output << "  integer(c_int), parameter :: " << enum_name << " = " << enum_constant.value
+               << "\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = enum_name;
+            item.usage = enum_name;
+            item.form = "const";
+            item.type = "integer(c_int)";
+            item.value = enum_constant.value;
+            item.anchor = "  integer(c_int), parameter :: " + enum_name + " =";
+            recorder->AddConstant(std::move(item));
+        }
+    }
+    output << "\n";
+}
+
 // Write one interface module per area. Fortran modules are the unit of recompilation, so an
 // area module only ever changes when one of its own declarations changes: editing a grid
 // method no longer invalidates the 800-odd modules that never mention grid.
@@ -1036,6 +1070,12 @@ void FortranEmitter::GenerateInterfaceModules(
         }
 
         output << "  end interface\n\n";
+        if (module_name == plan.global_interface_module)
+        {
+            // Emitted after `end interface`: an interface body declares only procedures, so a
+            // `parameter` declaration there would be rejected by gfortran.
+            EmitFortranEnumConstants(ffi_data, output, record_module ? recorder : nullptr);
+        }
         output << "end module " << module_name << "\n";
         if (record_module)
         {
@@ -2424,12 +2464,27 @@ struct FortranClassModuleState
                                                    std::string& argument_expression,
                                                    const std::string& name)
 {
-    if (raw_type.empty() || raw_type == "int" || raw_type == "unsigned" ||
-        raw_type == "unsigned int" || raw_type == "TBoolInt" || raw_type == "TUInt" ||
-        raw_type == "TUInt16" || raw_type == "TUInt32" || raw_type == "TArrayLen" ||
-        raw_type == "TByteStringLen")
+    if (raw_type.empty() || raw_type == "int" || raw_type == "TBoolInt" ||
+        raw_type == "TArrayLen" || raw_type == "TByteStringLen")
     {
         declaration = "integer(c_int), intent(in) :: " + name;
+        argument_expression = name;
+        return true;
+    }
+    // A TUInt16 parameter reaches the C export as a 16-bit integer, so the dummy must match the
+    // kind ExpandParamToFortran() declares for it in the raw interface, not integer(c_int).
+    if (raw_type == "TUInt16")
+    {
+        declaration = "integer(c_int16_t), intent(in) :: " + name;
+        argument_expression = name;
+        return true;
+    }
+    // Fortran has no unsigned integer kind, so a 32-bit unsigned raw type is declared as the
+    // signed kind of the same width — the same choice FortranReturnType() makes.
+    if (raw_type == "TUInt32" || raw_type == "TUInt" || raw_type == "unsigned" ||
+        raw_type == "unsigned int")
+    {
+        declaration = "integer(c_int32_t), intent(in) :: " + name;
         argument_expression = name;
         return true;
     }
@@ -2458,6 +2513,15 @@ struct FortranClassModuleState
         return true;
     }
     if (raw_type == "time_t" || raw_type == "TInt64" || raw_type == "int64_t")
+    {
+        declaration = "integer(c_int64_t), intent(in) :: " + name;
+        argument_expression = name;
+        return true;
+    }
+    // Fortran has no unsigned integer kind; a 64-bit unsigned raw type is declared as the signed
+    // kind of the same width, matching FortranReturnType() and the raw interface expansion.
+    // Without this the wrapper degrades to type(c_ptr), which cannot receive the value at all.
+    if (raw_type == "uint64_t" || raw_type == "TUInt64")
     {
         declaration = "integer(c_int64_t), intent(in) :: " + name;
         argument_expression = name;
@@ -2608,14 +2672,53 @@ struct FortranClassModuleState
     return false;
 }
 
+// True when `ch` can continue an ISO_C_BINDING kind name, so kind folding never rewrites the
+// interior of a longer identifier (`c_intptr_t`, `c_int64_t`).
+[[nodiscard]] static bool IsFortranKeyIdentifierChar(char ch)
+{
+    return ch == '_' || std::isalnum(static_cast<unsigned char>(ch)) != 0;
+}
+
+// Rewrite every ISO_C_BINDING kind that Fortran cannot distinguish from another one on the
+// targeted ABI onto a single spelling, so two dummies that would make a generic ambiguous
+// share a key.
+//
+// On the Windows ABIs this binding targets (LLP64), `c_long`, `c_int32_t` and `c_int` are all
+// the same 32-bit kind, and `c_int16_t` is the same kind as `c_short` (16 bits). Emitting two
+// of those spellings as separate specifics is exactly what gfortran rejects as "Ambiguous
+// interfaces in generic interface". Both key functions below must therefore fold them the
+// same way, which is why this lives in one shared helper: previously the fold existed only in
+// the signature key, so a mixin overload carrying `integer(c_int32_t)` no longer matched the
+// class method carrying `integer(c_int)`. `c_int8_t` keeps its own spelling because nothing
+// else emitted aliases it. Whole identifiers are replaced, so `c_ptr`, `c_size_t`,
+// `c_intptr_t`, `c_int64_t` and `character(c_char)` pass through untouched.
+static void FoldFortranKindAliases(std::string& key)
+{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 3> KIND_FOLDS {
+        { { "c_int32_t", "c_int" }, { "c_int16_t", "c_short" }, { "c_long", "c_int" } }
+    };
+    for (const std::pair<std::string_view, std::string_view>& fold: KIND_FOLDS)
+    {
+        std::size_t search_pos = 0;
+        while ((search_pos = key.find(fold.first, search_pos)) != std::string::npos)
+        {
+            const std::size_t after_pos = search_pos + fold.first.size();
+            const bool is_whole_identifier =
+                (search_pos == 0 || !IsFortranKeyIdentifierChar(key[search_pos - 1])) &&
+                (after_pos >= key.size() || !IsFortranKeyIdentifierChar(key[after_pos]));
+            if (!is_whole_identifier)
+            {
+                search_pos = after_pos;
+                continue;
+            }
+            key.replace(search_pos, fold.first.size(), fold.second);
+            search_pos += fold.second.size();
+        }
+    }
+}
+
 // Type-only key for one dummy argument. Fortran resolves a generic interface on dummy types
 // and ranks, never on names or intent, so two specifics agreeing here would be ambiguous.
-//
-// `integer(c_long)` is folded into `integer(c_int)` because the two are the same kind on the
-// Windows ABIs this binding targets (LLP64, where long is 4 bytes); keeping them distinct
-// would emit a generic that gfortran rejects as ambiguous. The cost is that a long/int
-// overload set is not collected into a generic there, which is safe: both specifics stay
-// callable under their own names.
 [[nodiscard]] static std::string FortranDummySignatureKey(const std::string& declaration)
 {
     const std::size_t name_pos = declaration.rfind(" :: ");
@@ -2625,12 +2728,7 @@ struct FortranClassModuleState
     {
         key.resize(comma_pos);
     }
-    std::size_t search_pos = 0;
-    while ((search_pos = key.find("c_long", search_pos)) != std::string::npos)
-    {
-        key.replace(search_pos, std::string("c_long").size(), "c_int");
-        search_pos += std::string("c_int").size();
-    }
+    FoldFortranKindAliases(key);
     if (declaration.contains("(:)") || declaration.contains("dimension("))
     {
         key += "(:)";
@@ -2641,11 +2739,13 @@ struct FortranClassModuleState
 // Full dummy declaration with the dummy name removed. Two procedures that agree on this for
 // every dummy (same types, intents and attributes, in the same order) are the same Fortran
 // procedure: a class method also emitted for a mixin it overrides, or one operation declared
-// under a second C symbol. Only one of them is emitted.
+// under a second C symbol. Only one of them is emitted, so the same kind folding applies here.
 [[nodiscard]] static std::string FortranDummyIdentityKey(const std::string& declaration)
 {
     const std::size_t name_pos = declaration.rfind(" :: ");
-    return name_pos == std::string::npos ? declaration : declaration.substr(0, name_pos);
+    std::string key = name_pos == std::string::npos ? declaration : declaration.substr(0, name_pos);
+    FoldFortranKindAliases(key);
+    return key;
 }
 
 // Record one diagnostic and echo it, so a reader of the build log still sees which class and

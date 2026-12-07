@@ -1272,6 +1272,11 @@ extern "C"
 
     // Phase 6: the seven typed-value override hooks added to kwxGridTable.
 
+    EXPORT void kwxGridTable_SetHookResult(kwxGridTable* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void kwxGridTable_SetOnGetTypeName(kwxGridTable* self, void* pFunction)
     {
         self->SetOnGetTypeName(pFunction);
@@ -1450,6 +1455,11 @@ extern "C"
     EXPORT void kwxGridTableBase_SetOnSetValueAsBool(wxGridTableBase* self, void* pFunction)
     {
         static_cast<kwxGridTable*>(self)->SetOnSetValueAsBool(pFunction);
+    }
+
+    EXPORT void kwxGridTableBase_SetHookResult(wxGridTableBase* self, void* result)
+    {
+        static_cast<kwxGridTable*>(self)->SetHookResult(result);
     }
 
     EXPORT int wxGridEvent_GetRow(wxGridEvent* self)

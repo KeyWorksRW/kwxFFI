@@ -98,6 +98,37 @@ constexpr int MAX_INHERITANCE_DEPTH = 50;
     return valid_start && valid_body;
 }
 
+// Returns true for a C `typedef` declaration.  The FFI headers use one to name a callback type
+// (`typedef void (*wxBitmapBundleImplGetDefaultSizeFunc)(...)`) or a callback table
+// (`typedef struct wxBitmapBundleImplCallbacks { ... } wxBitmapBundleImplCallbacks;`).  Neither
+// is an exported function, so the parser must skip it instead of reporting it as unparsed.
+[[nodiscard]] static bool IsTypedefDeclaration(std::string_view statement)
+{
+    constexpr std::string_view TYPEDEF_KEYWORD { "typedef" };
+    return statement.starts_with(TYPEDEF_KEYWORD) && statement.size() > TYPEDEF_KEYWORD.size() &&
+           (statement[TYPEDEF_KEYWORD.size()] == ' ' || statement[TYPEDEF_KEYWORD.size()] == '\t');
+}
+
+// Net brace depth a statement opens (positive) or closes (negative).  BuildLogicalLines() splits
+// a `typedef struct { ... }` body across several logical lines, so the caller tracks the region
+// as a running depth rather than treating each line on its own.
+[[nodiscard]] static int BraceDepthDelta(std::string_view statement)
+{
+    int delta = 0;
+    for (const char char_val: statement)
+    {
+        if (char_val == '{')
+        {
+            ++delta;
+        }
+        else if (char_val == '}')
+        {
+            --delta;
+        }
+    }
+    return delta;
+}
+
 // Find the function parameter list opening paren, scanning backwards from the
 // semicolon. Returns the position of the matching '(' for the ')' that precedes ';'.
 // This correctly skips over macro parens in the return type, e.g.:
@@ -604,6 +635,9 @@ static size_t ProcessLogicalLines(const std::vector<std::string>& logical_lines,
 {
     size_t current_class_idx = SIZE_MAX;  // sentinel — no current class yet
     size_t total_methods = 0;
+    // A `typedef struct { ... } Name;` body spans several logical lines; while this is non-zero
+    // the whole region is a declaration, not an exported function.
+    int typedef_brace_depth = 0;
 
     // Find an existing ClassInfo by name, or create one.  Returns its index.
     auto GetOrCreateClassIdx = [&](const std::string& name,
@@ -625,6 +659,17 @@ static size_t ProcessLogicalLines(const std::vector<std::string>& logical_lines,
 
     for (const auto& logical_line: logical_lines)
     {
+        if (typedef_brace_depth > 0)
+        {
+            typedef_brace_depth += BraceDepthDelta(logical_line);
+            continue;
+        }
+        if (IsTypedefDeclaration(logical_line))
+        {
+            typedef_brace_depth += BraceDepthDelta(logical_line);
+            continue;
+        }
+
         std::string class_name;
         std::string parent_name;
         const size_t after_classdef = ExtractClassDef(logical_line, class_name, parent_name);
@@ -656,7 +701,8 @@ static size_t ProcessLogicalLines(const std::vector<std::string>& logical_lines,
 
                         const std::string func_str =
                             Trim(remainder.substr(scan_pos, semi - scan_pos + 1));
-                        if (!func_str.empty() && !IsTypeAliasDeclaration(func_str))
+                        if (!func_str.empty() && !IsTypeAliasDeclaration(func_str) &&
+                            !IsTypedefDeclaration(func_str))
                         {
                             FunctionDecl decl;
                             if (ParseFunctionDecl(func_str, class_name, decl))
@@ -695,7 +741,8 @@ static size_t ProcessLogicalLines(const std::vector<std::string>& logical_lines,
 
                 const std::string func_str =
                     Trim(logical_line.substr(scan_pos, semi - scan_pos + 1));
-                if (!func_str.empty() && !IsTypeAliasDeclaration(func_str))
+                if (!func_str.empty() && !IsTypeAliasDeclaration(func_str) &&
+                    !IsTypedefDeclaration(func_str))
                 {
                     FunctionDecl decl;
                     if (ParseFunctionDecl(func_str, result.classes[current_class_idx].name, decl))
@@ -728,8 +775,8 @@ static size_t ProcessLogicalLines(const std::vector<std::string>& logical_lines,
         }
         else
         {
-            // C++-only type aliases in the FFI headers are not FFI declarations.
-            if (!IsTypeAliasDeclaration(logical_line))
+            // C++-only type aliases and C typedefs in the FFI headers are not FFI declarations.
+            if (!IsTypeAliasDeclaration(logical_line) && !IsTypedefDeclaration(logical_line))
             {
                 // Function before any class def — shouldn't happen in kwx_classes.h
                 std::cerr << "  Warning: function before any class definition: " << logical_line

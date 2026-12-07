@@ -5,6 +5,8 @@
 
 #include "kwx_wrapper.h"
 
+#include <cstdint>
+
 #include <wx/xrc/xh_propgrid.h>
 
 // wxPropertyGridInterface is a mixin base of wxPropertyGrid, wxPropertyGridManager
@@ -1992,10 +1994,11 @@ extern "C"
         delete self;
     }
 
-    EXPORT wxUIntProperty* wxUIntProperty_Create(wxString* label, wxString* name,
-                                                 unsigned long value)
+    EXPORT wxUIntProperty* wxUIntProperty_Create(wxString* label, wxString* name, uint64_t value)
     {
-        return new wxUIntProperty(*label, *name, value);
+        // wxUIntProperty has a dedicated wxULongLong constructor.  Naming wxULongLong explicitly
+        // selects it, so the initial value is not narrowed to unsigned long at the boundary.
+        return new wxUIntProperty(*label, *name, wxULongLong(value));
     }
 
     EXPORT void wxUIntProperty_Delete(wxUIntProperty* self)
@@ -2043,6 +2046,12 @@ extern "C"
 
     EXPORT wxFontProperty* wxFontProperty_Create(wxString* label, wxString* name, wxFont* value)
     {
+        // `value` is nullable (see kwx_propgrid_extra.h): a NULL means "use the default".
+        // Dereferencing it crashed inside wxVariant/wxFont instead of selecting wxFont().
+        if (value == nullptr)
+        {
+            return new wxFontProperty(*label, *name);
+        }
         return new wxFontProperty(*label, *name, *value);
     }
 

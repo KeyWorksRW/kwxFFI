@@ -4,7 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
-// CR: [11-30-2026]
+// CR: [12-04-2026]
 
 #include "lang_julia.h"
 
@@ -961,6 +961,13 @@ static std::vector<JuliaIdiomParam>
     {
         result.push_back({ name + "::Integer", "Culong(" + name + ")", "", "" });
     }
+    // A 64-bit unsigned scalar must not fall through to the Cint fallback: Culong is 32 bits on
+    // Windows, so a wide initial value would raise InexactError instead of being carried whole.
+    // The raw layer already declares this parameter Culonglong (see JuliaReturnType).
+    else if (raw_type == "uint64_t" || raw_type == "TUInt64")
+    {
+        result.push_back({ name + "::Integer", "Culonglong(" + name + ")", "", "" });
+    }
     else if (raw_type == "wxUIntPtr" || raw_type == "uintptr_t")
     {
         result.push_back({ name + "::Integer", "Csize_t(" + name + ")", "", "" });
@@ -1174,6 +1181,32 @@ static std::string JuliaReturnExpr(const FunctionDecl& func, const std::string& 
     if (func.return_type == "size_t")
     {
         return "Csize_t";
+    }
+    // The raw ccall layer hands these back unwrapped, so the manifest reports the ccall type
+    // JuliaReturnType emits for them rather than the Ptr{Cvoid} fallback.
+    if (func.return_type == "int8_t")
+    {
+        return "Cchar";
+    }
+    if (func.return_type == "int16_t")
+    {
+        return "Cshort";
+    }
+    if (func.return_type == "int32_t")
+    {
+        return "Cint";
+    }
+    if (func.return_type == "uint8_t")
+    {
+        return "Cuchar";
+    }
+    if (func.return_type == "uint16_t")
+    {
+        return "Cushort";
+    }
+    if (func.return_type == "uint32_t")
+    {
+        return "Cuint";
     }
     return "Ptr{Cvoid}";
 }
@@ -2951,6 +2984,8 @@ void JuliaEmitter::GenerateKeys(const ParsedFFI& parsed_ffi, const fs::path& out
 // constants_gen.jl
 // -------------------------------------------------------------------------
 
+// Enumerated argument values with no C accessor of their own live in the shared
+// ENUM_CONSTANTS table (lang_common.h), so every backend declares the same names and values.
 void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path& outDir,
                                      SurfaceRecorder* recorder)
 {
@@ -3051,6 +3086,25 @@ void JuliaEmitter::GenerateConstants(const ParsedFFI& parsed_ffi, const fs::path
             {
                 item.value = value_iter->second;
             }
+            recorder->AddConstant(std::move(item));
+        }
+    }
+
+    // Enumerated argument values with no C accessor of their own.  Emitted as `const` rather than
+    // a zero-argument function so the text never implies an FFI call that does not exist.
+    for (const EnumConstant& enum_constant: CollectEnumConstants(parsed_ffi))
+    {
+        const std::string enum_name(enum_constant.name);
+        output << "\nconst " << enum_name << " = " << enum_constant.value << "\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = enum_name;
+            item.usage = enum_name;
+            item.form = "const";
+            item.type = "Int";
+            item.value = enum_constant.value;
+            item.anchor = "const " + enum_name + " =";
             recorder->AddConstant(std::move(item));
         }
     }

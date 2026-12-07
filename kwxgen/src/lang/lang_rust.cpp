@@ -2163,6 +2163,27 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
         }
     }
 
+    // Enumeration values the C surface takes as a plain integer and exports no accessor for.
+    const std::vector<EnumConstant> enum_constants = CollectEnumConstants(ffi);
+    for (const EnumConstant& enum_constant: enum_constants)
+    {
+        const std::string enum_name(enum_constant.name);
+        out << "pub const " << enum_name
+            << ": i32 = " << std::to_string(static_cast<std::int32_t>(enum_constant.value))
+            << ";\n\n";
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = enum_name;
+            item.usage = enum_name;
+            item.form = "const";
+            item.type = "i32";
+            item.value = enum_constant.value;
+            item.anchor = "pub const " + enum_name + ":";
+            recorder->AddConstant(std::move(item));
+        }
+    }
+
     WriteDriftTests(out, const_entries);
     if (recorder != nullptr)
     {
@@ -2170,7 +2191,7 @@ void RustEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& srcDir
     }
 
     std::println(stderr, "  constants.rs:        {} constants ({} consts, {} fallbacks)",
-                 ffi.constants.size(), const_count, fallback_count);
+                 ffi.constants.size() + enum_constants.size(), const_count, fallback_count);
 }
 
 // -------------------------------------------------------------------------

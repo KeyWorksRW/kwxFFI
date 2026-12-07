@@ -1,3 +1,5 @@
+// CR: [12-04-2026]
+
 #pragma once
 
 // Julia type mapping: converts parsed FFI model types to Julia ccall type strings.
@@ -85,12 +87,21 @@ inline std::string JuliaReturnType(const std::string& return_type, const std::st
         return "Cuchar";
     if (return_type == "char" || return_type == "signed char")
         return "Cchar";
+    // Julia defines no Cint8/Cint16/Cint32 names, so the fixed-width aliases must use the C
+    // spellings that do exist (Cchar/Cshort/Cint are Int8/Int16/Int32).  Emitting an undeclared
+    // name here fails `using WxWidgets` for the whole package, not only the file it appears in.
     if (return_type == "int8_t")
-        return "Cint8";
+        return "Cchar";
     if (return_type == "int16_t")
-        return "Cint16";
+        return "Cshort";
     if (return_type == "int32_t")
-        return "Cint32";
+        return "Cint";
+    if (return_type == "uint8_t")
+        return "Cuchar";
+    if (return_type == "uint16_t")
+        return "Cushort";
+    if (return_type == "uint32_t")
+        return "Cuint";
     if (return_type == "uint64_t" || return_type == "TUInt64")
         return "Culonglong";
     if (return_type == "intptr_t" || return_type == "TIntPtr" || return_type == "ptrdiff_t")
@@ -404,12 +415,20 @@ inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p, const std::str
         result.push_back({ "Cuchar", name });
     else if (raw == "char" || raw == "signed char")
         result.push_back({ "Cchar", name });
+    // Cint8/Cint16/Cint32 are not Julia types; use the defined C spellings (see
+    // JuliaReturnType above for the same mapping on the return side).
     else if (raw == "int8_t")
-        result.push_back({ "Cint8", name });
+        result.push_back({ "Cchar", name });
     else if (raw == "int16_t")
-        result.push_back({ "Cint16", name });
+        result.push_back({ "Cshort", name });
     else if (raw == "int32_t")
-        result.push_back({ "Cint32", name });
+        result.push_back({ "Cint", name });
+    else if (raw == "uint8_t")
+        result.push_back({ "Cuchar", name });
+    else if (raw == "uint16_t")
+        result.push_back({ "Cushort", name });
+    else if (raw == "uint32_t")
+        result.push_back({ "Cuint", name });
     else if (raw == "uint64_t" || raw == "TUInt64")
         result.push_back({ "Culonglong", name });
     else if (raw == "intptr_t" || raw == "TIntPtr" || raw == "ptrdiff_t")

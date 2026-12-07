@@ -163,6 +163,11 @@ void kwxConnection_SetOnPoke(TSelf(kwxConnection) pObject, void* pFunction);
 void kwxConnection_SetOnRequest(TSelf(kwxConnection) pObject, void* pFunction);
 void kwxConnection_SetOnStartAdvise(TSelf(kwxConnection) pObject, void* pFunction);
 void kwxConnection_SetOnStopAdvise(TSelf(kwxConnection) pObject, void* pFunction);
+// Result publisher for the value-returning callbacks (OnAdvise / OnDisconnect / OnExecute /
+// OnPoke / OnRequest / OnStartAdvise / OnStopAdvise); a runtime whose callback trampoline
+// cannot return a value publishes the answer here instead.  For OnRequest the published
+// pointer is borrowed and the callback's own return value keeps its ownership rule.
+void kwxConnection_SetHookResult(TSelf(kwxConnection) pObject, void* result);
 TBool kwxConnection_StartAdvise(TSelf(kwxConnection) pObject, TClass(wxString) item);
 TBool kwxConnection_StopAdvise(TSelf(kwxConnection) pObject, TClass(wxString) item);
 
@@ -243,6 +248,12 @@ void* kwxGridTable_SendTableMessage(TSelf(kwxGridTable) pObject, int id, int val
 // These extend the one existing kwxGridTable helper with the seven typed-value
 // virtuals of wxGridTableBase (wx/generic/grid.h:1312-1322) rather than adding a
 // second helper class for that base.
+//
+// Every value-returning override also honours a value published with
+// kwxGridTable_SetHookResult, which a runtime whose callback trampoline cannot return a
+// value uses instead; a publisher that is never called leaves the callback's own return
+// value (and the wxGridTableBase fallback) in charge, exactly as before.
+EXPORT void kwxGridTable_SetHookResult(TSelf(kwxGridTable) pObject, void* result);
 EXPORT void kwxGridTable_SetOnGetTypeName(TSelf(kwxGridTable) pObject, void* pFunction);
 EXPORT void kwxGridTable_SetOnCanGetValueAs(TSelf(kwxGridTable) pObject, void* pFunction);
 EXPORT void kwxGridTable_SetOnCanSetValueAs(TSelf(kwxGridTable) pObject, void* pFunction);
@@ -288,6 +299,9 @@ EXPORT void kwxGridTableBase_SetOnGetValueAsLong(TSelf(wxGridTableBase) pObject,
 EXPORT void kwxGridTableBase_SetOnGetValueAsBool(TSelf(wxGridTableBase) pObject, void* pFunction);
 EXPORT void kwxGridTableBase_SetOnSetValueAsLong(TSelf(wxGridTableBase) pObject, void* pFunction);
 EXPORT void kwxGridTableBase_SetOnSetValueAsBool(TSelf(wxGridTableBase) pObject, void* pFunction);
+// The base-name spelling of the same publisher, so a hook found through the
+// wxGridTableBase alias resolves its result the way the kwxGridTable one does.
+EXPORT void kwxGridTableBase_SetHookResult(TSelf(wxGridTableBase) pObject, void* result);
 
 TClassDefExtend(kwxLog, wxLog) void kwxLog_AddTraceMask(TSelf(kwxLog) pObject, TString str);
 TClass(kwxLog) kwxLog_Create(void* pObject, void* pFunction);
@@ -6408,7 +6422,8 @@ TClassDefExtend(wxSimpleHelpProvider, wxHelpProvider) TClass(wxSimpleHelpProvide
 TClassDefExtend(wxSingleChoiceDialog, wxDialog)
 
     TClassDef(wxSingleInstanceChecker) TBool
-    wxSingleInstanceChecker_Create(void* pObject, TClass(wxString) name, TClass(wxString) path);
+    wxSingleInstanceChecker_Create(TSelf(wxSingleInstanceChecker) pObject, TClass(wxString) name,
+                                   TClass(wxString) path);
 TClass(wxSingleInstanceChecker) wxSingleInstanceChecker_CreateDefault();
 void wxSingleInstanceChecker_Delete(TSelf(wxSingleInstanceChecker) pObject);
 TBool wxSingleInstanceChecker_IsAnotherRunning(TSelf(wxSingleInstanceChecker) pObject);

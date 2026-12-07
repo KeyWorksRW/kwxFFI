@@ -128,7 +128,7 @@ void wxBitmapBundleImplCallbacks_SetDestroy(TSelf(wxBitmapBundleImplCallbacks) p
 // wxBitmapBundleImplCallbacks_Create), or NULL when callbacks is NULL or one of the three
 // required entries is NULL.
 TClass(wxBitmapBundle)
-    wxBitmapBundle_FromImplFactory(const wxBitmapBundleImplCallbacks* callbacks, void* userData);
+    wxBitmapBundle_FromImplFactory(TClass(wxBitmapBundleImplCallbacks) callbacks, void* userData);
 
 // ---------------------------------------------------------------------------
 // wxCalendarDateAttr / wxCaret (wx/calctrl.h, wx/caret.h)

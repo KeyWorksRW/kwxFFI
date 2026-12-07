@@ -156,6 +156,10 @@
 
 #include "kwx_def.h"
 
+// kwxHookResult, the scratch slot every value-returning hook override fills; the classes below
+// (kwxConnection) and the helper headers at the bottom of this file use it.
+#include "kwx_helper_hooks.h"
+
 #define MAKE_EVENT_WRAPPER(evt)      \
     WXFFI_EXPORT(int, exp_wx##evt)() \
     {                                \
@@ -627,6 +631,8 @@ private:
     TCPStopAdviseFunc DoOnStopAdvise;
     TCPOnDisconnect DoOnDisconnect;
     void* kwxObject;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxConnection() : wxTCPConnection()
@@ -662,56 +668,136 @@ public:
     void SetOnDisconnect(void* pFunction) { DoOnDisconnect = (TCPOnDisconnect) pFunction; };
     void SetCallbackObject(void* pObject) { kwxObject = pObject; };
 
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
+
     virtual bool OnExecute(const wxString& topic, char* data, int size, wxIPCFormat format)
     {
-        return DoOnExecute ? DoOnExecute(kwxObject, (void*) topic.utf8_string().data(), data, size,
-                                         (int) format) != 0 :
-                             false;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnExecute)
+        {
+            return false;
+        }
+        const int callback_result =
+            DoOnExecute(kwxObject, (void*) topic.utf8_string().data(), data, size, (int) format);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 
     virtual char* OnRequest(const wxString& topic, const wxString& item, int* size,
                             wxIPCFormat format)
     {
-        return DoOnRequest ?
-                   DoOnRequest(kwxObject, (void*) topic.utf8_string().data(),
-                               (void*) item.utf8_string().data(), (void*) size, (int) format) :
-                   (char*) nullptr;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnRequest)
+        {
+            return (char*) nullptr;
+        }
+        char* const callback_result =
+            DoOnRequest(kwxObject, (void*) topic.utf8_string().data(),
+                        (void*) item.utf8_string().data(), (void*) size, (int) format);
+        if (!m_hook_result.publish)
+        {
+            return callback_result;
+        }
+        // The published pointer is borrowed from the callback; the callback's own
+        // return value keeps its existing ownership rule.
+        return reinterpret_cast<char*>(static_cast<std::intptr_t>(m_hook_result.value));
     };
 
     virtual bool OnPoke(const wxString& topic, const wxString& item, char* data, int size,
                         wxIPCFormat format)
     {
-        return DoOnPoke ? DoOnPoke(kwxObject, (void*) topic.utf8_string().data(),
-                                   (void*) item.utf8_string().data(), data, size, (int) format) :
-                          false;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnPoke)
+        {
+            return false;
+        }
+        const int callback_result =
+            DoOnPoke(kwxObject, (void*) topic.utf8_string().data(),
+                     (void*) item.utf8_string().data(), data, size, (int) format);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 
     virtual bool OnStartAdvise(const wxString& topic, const wxString& item)
     {
-        return DoOnStartAdvise ? DoOnStartAdvise(kwxObject, (void*) topic.utf8_string().data(),
-                                                 (void*) item.utf8_string().data()) :
-                                 false;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnStartAdvise)
+        {
+            return false;
+        }
+        const int callback_result = DoOnStartAdvise(kwxObject, (void*) topic.utf8_string().data(),
+                                                    (void*) item.utf8_string().data());
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 
     virtual bool OnStopAdvise(const wxString& topic, const wxString& item)
     {
-        return DoOnStopAdvise ? DoOnStopAdvise(kwxObject, (void*) topic.utf8_string().data(),
-                                               (void*) item.utf8_string().data()) :
-                                false;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnStopAdvise)
+        {
+            return false;
+        }
+        const int callback_result = DoOnStopAdvise(kwxObject, (void*) topic.utf8_string().data(),
+                                                   (void*) item.utf8_string().data());
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 
     virtual bool OnAdvise(const wxString& topic, const wxString& item, char* data, int size,
                           wxIPCFormat format)
     {
-        return DoOnAdvise ?
-                   DoOnAdvise(kwxObject, (void*) topic.utf8_string().data(),
-                              (void*) item.utf8_string().data(), data, size, (int) format) :
-                   false;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnAdvise)
+        {
+            return false;
+        }
+        const int callback_result =
+            DoOnAdvise(kwxObject, (void*) topic.utf8_string().data(),
+                       (void*) item.utf8_string().data(), data, size, (int) format);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 
     virtual bool OnDisconnect()
     {
-        return DoOnDisconnect ? DoOnDisconnect(kwxObject) : wxTCPConnection::OnDisconnect();
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        if (!DoOnDisconnect)
+        {
+            return wxTCPConnection::OnDisconnect();
+        }
+        const int callback_result = DoOnDisconnect(kwxObject);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 };
 

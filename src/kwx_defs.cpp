@@ -8689,6 +8689,70 @@ extern "C"
     {
         return static_cast<int>(wxPD_SMOOTH);
     }
+    // ---- wxPGEditor singletons -------------------------------------------
+    // wxWidgets stores each built-in editor in a wxPGEditor* global that stays null
+    // until the editor table is initialised, so an accessor that only returned the
+    // global would hand every port a null for the first call.  RegisterAdditionalEditors()
+    // performs that initialisation (it falls through to RegisterDefaultEditors() when the
+    // table is empty, which also registers SpinCtrl and DatePickerCtrl) and is a no-op once
+    // the editors exist, so calling it here makes each constant usable before any grid is
+    // created.  Pointers are borrowed: wxWidgets owns every editor and frees it at exit.
+    //
+    // Each declaration guard mirrors the one around the matching global in
+    // wx/propgrid/propgriddefs.h and wx/propgrid/advprops.h; the #else branch keeps the
+    // exported surface identical in a build where the editor does not exist.
+    EXPORT const wxPGEditor* expwxPGEditor_TextCtrl()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_TextCtrl;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_Choice()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_Choice;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_ComboBox()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_ComboBox;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_TextCtrlAndButton()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_TextCtrlAndButton;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_ChoiceAndButton()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_ChoiceAndButton;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_CheckBox()
+    {
+#if wxPG_INCLUDE_CHECKBOX
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_CheckBox;
+#else
+        return nullptr;
+#endif
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_SpinCtrl()
+    {
+#if wxUSE_SPINBTN
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_SpinCtrl;
+#else
+        return nullptr;
+#endif
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_DatePickerCtrl()
+    {
+#if wxUSE_DATEPICKCTRL
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_DatePickerCtrl;
+#else
+        return nullptr;
+#endif
+    }
     EXPORT wxString* expwxPG_ARRAY_DELIMITER()
     {
         return new wxString(wxPG_ARRAY_DELIMITER);

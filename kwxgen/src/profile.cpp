@@ -301,6 +301,7 @@ ParsedFFI ApplyProfile(const ParsedFFI& ffi_data, std::string_view profile)
     filtered_ffi.parent_map = ffi_data.parent_map;
     filtered_ffi.mixin_map = ffi_data.mixin_map;
     filtered_ffi.constant_values = ffi_data.constant_values;
+    filtered_ffi.hook_signatures = ffi_data.hook_signatures;
     filtered_ffi.lib_name = ffi_data.lib_name;
 
     std::ignore = RemoveDuplicateConstants(filtered_ffi);

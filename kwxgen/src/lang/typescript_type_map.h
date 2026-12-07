@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ..\..\LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [12-04-2026]
 
 #pragma once
 
@@ -510,6 +511,56 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in,
     return result;
 }
 
+// True when a kwx scalar return type reaches the wrapper layer as a JavaScript bigint.  The
+// answer comes from the canonical scalar table rather than from TsFFIReturnType, so a
+// signature probe of an unmapped type cannot report a diagnostic the FFI emitter has not
+// reported as well.  Every kind listed below maps to i64/u64/usize in TsFFIReturnType, so the
+// wrapper annotation, the wrapper body and the kwx_ffi_gen.ts declaration for one symbol always
+// agree — a mismatch is a TS2322 in the generated tree.
+[[nodiscard]] inline bool TsReturnTypeIsBigInt(const std::string& return_type)
+{
+    ScalarTypeKind kind {};
+    if (!LookupScalarTypeKind(return_type, kind))
+    {
+        return false;
+    }
+    switch (kind)
+    {
+        case ScalarTypeKind::long_plain:
+        case ScalarTypeKind::ulong_plain:
+        case ScalarTypeKind::int64:
+        case ScalarTypeKind::uint64:
+        case ScalarTypeKind::size:
+        case ScalarTypeKind::intptr:
+        case ScalarTypeKind::uintptr:
+        case ScalarTypeKind::ptrdiff:
+        case ScalarTypeKind::time_value:
+            return true;
+        case ScalarTypeKind::bool_int:
+        case ScalarTypeKind::int_plain:
+        case ScalarTypeKind::uint_plain:
+        case ScalarTypeKind::char_plain:
+        case ScalarTypeKind::int8:
+        case ScalarTypeKind::uint8:
+        case ScalarTypeKind::int16:
+        case ScalarTypeKind::uint16:
+        case ScalarTypeKind::int32:
+        case ScalarTypeKind::uint32:
+        case ScalarTypeKind::float_plain:
+        case ScalarTypeKind::double_plain:
+            return false;
+    }
+    return false;
+}
+
+// True when the native FFI type a symbol is declared with is one the runtime marshals as a
+// JavaScript bigint.
+[[nodiscard]] inline bool TsNativeTypeIsBigInt(const std::string& native_type)
+{
+    return native_type == "\"i64\"" || native_type == "\"u64\"" || native_type == "\"usize\"" ||
+           native_type == "\"isize\"";
+}
+
 // Map a native type string to the corresponding TypeScript runtime type annotation.
 inline std::string TsRuntimeType(const std::string& native_type)
 {
@@ -523,8 +574,7 @@ inline std::string TsRuntimeType(const std::string& native_type)
     {
         return "number";
     }
-    if (native_type == "\"i64\"" || native_type == "\"u64\"" || native_type == "\"usize\"" ||
-        native_type == "\"isize\"")
+    if (TsNativeTypeIsBigInt(native_type))
     {
         return "bigint";
     }
