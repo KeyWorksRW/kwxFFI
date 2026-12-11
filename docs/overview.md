@@ -260,7 +260,7 @@ python tests/run_checks.py            # static checks, coverage, export digest, 
 python tests/run_checks.py --static   # source-only, no generator binary needed
 ```
 
-The suite is expected to be green. A `guard_lint`, `guard_parity` or `export_snapshot` failure is a real defect, not noise. See `tests/README.md` for check semantics and `kwxgen/README.md` for generator usage.
+The suite is expected to be green. A `guard_lint`, `guard_parity`, `signature_parity` or `export_snapshot` failure is a real defect, not noise. See `tests/README.md` for check semantics and `kwxgen/README.md` for generator usage.
 
 ## Related documentation
 

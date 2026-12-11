@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the kwxFFI checks without requiring a CMake build.
 
-`--static` runs only the checks that read the source tree: the two guard
-checkers, the C-header includability check, their self-test, the sibling
+`--static` runs only the checks that read the source tree: the three
+source-tree checkers (the two guard checkers and their signature counterpart),
+the C-header includability check, their self-test, the sibling
 `app_config` check (which needs no kwxgen binary, only each consumer's
 `kwxgen.config.json`) and the hook-signature drift gate (which reads only the
 generated corpus and the headers; it exits 77 instead of running when no kwxgen
@@ -123,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in (
         "guard_lint",
         "guard_parity",
+        "signature_parity",
         "checker_self_test",
         "c_includability",
         "app_config",

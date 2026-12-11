@@ -16,6 +16,7 @@
 #include <wx/filename.h>
 #include <wx/fswatcher.h>
 #include <wx/grid.h>
+#include <wx/helpbase.h>
 #include <wx/hyperlink.h>
 #include <wx/imagbmp.h>
 #include <wx/imaggif.h>
@@ -2753,6 +2754,33 @@ extern "C"
     {
         return (int) wxHF_TOOLBAR;
     }
+
+    // wxHelpSearchMode (wx/helpbase.h:26-30) is declared behind `#if wxUSE_HELP`, so
+    // surface-gen classifies both enumerators as conditional and leaves them unexported. They
+    // are the `mode` argument of wxHelpController_KeywordSearch: wxHELP_SEARCH_INDEX is 0 and
+    // wxHELP_SEARCH_ALL is 1 on every platform, but they are exported as expressions of the
+    // enumerator so a wxWidgets change cannot silently disagree with the binding. A build with
+    // wxUSE_HELP=0 still exports the ordinals, because the header declares the enum only under
+    // that guard and the FFI surface must not change shape between builds.
+#if wxUSE_HELP
+    EXPORT int expwxHELP_SEARCH_INDEX()
+    {
+        return (int) wxHELP_SEARCH_INDEX;
+    }
+    EXPORT int expwxHELP_SEARCH_ALL()
+    {
+        return (int) wxHELP_SEARCH_ALL;
+    }
+#else
+    EXPORT int expwxHELP_SEARCH_INDEX()
+    {
+        return 0;
+    }
+    EXPORT int expwxHELP_SEARCH_ALL()
+    {
+        return 1;
+    }
+#endif  // wxUSE_HELP
     EXPORT int expwxHF_CONTENTS()
     {
         return (int) wxHF_CONTENTS;

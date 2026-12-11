@@ -1,0 +1,9 @@
+{
+  "language": "lua",
+  "toolchain": ["luajit"],
+  "version_args": ["-v"],
+  "command": ["luajit", "{entry}"],
+  "module_layout": "kwxffi_gen.lua is the master module (requires kwxffi_classes_gen, kwxffi_events_gen, kwxffi_keys_gen, kwxffi_constants_gen and returns ffi.C); one module per class (wx<class>_gen.lua) with `function M:<Member>` methods.",
+  "skip_return_code": 77,
+  "notes": "The reference requires the master module and asserts that every demanded C export is present in ffi.C. Arity is not asserted in LuaJIT: an ffi.C symbol is an untyped function pointer unless the cdef declares it, so the gate proves presence only (documented limitation)."
+}

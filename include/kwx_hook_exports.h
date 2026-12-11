@@ -505,6 +505,15 @@ EXPORT int wxRendererNative_DrawHeaderButton(TSelf(wxRendererNative) pObject, TC
                                              TClass(wxDC) dc, TRect(left, top, width, height),
                                              int flags, int sortArrow,
                                              TClass(wxHeaderButtonParams) params);
+// Draws only the contents (label, bitmap, sort arrow) of a header button, which is what a port
+// calls when it paints the button frame itself. The receiver may be the same renderer used for
+// wxRendererNative_DrawHeaderButton; params may be NULL, in which case the platform defaults
+// apply.
+EXPORT int wxRendererNative_DrawHeaderButtonContents(TSelf(wxRendererNative) pObject,
+                                                     TClass(wxWindow) win, TClass(wxDC) dc,
+                                                     TRect(left, top, width, height), int flags,
+                                                     int sortArrow,
+                                                     TClass(wxHeaderButtonParams) params);
 EXPORT int wxRendererNative_GetHeaderButtonHeight(TSelf(wxRendererNative) pObject,
                                                   TClass(wxWindow) win);
 EXPORT void wxRendererNative_DrawTreeItemButton(TSelf(wxRendererNative) pObject,

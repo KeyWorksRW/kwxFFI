@@ -1,0 +1,29 @@
+# audit_regressions.tsv -- historical kwxFFI defects `kwxgen audit-samples` must rediscover.
+#
+# Every row is a defect that shipped as a consumer bug report and is recorded in the
+# knowledge-base article `kwxffi-gap-triage` (section 6, the already-fixed index) or in the
+# plan's Appendix A. The self-test is the audit's correctness proof: a symbol the samples name
+# must be classified the same way the history classified it. The audit fails when fewer than
+# 80 % of the rows are rediscovered, because that means the audit is wrong, not the history.
+#
+# Columns, TAB-separated:
+#   sample       sample directory under C:/rwCode/wxSamples/src
+#   lang         backend the row is checked against
+#   kind         class | method | constant | event | key
+#   symbol       the symbol the sample names
+#   expectation  gap       the audit must report the symbol as unresolved (owner is neither
+#                          language-native nor non-portable)
+#                resolved  the audit must report no actionable gap (no row at all, or a row
+#                          whose owner is language-native or non-portable)
+#   note         the historical defect and where it is recorded
+#
+propgrid	typescript	class	wxAny	resolved	Appendix A defect, fixed in Phase 5: wxAny has a generated block (src/kwx_surface_classes.txt)
+regtest	typescript	class	wxRegKey	resolved	Appendix A defect, fixed in Phase 5: wxRegKey has a generated block and the MSW alias rule applies
+dnd	typescript	class	wxClipboardLocker	resolved	Appendix A defect, fixed in Phase 5: wxClipboardLocker has a generated block
+aui	typescript	method	GetDockArt	resolved	Appendix A seed was a false positive: the sample declares `MyFrame::GetDockArt()` (aui/auidemo.cpp:1153) returning `m_mgr.GetArtProvider()`; wxAuiManager has no GetDockArt, and `GetArtProvider` is wrapped. Proven in Phase 6 R6.
+font	typescript	method	GetTextFont	resolved	Appendix A seed was a false positive: `GetTextFont` is declared by the sample (font/font.cpp:145, :172) and by no wx header. Proven in Phase 6 R6.
+treelist	typescript	method	ToULong	resolved	Plan 1.2 / Appendix A defect, fixed in Phase 6: wxString_ToULong is exported.  Kept as the receiver-attribution regression: a bare-name match on another class must not mask it, and the member-inventory instrument now pairs overloads by C signature.
+xti	typescript	method	CreateObject	resolved	Plan Appendix A defect, resolved in Phase 6 R4: wxClassInfo::CreateObject is C++-reflection plumbing and is ledgered `non-portable` (docs/non_goals.md), so the audit reports it as non-blocking rather than a wrapper gap
+minimal	typescript	constant	wxIMPLEMENT_APP	resolved	KB section 6: the app/event-table macros are C++-only (non-portable, replaced by hooks)
+caret	typescript	class	wxCaret	resolved	KB section 6 (2026-11-16 caret row): wxCaret had no _Delete; it is wrapped now
+console	typescript	method	ToLong	resolved	KB section 6 (2026-11-15 console row): wxString::ToLong was added to the C surface

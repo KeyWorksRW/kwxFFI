@@ -9,11 +9,11 @@
 
 extern "C"
 {
-    EXPORT wxSplashScreen* wxSplashScreen_Create(wxBitmap bitmap, long splashStyle, int timeout,
+    EXPORT wxSplashScreen* wxSplashScreen_Create(wxBitmap* bitmap, long splashStyle, int timeout,
                                                  wxWindow* parent, int id, int x, int y, int width,
                                                  int height, long style)
     {
-        return new wxSplashScreen(bitmap, splashStyle, timeout, parent, id, wxPoint(x, y),
+        return new wxSplashScreen(*bitmap, splashStyle, timeout, parent, id, wxPoint(x, y),
                                   wxSize(width, height), style);
     }
 
@@ -32,5 +32,4 @@ extern "C"
     {
         return (void*) ((wxSplashScreen*) pObject)->GetSplashWindow();
     }
-
 }

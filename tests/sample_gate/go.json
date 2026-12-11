@@ -1,0 +1,15 @@
+{
+  "language": "go",
+  "toolchain": ["go"],
+  "version_args": ["version"],
+  "command": ["go", "build", "./..."],
+  "compile_budget_seconds": 1800,
+  "include_paths": ["{kwx_root}/include"],
+  "clear_environment": ["INCLUDE", "LIB", "LIBRARY_PATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "CPATH"],
+  "consumer_members": {},
+  "consumer_files_root": "{kwx_root}/../kwxGO/wx",
+  "consumer_files": [],
+  "module_layout": "One package (`package wx`); one file per class (<class>_gen.go, type <Class>), the hook subclass in kwx<class>_gen.go, and every C entry point declared in cgo_glue_gen.go.",
+  "skip_return_code": 77,
+  "notes": "cgo compiles every C declaration through cgo_glue_gen.go, so the reference asserts that the wrapper methods exist as method values and then the whole package must type-check. The gate composes the generated API tree with the generated app output, so the package already carries the value types, their converters and the event glue; consumer_files stages no consumer file for Go. The environment names in clear_environment are emptied for the child process only: this machine injects clang/MSVC include paths that break gcc-based cgo."
+}

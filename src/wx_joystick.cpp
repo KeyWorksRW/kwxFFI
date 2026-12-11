@@ -2,6 +2,7 @@
 // Licensed under Apache 2.0. This file is not subject to copyright.
 
 #include "kwx_wrapper.h"
+#include <tuple>
 #include <wx/joystick.h>
 
 extern "C"
@@ -241,7 +242,14 @@ extern "C"
 
     EXPORT void wxJoystick_Delete(void* pObject) {}
 
-    EXPORT void wxJoystick_GetPosition(void* pObject, void* x, void* y) {}
+    // The disabled-build fallbacks must keep the declared header shapes: a caller is
+    // compiled against the header regardless of how the library was configured.
+    // wxJoystick itself is not declared when wxUSE_JOYSTICK is 0, so the receiver stays void*.
+    EXPORT wxPoint* wxJoystick_GetPosition(void* pObject)
+    {
+        std::ignore = pObject;
+        return new wxPoint();
+    }
 
     EXPORT int wxJoystick_GetZPosition(void* pObject)
     {
@@ -285,9 +293,10 @@ extern "C"
 
     EXPORT void wxJoystick_SetMovementThreshold(void* pObject, int threshold) {}
 
-    EXPORT int wxJoystick_IsOk(wxJoystick* pObject)
+    EXPORT int wxJoystick_IsOk(void* pObject)
     {
-        return pObject->isOk();
+        std::ignore = pObject;
+        return 0;
     }
 
     EXPORT int wxJoystick_GetNumberJoysticks(void* pObject)
@@ -305,9 +314,10 @@ extern "C"
         return 0;
     }
 
-    EXPORT int wxJoystick_GetProductName(void* pObject, void* buffer)
+    EXPORT wxString* wxJoystick_GetProductName(void* pObject)
     {
-        return 0;
+        std::ignore = pObject;
+        return new wxString();
     }
 
     EXPORT int wxJoystick_GetXMin(void* pObject)

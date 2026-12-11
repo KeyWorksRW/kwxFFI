@@ -2,7 +2,7 @@
 // Generated constant declarations (plan Phase 4: every enumerator).
 //
 // Regenerate with the command documented in kwxgen/README.md (`surface-gen`).
-// Input digest: 33b520869130ee69
+// Input digest: 492eed9db69d7ed5
 // Classes: 129 from the --classes file
 
 #pragma once
@@ -283,6 +283,8 @@ WXFFI_EXPORT(int, expwxRGN_COPY)();
 WXFFI_EXPORT(int, expwxRGN_DIFF)();
 WXFFI_EXPORT(int, expwxRGN_OR)();
 WXFFI_EXPORT(int, expwxRGN_XOR)();
+WXFFI_EXPORT(int, expwxRendererVersion_Current_Age)();
+WXFFI_EXPORT(int, expwxRendererVersion_Current_Version)();
 WXFFI_EXPORT(int, expwxRichTextStyleOrganiserDialog_ID_RICHTEXTSTYLEORGANISERDIALOG)();
 WXFFI_EXPORT(int, expwxRichTextStyleOrganiserDialog_ID_RICHTEXTSTYLEORGANISERDIALOG_APPLY)();
 WXFFI_EXPORT(int, expwxRichTextStyleOrganiserDialog_ID_RICHTEXTSTYLEORGANISERDIALOG_CURRENT_STYLE)();

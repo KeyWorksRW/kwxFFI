@@ -356,6 +356,72 @@ The defect is reproducible: `wxCollapsibleHeaderCtrl` reported `GetHWND` as `abs
 
 ---
 
+## Decision: A class-typed parameter is a borrowed handle, not a `non-portable` type
+
+**Date**: 2026-12-10
+
+**Context**: `kwxgen member-inventory` reported `wxAcceleratorTable::GetEntry` as
+`excluded` / `non-portable` while `wxAcceleratorTable_GetEntry` is exported and wrapped by all six
+bindings. `CTypeClass` reduced a parameter to a C class by testing for `*` first and then a fixed
+list of scalar names, so `const wxKeyEvent& event` matched neither and fell through to "no C
+spelling". The same applied to every class-typed parameter that is not spelled with a `*` —
+`wxObject&`, `wxWindow&`, `wxEvent&`, `wxFont&` and about 14,800 other declarations on the 1,051
+class demand set, of which 8,870 in fact have an export.
+
+A reference to a class is exactly as expressible as a pointer to it: the surface generator maps
+both to `TClass(tp)`, one `void*` the wrapper dereferences for the C++ call
+(`surface_gen.cpp:1431-1449`, "Anything the model or the known-type table calls a class is a
+borrowed pointer"). The inventory was therefore reporting a shape the emitted wrapper does not
+have. `docs/expressiveness.md` §2 now states that rule, with the four geometry aggregates
+(`wxPoint`, `wxRealPoint`, `wxSize`, `wxRect`) carved out because the surface expands them into
+scalar pairs instead.
+
+**Decision**: `IsClassHandleParameter` (`kwxgen/src/member_inventory.cpp:342-384`) reduces a
+parameter to its base name — stripping `const`/`volatile`, `*`/`&`, and an elaborated-type
+`struct`/`class` prefix — and reports it as an `objptr` shape when the wx header index knows that
+class. The rule applies to both the reference and the pointer spelling.
+
+Because the rule is wider, it lets a declaration the inventory previously judged unpairable
+compete for an export another declaration already owned. `RunMemberInventory` (`:842-1010`)
+therefore pairs in **two passes**: pass 1 uses the pre-widening rule so every declaration that was
+expressible before claims its export first, and pass 2 re-runs only the declarations pass 1 left
+`not_expressible`, with the widened rule, so it can only consume exports nobody else wanted. A
+single pass measurably regressed: `wxWindow::FromPhys(int, const wxWindowBase*)` reduces to
+`(int,objptr)` and took `wxWindow_FromPhys` away from the instance `FromPhys(int)`, turning 368
+wrapped rows `absent` across the derived window classes.
+
+**Rationale**:
+
+1. **The measured delta.** Over the 1,051-class demand set, `wrapped` rises 46,407 -> 55,208
+   (+8,801), `excluded`/`non-portable` falls 43,368 -> 28,004 (-15,364), and `absent` rises
+   753 -> 7,348 (+6,595). The eight categories reconcile exactly: every row that left
+   `non-portable` landed in `wrapped` or `absent`, and no other reason word moved (only two
+   `internal` rows changed, both a wxRegion constructor that now pairs with an existing export).
+2. **Every lost row was a false negative in one direction only.** Comparing all 103,615 rows
+   before and after, **0 declarations regressed** from `wrapped` to `absent` or `excluded`; the
+   two-pass order is what guarantees it. The 6,595 rows that became `absent` are declarations the
+   inventory had been calling `non-portable` on no evidence — an event handler taking `wxEvent&`
+   with no export at all. They are real gaps now reported as gaps.
+3. **The check tightened, not loosened.** `tests/checks/member_inventory.py` gained
+   `wxAcceleratorTable` as a required class and a direct assertion that its `GetEntry` row is
+   `wrapped` with export `wxAcceleratorTable_GetEntry`. The `wxString` guard (every wrapped
+   `wxString` row must name a `wxString_*` export) still holds — 0 violations — so name-only
+   matching is not inflating the new coverage.
+
+**Implications**:
+
+- `absent_rows` for the demand set is 7,348, not 753. That is the honest count; the difference is
+  6,595 declarations previously mislabelled `non-portable`. Any baseline quoting 753 is stale.
+- The ledger needed no edit: `include/gen/kwx_exclusions.tsv` has 9 `non-portable` rows whose
+  member is now `wrapped`, one more than before the change, and those are by-name rows that the
+  precedence rule (an export always wins) already tolerates.
+- A future widening of `CTypeClass` must keep the two-pass structure. Adding the new spelling in
+  pass 1 as well would reintroduce the export-stealing regression.
+
+**Status**: Accepted
+
+---
+
 ## Decision: Behaviour probes never run in-process
 
 **Date**: 2026-11-21
@@ -790,6 +856,45 @@ so the emitted header/source and the library's exports cannot drift apart.
   `kwxffi_exports.def` and invisible to the export digest.
 - The `cpp` backend must stay a non-consumer: making it a consumer language would put it into
   `--lang all` and the coverage parity run, which require an API tree it does not emit.
+
+**Status**: Accepted
+
+---
+
+## Decision: A binary payload crosses as a caller-sized copy, never as a bare pointer getter
+
+**Date**: 2026-12-09
+
+**Context**: `wxSecretValue` stores arbitrary bytes — NUL bytes and bytes that are not valid UTF-8 are
+legal, and wxWidgets' only constructor for such a payload is `wxSecretValue(size_t, const void*)`.
+The surface exposed the `wxString` constructor plus `GetSize()` and `GetAsString()`, and recorded
+`GetData()` as `internal` ("raw secret bytes without a size"). A port therefore had no way to read
+or write a binary secret: the `wxString` path re-encodes to UTF-8 on construction and decodes on
+`GetAsString()`, so a saved `ab\xffcd` came back as seven bytes instead of five. Two language ports
+independently reported the loss.
+
+**Decision**: A raw byte payload is read with a caller-sized copy and written with an explicit size:
+
+- `size_t X_CopyData(TSelf, TBytesOut data)` — a null `data` returns the byte count so the caller
+  sizes the buffer, then the identical call fills it. The size makes the copy safe and lets the
+  binding return a real byte array.
+- `TClass X_CreateFromData(size_t, TBytesIn)` — the constructor direction, preserving the declared
+  parameter order so `member-inventory` pairs it.
+- The bare `const void*` getter stays `internal`; its ledger note now names `CopyData`.
+
+The same shape names `wxImage_ConvertToByteString`, which already returns the size and writes into a
+`TBytesOut` buffer.
+
+**Rationale**: `docs/non_goals.md` says a missing symbol is a gap, not a non-goal, and "never expose
+a pointer whose only purpose is to return a value". A size-less getter cannot cross a C ABI safely and
+a text-only path silently corrupts binary data — a fidelity defect, not a documented limitation.
+
+**Implications**:
+
+- `wxSecretValue` equality (`operator==`) is exposed as `wxSecretValue_IsEqual`, the `wxBrush_IsEqual`
+  shape, so a port cannot substitute a lossy `GetSize` + `GetAsString` comparison.
+- `include/gen/kwx_exclusions.tsv` keeps the `GetData` row but points a port at `CopyData`.
+- A future class holding binary data must use this shape rather than adding another `void*` getter.
 
 **Status**: Accepted
 

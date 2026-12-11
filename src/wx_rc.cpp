@@ -168,7 +168,7 @@ extern "C"
         return self->CompareVersion(major, minor, release, revision);
     }
 
-    EXPORT wxXmlResource* wxXmlResource_Get(wxXmlResource* self)
+    EXPORT wxXmlResource* wxXmlResource_Get()
     {
         return wxXmlResource::Get();
     }

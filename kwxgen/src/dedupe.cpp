@@ -156,6 +156,29 @@ std::size_t RemoveDuplicateConstants(ParsedFFI& ffi_data)
         }
 
         ConstantDecl& incumbent = unique_constants[iter->second];
+
+        // A C symbol may legitimately be declared more than once: a prototype in one header and
+        // the definition in a translation unit, or both arms of an `#if`/`#else` (the constant
+        // parsers are lexical and do not preprocess). Those repeats all carry the same export
+        // name, so there is nothing to choose and nothing to report -- coalescing them is the
+        // normal case, not a collision. kwx_defs.cpp's wxUSE_HELP block is exactly this shape.
+        //
+        // A repeat that agrees on the name but disagrees on the return type is still reported:
+        // dropping it silently would hide a real header inconsistency behind what looks like a
+        // harmless duplicate, the same rule IsFirstDeclaration() applies to functions.
+        if (constant.export_name == incumbent.export_name)
+        {
+            if (constant.return_type != incumbent.return_type)
+            {
+                std::cerr << "  Warning: duplicate constant '" << constant.constant_name
+                          << "' has conflicting return types ('" << incumbent.return_type
+                          << "' vs '" << constant.return_type << "'); keeping '"
+                          << incumbent.return_type << "'\n";
+            }
+            ++removed_count;
+            continue;
+        }
+
         if (PreferConstant(constant, incumbent))
         {
             std::cerr << "  Warning: duplicate constant '" << constant.constant_name << "' ('"

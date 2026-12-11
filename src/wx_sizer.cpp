@@ -166,7 +166,7 @@ extern "C"
         return rct;
     }
 
-    EXPORT wxSize* wxSizerItem_GetSpacer(wxSizerItem* self, void* width, void* height)
+    EXPORT wxSize* wxSizerItem_GetSpacer(wxSizerItem* self)
     {
         wxSize* text = new wxSize(0, 0);
 

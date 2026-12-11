@@ -2,7 +2,7 @@
 // Generated EXPORT bodies for constants: every enumerator plus the committed macro list.
 //
 // Regenerate with the command documented in kwxgen/README.md (`surface-gen`).
-// Input digest: 33b520869130ee69
+// Input digest: 492eed9db69d7ed5
 // Classes: 129 from the --classes file
 
 #include "kwx_wrapper.h"
@@ -1252,6 +1252,14 @@ extern "C"
     EXPORT int expwxRGN_XOR()
     {
         return (int) (wxRGN_XOR);
+    }
+    EXPORT int expwxRendererVersion_Current_Age()
+    {
+        return (int) (wxRendererVersion::Current_Age);
+    }
+    EXPORT int expwxRendererVersion_Current_Version()
+    {
+        return (int) (wxRendererVersion::Current_Version);
     }
     EXPORT int expwxRichTextStyleOrganiserDialog_ID_RICHTEXTSTYLEORGANISERDIALOG()
     {

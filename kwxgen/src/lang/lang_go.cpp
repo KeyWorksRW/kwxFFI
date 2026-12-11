@@ -6652,6 +6652,270 @@ static void EmitTextCompleterHookRegistration(std::ostream& output,
         recorder->AddMethod(go_class_name, std::move(setter_record));
     }
 }
+// -------------------------------------------------------------------------
+// kwxListCtrl per-item callbacks (virtual list controls)
+// -------------------------------------------------------------------------
+// A wxLC_VIRTUAL list control asks OnGetItemText and its three siblings for every cell it
+// paints, and they are protected virtuals of wxListCtrlBase, so the only way a Go program
+// can answer them is kwxListCtrl's ...WithData setters.  Those take a C function pointer,
+// which cgo cannot form from a Go closure, so each raw setter is replaced by a closure
+// setter built on the same cgo.Handle + //export dispatcher mechanism as the hooks above.
+// The handle travels in the setter's `data` argument, so unlike kwxAddRemoveAdaptor the
+// constructor takes no part.
+//
+// The thunk passes the item index as arg1 and the column index as arg2, each as
+// (void*)(intptr_t)value, so item 0 arrives as a NULL pointer.  The dispatchers therefore
+// convert instead of nil-checking: a nil argument is index 0, never "absent".  A callback
+// that returns ok false publishes nothing, which leaves that cell to the base wxListCtrl
+// answer.
+constexpr std::string_view kListCtrlHookClass = "kwxListCtrl";
+
+// True for the four raw `SetOnGetItem*WithData(void* pFunction, void* data)` setters, whose
+// first parameter is a C function pointer the closure setters below replace.
+[[nodiscard]] static bool IsListCtrlItemHookSetter(const FunctionDecl& func)
+{
+    if (func.class_name != kListCtrlHookClass)
+    {
+        return false;
+    }
+    return func.method_name == "SetOnGetItemTextWithData" ||
+           func.method_name == "SetOnGetItemIsCheckedWithData" ||
+           func.method_name == "SetOnGetItemColumnImageWithData" ||
+           func.method_name == "SetOnGetItemAttrWithData";
+}
+
+// cgo preamble + imports for the class file that carries the four dispatchers.
+constexpr std::string_view kListCtrlHookPreamble = R"GO(/*
+// Forward-declare the Go-exported dispatchers with the matching export attributes so CGo's
+// generated redeclaration in _cgo_export.h is identical and harmless.  The callback shape is
+// kwxListCtrlHookFn (kwx_helper_hooks.h): void(void* data, void* arg1, void* arg2), where the
+// item and column indices travel as (void*)(intptr_t)value.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void kwxGoDispatchListCtrlItemText(void *data, void *item, void *column);
+extern __declspec(dllexport) void kwxGoDispatchListCtrlItemChecked(void *data, void *item, void *column);
+extern __declspec(dllexport) void kwxGoDispatchListCtrlItemColumnImage(void *data, void *item, void *column);
+extern __declspec(dllexport) void kwxGoDispatchListCtrlItemAttr(void *data, void *item, void *column);
+#else
+extern void __attribute__((visibility("default"))) kwxGoDispatchListCtrlItemText(void *data, void *item, void *column);
+extern void __attribute__((visibility("default"))) kwxGoDispatchListCtrlItemChecked(void *data, void *item, void *column);
+extern void __attribute__((visibility("default"))) kwxGoDispatchListCtrlItemColumnImage(void *data, void *item, void *column);
+extern void __attribute__((visibility("default"))) kwxGoDispatchListCtrlItemAttr(void *data, void *item, void *column);
+#endif
+
+// Address of each dispatcher as the C function pointer its with-data setter stores; Go
+// itself never forms a C function pointer.
+static void *kwxGoListCtrlItemTextPointer(void)
+{
+    return (void *) kwxGoDispatchListCtrlItemText;
+}
+
+static void *kwxGoListCtrlItemCheckedPointer(void)
+{
+    return (void *) kwxGoDispatchListCtrlItemChecked;
+}
+
+static void *kwxGoListCtrlItemColumnImagePointer(void)
+{
+    return (void *) kwxGoDispatchListCtrlItemColumnImage;
+}
+
+static void *kwxGoListCtrlItemAttrPointer(void)
+{
+    return (void *) kwxGoDispatchListCtrlItemAttr;
+}
+*/
+import "C"
+import (
+	"runtime/cgo"
+	"sync"
+	"unsafe"
+)
+
+)GO";
+
+// Emit one closure setter plus the //export dispatcher its C function pointer resolves to.
+// `symbol` is the raw setter the wrapper calls once the pointer is installed, `parameters`
+// the dispatcher's Go parameter list, `arguments` the callback's argument list, and
+// `publish` the Go block that forwards a published answer to the C result setter.
+static void EmitListCtrlHookCallback(std::ostream& output, const std::string& go_class_name,
+                                     std::string_view method, std::string_view symbol,
+                                     std::string_view dispatcher, std::string_view pointer_fn,
+                                     std::string_view field, std::string_view handler_type,
+                                     std::string_view summary, std::string_view parameters,
+                                     std::string_view arguments, std::string_view publish)
+{
+    output << "// " << method << " installs fn as this control's " << summary << " handler.\n";
+    output << "// The control asks for it only when it was created with wxLC_VIRTUAL.\n";
+    output << "func (" << kReceiverVar << " *" << go_class_name << ") " << method << "(fn "
+           << handler_type << ") {\n";
+    output << "\thandle := " << kReceiverVar << ".hookHandle()\n";
+    output << "\tstate, ok := handle.Value().(*listCtrlHookState)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tstate.mu.Lock()\n";
+    output << "\tstate." << field << " = fn\n";
+    output << "\tstate.instance = " << kReceiverVar << ".Ptr()\n";
+    output << "\tstate.mu.Unlock()\n";
+    output << "\tcgo_" << kListCtrlHookClass << "_" << symbol << "(" << kReceiverVar << ".Ptr(), C."
+           << pointer_fn << "(), unsafe.Pointer(uintptr(handle)))\n";
+    output << "}\n\n";
+
+    output << "//export " << dispatcher << "\n";
+    output << "func " << dispatcher << "(" << parameters << ") {\n";
+    output << "\tstate, ok := listCtrlHookStateFromData(data)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tstate.mu.Lock()\n";
+    output << "\tcallback := state." << field << "\n";
+    output << "\tinstance := state.instance\n";
+    output << "\tstate.mu.Unlock()\n";
+    output << "\tif callback == nil || instance == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tvalue, published := callback(" << arguments << ")\n";
+    output << "\tif !published {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << publish;
+    output << "}\n\n";
+}
+
+// Emit the four handler types, the handle table, the lazy handle accessor and the four
+// closure setters with their dispatchers.
+static void EmitListCtrlHookRegistration(std::ostream& output, const std::string& go_class_name,
+                                         SurfaceRecorder* recorder)
+{
+    output << "// ListCtrlItemText answers OnGetItemText for one cell of a virtual list\n";
+    output << "// control: column 0 is the item's label. Return ok false to leave the cell to\n";
+    output << "// the base wxListCtrl answer, which is an empty string.\n";
+    output << "type ListCtrlItemText func(item, column int) (text string, ok bool)\n\n";
+
+    output << "// ListCtrlItemChecked answers OnGetItemIsChecked for one item of a virtual\n";
+    output << "// list control with check boxes. Return ok false to leave the item to the base\n";
+    output << "// wxListCtrl answer, which is unchecked.\n";
+    output << "type ListCtrlItemChecked func(item int) (checked bool, ok bool)\n\n";
+
+    output << "// ListCtrlItemColumnImage answers OnGetItemColumnImage: the index of the\n";
+    output << "// image-list entry a cell shows, or -1 for none. Return ok false to leave the\n";
+    output << "// cell to the base wxListCtrl answer.\n";
+    output << "type ListCtrlItemColumnImage func(item, column int) (image int, ok bool)\n\n";
+
+    output << "// ListCtrlItemAttr answers OnGetItemAttr: the colours and font one item is\n";
+    output << "// drawn with, or nil for the control's own. The attribute is borrowed, so return\n";
+    output << "// one the caller keeps alive (an ItemAttr it created with NewItemAttr) rather\n";
+    output << "// than one it frees as soon as the callback returns. Return ok false to leave\n";
+    output << "// the item to the base wxListCtrl answer.\n";
+    output << "type ListCtrlItemAttr func(item int) (attr *ItemAttr, ok bool)\n\n";
+
+    output << "// listCtrlHookState is what the C with-data thunks recover from their data\n";
+    output << "// pointer: the caller's callbacks and the control they answer for.\n";
+    output << "type listCtrlHookState struct {\n";
+    output << "\tmu          sync.Mutex\n";
+    output << "\ttext        ListCtrlItemText\n";
+    output << "\tchecked     ListCtrlItemChecked\n";
+    output << "\tcolumnImage ListCtrlItemColumnImage\n";
+    output << "\tattr        ListCtrlItemAttr\n";
+    output << "\tinstance    unsafe.Pointer\n";
+    output << "}\n\n";
+
+    output << "// listCtrlHandles maps a list control's native pointer to the cgo handle whose\n";
+    output << "// value is its listCtrlHookState. Delete drops both.\n";
+    output << "var listCtrlHandles sync.Map\n\n";
+
+    output << "// listCtrlHookStateFromData recovers the state a with-data setter stored in\n";
+    output << "// the hook's data argument.\n";
+    output << "func listCtrlHookStateFromData(data unsafe.Pointer) (*listCtrlHookState, bool) {\n";
+    output << "\tif data == nil {\n";
+    output << "\t\treturn nil, false\n";
+    output << "\t}\n";
+    output << "\tstate, ok := cgo.Handle(uintptr(data)).Value().(*listCtrlHookState)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil, false\n";
+    output << "\t}\n";
+    output << "\treturn state, true\n";
+    output << "}\n\n";
+
+    output << "// hookHandle returns the cgo handle carrying this control's callbacks,\n";
+    output << "// creating it on first use so a control that installs none allocates nothing.\n";
+    output << "func (" << kReceiverVar << " *" << go_class_name << ") hookHandle() cgo.Handle {\n";
+    output << "\tif value, ok := listCtrlHandles.Load(" << kReceiverVar << ".Ptr()); ok {\n";
+    output << "\t\treturn value.(cgo.Handle)\n";
+    output << "\t}\n";
+    output << "\thandle := cgo.NewHandle(&listCtrlHookState{})\n";
+    output << "\tif actual, loaded := listCtrlHandles.LoadOrStore(" << kReceiverVar
+           << ".Ptr(), handle); loaded {\n";
+    output << "\t\thandle.Delete()\n";
+    output << "\t\treturn actual.(cgo.Handle)\n";
+    output << "\t}\n";
+    output << "\treturn handle\n";
+    output << "}\n\n";
+
+    constexpr std::string_view both_indices = "int(uintptr(item)), int(uintptr(column))";
+    constexpr std::string_view item_only = "int(uintptr(item))";
+    constexpr std::string_view two_pointer_params =
+        "data unsafe.Pointer, item unsafe.Pointer, column unsafe.Pointer";
+    constexpr std::string_view one_pointer_params =
+        "data unsafe.Pointer, item unsafe.Pointer, _ unsafe.Pointer";
+
+    // SetGetItemTextResult copies the text, so the temporary string is released right away.
+    constexpr std::string_view publish_text =
+        "\twxText := NewWxString(value)\n"
+        "\tcgo_kwxListCtrl_SetGetItemTextResult(instance, wxText.Ptr())\n"
+        "\twxText.Free()\n";
+    constexpr std::string_view publish_checked =
+        "\tcgo_kwxListCtrl_SetGetItemIsCheckedResult(instance, value)\n";
+    constexpr std::string_view publish_image =
+        "\tcgo_kwxListCtrl_SetGetItemColumnImageResult(instance, value)\n";
+    constexpr std::string_view publish_attr =
+        "\tvar attrPtr unsafe.Pointer\n"
+        "\tif value != nil {\n"
+        "\t\tattrPtr = value.Ptr()\n"
+        "\t}\n"
+        "\tcgo_kwxListCtrl_SetGetItemAttrResult(instance, attrPtr)\n";
+
+    EmitListCtrlHookCallback(output, go_class_name, "SetOnGetItemText", "SetOnGetItemTextWithData",
+                             "kwxGoDispatchListCtrlItemText", "kwxGoListCtrlItemTextPointer",
+                             "text", "ListCtrlItemText", "OnGetItemText", two_pointer_params,
+                             both_indices, publish_text);
+    EmitListCtrlHookCallback(output, go_class_name, "SetOnGetItemIsChecked",
+                             "SetOnGetItemIsCheckedWithData", "kwxGoDispatchListCtrlItemChecked",
+                             "kwxGoListCtrlItemCheckedPointer", "checked", "ListCtrlItemChecked",
+                             "OnGetItemIsChecked", one_pointer_params, item_only, publish_checked);
+    EmitListCtrlHookCallback(
+        output, go_class_name, "SetOnGetItemColumnImage", "SetOnGetItemColumnImageWithData",
+        "kwxGoDispatchListCtrlItemColumnImage", "kwxGoListCtrlItemColumnImagePointer",
+        "columnImage", "ListCtrlItemColumnImage", "OnGetItemColumnImage", two_pointer_params,
+        both_indices, publish_image);
+    EmitListCtrlHookCallback(output, go_class_name, "SetOnGetItemAttr", "SetOnGetItemAttrWithData",
+                             "kwxGoDispatchListCtrlItemAttr", "kwxGoListCtrlItemAttrPointer",
+                             "attr", "ListCtrlItemAttr", "OnGetItemAttr", one_pointer_params,
+                             item_only, publish_attr);
+
+    if (recorder != nullptr)
+    {
+        const auto record_hook =
+            [recorder, &go_class_name](const std::string& hook_name, const std::string& handler)
+        {
+            SurfaceMethod hook_record;
+            hook_record.name = hook_name;
+            hook_record.params = { "fn " + handler };
+            hook_record.ret = "void";
+            hook_record.anchor = "func (" + std::string(kReceiverVar) + " *" + go_class_name +
+                                 ") " + hook_name + "(";
+            hook_record.failure = "none";
+            hook_record.notes.emplace_back(
+                "Go closure registration; the C with-data thunk calls the closure for every "
+                "cell a wxLC_VIRTUAL control paints");
+            recorder->AddMethod(go_class_name, std::move(hook_record));
+        };
+        record_hook("SetOnGetItemText", "ListCtrlItemText");
+        record_hook("SetOnGetItemIsChecked", "ListCtrlItemChecked");
+        record_hook("SetOnGetItemColumnImage", "ListCtrlItemColumnImage");
+        record_hook("SetOnGetItemAttr", "ListCtrlItemAttr");
+    }
+}
 
 void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                               const ParsedFFI& parsed_ffi,
@@ -6751,6 +7015,17 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
     // Bind/BindId/BindIdRange keep one cgo.Handle per registration keyed by the owning
     // object's native pointer (wx/event.go). Every EvtHandler-derived class can create
     // them, so its Delete has to release them when the native handler is torn down.
+    // kwxListCtrl carries the four per-item //export dispatchers a wxLC_VIRTUAL control
+    // needs, so it gets a cgo preamble as well.
+    bool has_list_ctrl_item_hook = false;
+    for (const auto& func: class_info.methods)
+    {
+        if (IsListCtrlItemHookSetter(func))
+        {
+            has_list_ctrl_item_hook = true;
+        }
+    }
+
     bool releases_event_bindings = false;
     {
         std::string ancestor = class_info.name;
@@ -6802,6 +7077,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
     else if (has_text_completer_hook)
     {
         output << kTextCompleterHookPreamble;
+    }
+    else if (has_list_ctrl_item_hook)
+    {
+        output << kListCtrlHookPreamble;
     }
     else
     {
@@ -6880,6 +7159,14 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         // The raw `SetOnMSWNotify(void* pFunction)` setter takes a C function pointer;
         // EmitNativeNotifyHookRegistration writes the closure-based replacement instead.
         if (IsNativeNotifyHookSetter(func))
+        {
+            continue;
+        }
+
+        // The raw `SetOnGetItem*WithData(void* pFunction, void* data)` setters take a C
+        // function pointer; EmitListCtrlHookRegistration writes the closure-based
+        // replacements instead.
+        if (IsListCtrlItemHookSetter(func))
         {
             continue;
         }
@@ -7112,6 +7399,16 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                     output << "\t\tvalue.(cgo.Handle).Delete()\n";
                     output << "\t}\n";
                 }
+                if (has_list_ctrl_item_hook)
+                {
+                    // The per-item callbacks live in a cgo.Handle keyed by the native
+                    // pointer, so Delete is the only place that can release it.
+                    output << "\tif value, ok := listCtrlHandles.Load(" << recv
+                           << ".Ptr()); ok {\n";
+                    output << "\t\tlistCtrlHandles.Delete(" << recv << ".Ptr())\n";
+                    output << "\t\tvalue.(cgo.Handle).Delete()\n";
+                    output << "\t}\n";
+                }
                 if (has_text_completer_hook)
                 {
                     // Same for the GetCompletions handler: it lives in a cgo.Handle keyed
@@ -7213,6 +7510,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
     if (has_native_notify_hook)
     {
         EmitNativeNotifyHookRegistration(output, go_class_name, recorder);
+    }
+    if (has_list_ctrl_item_hook)
+    {
+        EmitListCtrlHookRegistration(output, go_class_name, recorder);
     }
     if (has_text_completer_hook)
     {

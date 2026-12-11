@@ -2,7 +2,7 @@
 // Generated class blocks and declarations.
 //
 // Regenerate with the command documented in kwxgen/README.md (`surface-gen`).
-// Input digest: 33b520869130ee69
+// Input digest: 492eed9db69d7ed5
 // Classes: 129 from the --classes file
 
 #pragma once
@@ -12,6 +12,8 @@
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxAcceleratorKeyEvent, wxKeyEvent)
+TClass(wxAcceleratorKeyEvent) wxAcceleratorKeyEvent_Create(TClass(wxKeyEvent) event, int command,
+    TClass(wxMenuItem) menuItem);
 int wxAcceleratorKeyEvent_GetCommand(TSelf(wxAcceleratorKeyEvent) pObject);
 TClass(wxMenuItem) wxAcceleratorKeyEvent_GetMenuItem(TSelf(wxAcceleratorKeyEvent) pObject);
 void wxAcceleratorKeyEvent_UseAccelerator(TSelf(wxAcceleratorKeyEvent) pObject);
@@ -165,7 +167,9 @@ void wxAutomationObject_SetConvertVariantFlags(TSelf(wxAutomationObject) pObject
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxBackstage, wxWindow)
-TBool wxBackstage_Create(TSelf(wxBackstage) pObject, TClass(wxWindow) parent, int id);
+TClass(wxBackstage) wxBackstage_CreateDefault();
+TClass(wxBackstage) wxBackstage_Create(TClass(wxWindow) parent, int id);
+TBool wxBackstage_CreateOnExisting(TSelf(wxBackstage) pObject, TClass(wxWindow) parent, int id);
 TBool wxBackstage_AddButton(TSelf(wxBackstage) pObject, int id, TClass(wxString) label,
     TClass(wxBitmapBundle) icon);
 void wxBackstage_AddSeparator(TSelf(wxBackstage) pObject);
@@ -195,8 +199,12 @@ void wxBackstage_KeepWindowColours(TSelf(wxBackstage) pObject, TClass(wxWindow) 
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxBackstageButton, wxControl)
-TBool wxBackstageButton_Create(TSelf(wxBackstageButton) pObject, TClass(wxWindow) parent, int id,
+TClass(wxBackstageButton) wxBackstageButton_Create(TClass(wxWindow) parent, int id,
     TClass(wxString) label, TClass(wxBitmapBundle) icon, int style, TClass(wxString) description);
+TClass(wxBackstageButton) wxBackstageButton_CreateDefault();
+TBool wxBackstageButton_CreateOnExisting(TSelf(wxBackstageButton) pObject, TClass(wxWindow) parent,
+    int id, TClass(wxString) label, TClass(wxBitmapBundle) icon, int style,
+    TClass(wxString) description);
 void wxBackstageButton_SetDescription(TSelf(wxBackstageButton) pObject,
     TClass(wxString) description);
 TClass(wxString) wxBackstageButton_GetDescription(TSelf(wxBackstageButton) pObject);
@@ -226,8 +234,11 @@ void wxBackstageCallout_SetAction(TSelf(wxBackstageCallout) pObject,
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxBackstageHeading, wxStaticText)
-TBool wxBackstageHeading_Create(TSelf(wxBackstageHeading) pObject, TClass(wxWindow) parent, int id,
+TClass(wxBackstageHeading) wxBackstageHeading_Create(TClass(wxWindow) parent, int id,
     TClass(wxString) label, int style);
+TClass(wxBackstageHeading) wxBackstageHeading_CreateDefault();
+TBool wxBackstageHeading_CreateOnExisting(TSelf(wxBackstageHeading) pObject,
+    TClass(wxWindow) parent, int id, TClass(wxString) label, int style);
 
 // ---------------------------------------------------------------------------
 // wxBackstageItemList -- wx/ribbon/backstagecontrols.h
@@ -273,12 +284,15 @@ TClass(wxString) wxBackstageMRUList_FormatModifiedDate(TSelf(wxBackstageMRUList)
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxBackstagePage, wxScrolledWindow)
+TClass(wxBackstagePage) wxBackstagePage_Create(TClass(wxWindow) parent);
 
 // ---------------------------------------------------------------------------
 // wxBestHelpController -- wx/msw/helpbest.h
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxBestHelpController, wxHelpControllerBase)
+TClass(wxBestHelpController) wxBestHelpController_CreateDefault(TClass(wxWindow) parentWindow,
+    int style);
 TBool wxBestHelpController_Initialize(TSelf(wxBestHelpController) pObject, TClass(wxString) file);
 TBool wxBestHelpController_Initialize2(TSelf(wxBestHelpController) pObject, TClass(wxString) file,
     int server);
@@ -315,6 +329,7 @@ TClassOwned(wxBitmap) wxBitmapBundleImpl_GetBitmap(TSelf(wxBitmapBundleImpl) pOb
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxCHMHelpController, wxHelpControllerBase)
+TClass(wxCHMHelpController) wxCHMHelpController_CreateDefault(TClass(wxWindow) parentWindow);
 TBool wxCHMHelpController_Initialize(TSelf(wxCHMHelpController) pObject, TClass(wxString) file);
 TBool wxCHMHelpController_Initialize2(TSelf(wxCHMHelpController) pObject, TClass(wxString) file,
     int server);
@@ -345,6 +360,7 @@ TClassDefExtend(wxCharBuffer, wxCharTypeBuffer)
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxChildFocusEvent, wxCommandEvent)
+TClass(wxChildFocusEvent) wxChildFocusEvent_CreateDefault(TClass(wxWindow) win);
 TClass(wxWindow) wxChildFocusEvent_GetWindow(TSelf(wxChildFocusEvent) pObject);
 TClass(wxEvent) wxChildFocusEvent_Clone(TSelf(wxChildFocusEvent) pObject);
 
@@ -361,6 +377,8 @@ void wxClipboardLocker_Delete(TSelf(wxClipboardLocker) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxClipboardTextEvent, wxCommandEvent)
+TClass(wxClipboardTextEvent) wxClipboardTextEvent_CreateDefault(int type, int winid);
+TClass(wxClipboardTextEvent) wxClipboardTextEvent_Create(TClass(wxClipboardTextEvent) event);
 TClass(wxEvent) wxClipboardTextEvent_Clone(TSelf(wxClipboardTextEvent) pObject);
 
 // ---------------------------------------------------------------------------
@@ -374,9 +392,13 @@ TClassDef(wxCmdLineEntryDesc)
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxColourPickerCtrl, wxPickerBase)
-TBool wxColourPickerCtrl_Create(TSelf(wxColourPickerCtrl) pObject, TClass(wxWindow) parent, int id,
+TClass(wxColourPickerCtrl) wxColourPickerCtrl_CreateDefault();
+TClass(wxColourPickerCtrl) wxColourPickerCtrl_Create(TClass(wxWindow) parent, int id,
     TClass(wxColour) col, TPoint(x, y), TSize(width, height), long style,
     TClass(wxValidator) validator, TClass(wxString) name);
+TBool wxColourPickerCtrl_CreateOnExisting(TSelf(wxColourPickerCtrl) pObject,
+    TClass(wxWindow) parent, int id, TClass(wxColour) col, TPoint(x, y), TSize(width, height),
+    long style, TClass(wxValidator) validator, TClass(wxString) name);
 TClassOwned(wxColour) wxColourPickerCtrl_GetColour(TSelf(wxColourPickerCtrl) pObject);
 void wxColourPickerCtrl_SetColour(TSelf(wxColourPickerCtrl) pObject, TClass(wxColour) col);
 TBool wxColourPickerCtrl_SetColour2(TSelf(wxColourPickerCtrl) pObject, TClass(wxString) text);
@@ -425,6 +447,7 @@ TBool wxDatePickerCtrlGeneric_Destroy(TSelf(wxDatePickerCtrlGeneric) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxDelegateRendererNative, wxRendererNative)
+TClass(wxDelegateRendererNative) wxDelegateRendererNative_CreateDefault();
 int wxDelegateRendererNative_DrawHeaderButton(TSelf(wxDelegateRendererNative) pObject,
     TClass(wxWindow) win, TClass(wxDC) dc, TRect(left, top, width, height), int flags,
     int sortArrow, TClass(wxHeaderButtonParams) params);
@@ -560,7 +583,11 @@ void wxEventLoopBase_SetActive(TClass(wxEventLoopBase) loop);
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxFileDialogBase, wxDialog)
-TBool wxFileDialogBase_Create(TSelf(wxFileDialogBase) pObject, TClass(wxWindow) parent,
+TClass(wxFileDialogBase) wxFileDialogBase_CreateDefault();
+TClass(wxFileDialogBase) wxFileDialogBase_Create(TClass(wxWindow) parent, TClass(wxString) message,
+    TClass(wxString) defaultDir, TClass(wxString) defaultFile, TClass(wxString) wildCard,
+    long style, TPoint(x, y), TSize(width, height), TClass(wxString) name);
+TBool wxFileDialogBase_CreateOnExisting(TSelf(wxFileDialogBase) pObject, TClass(wxWindow) parent,
     TClass(wxString) message, TClass(wxString) defaultDir, TClass(wxString) defaultFile,
     TClass(wxString) wildCard, long style, TPoint(x, y), TSize(width, height),
     TClass(wxString) name);
@@ -650,6 +677,9 @@ TClass(wxFileDialogTextCtrl) wxFileDialogTextCtrl_Create(TClass(wxFileDialogText
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxFileSystemWatcherEvent, wxEvent)
+TClass(wxFileSystemWatcherEvent) wxFileSystemWatcherEvent_CreateDefault(int changeType, int watchid);
+TClass(wxFileSystemWatcherEvent) wxFileSystemWatcherEvent_Create2(int changeType,
+    TClass(wxFileName) path, TClass(wxFileName) newPath, int watchid);
 TClass(wxFileName) wxFileSystemWatcherEvent_GetPath(TSelf(wxFileSystemWatcherEvent) pObject);
 void wxFileSystemWatcherEvent_SetPath(TSelf(wxFileSystemWatcherEvent) pObject,
     TClass(wxFileName) path);
@@ -689,6 +719,7 @@ TClass(wxArrayString) wxFileTypeInfo_GetExtensions(TSelf(wxFileTypeInfo) pObject
 size_t wxFileTypeInfo_GetExtensionsCount(TSelf(wxFileTypeInfo) pObject);
 TClass(wxString) wxFileTypeInfo_GetIconFile(TSelf(wxFileTypeInfo) pObject);
 int wxFileTypeInfo_GetIconIndex(TSelf(wxFileTypeInfo) pObject);
+void wxFileTypeInfo_Delete(TSelf(wxFileTypeInfo) pObject);
 
 // ---------------------------------------------------------------------------
 // wxGBPosition -- wx/gbsizer.h
@@ -701,6 +732,7 @@ int wxGBPosition_GetRow(TSelf(wxGBPosition) pObject);
 int wxGBPosition_GetCol(TSelf(wxGBPosition) pObject);
 void wxGBPosition_SetRow(TSelf(wxGBPosition) pObject, int row);
 void wxGBPosition_SetCol(TSelf(wxGBPosition) pObject, int col);
+void wxGBPosition_Delete(TSelf(wxGBPosition) pObject);
 
 // ---------------------------------------------------------------------------
 // wxGBSpan -- wx/gbsizer.h
@@ -714,6 +746,7 @@ int wxGBSpan_GetRowspan(TSelf(wxGBSpan) pObject);
 int wxGBSpan_GetColspan(TSelf(wxGBSpan) pObject);
 void wxGBSpan_SetRowspan(TSelf(wxGBSpan) pObject, int rowspan);
 void wxGBSpan_SetColspan(TSelf(wxGBSpan) pObject, int colspan);
+void wxGBSpan_Delete(TSelf(wxGBSpan) pObject);
 
 // ---------------------------------------------------------------------------
 // wxGLAttributes -- wx/glcanvas.h
@@ -778,10 +811,13 @@ TClassDefExtend(wxGUIAppTraits, wxGUIAppTraitsBase)
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxGenericAnimationCtrl, wxAnimationCtrlBase)
+TClass(wxGenericAnimationCtrl) wxGenericAnimationCtrl_CreateDefault();
+TClass(wxGenericAnimationCtrl) wxGenericAnimationCtrl_Create(TClass(wxWindow) parent, int id,
+    TClass(wxAnimation) anim, TPoint(x, y), TSize(width, height), long style, TClass(wxString) name);
 void wxGenericAnimationCtrl_Init(TSelf(wxGenericAnimationCtrl) pObject);
-TBool wxGenericAnimationCtrl_Create(TSelf(wxGenericAnimationCtrl) pObject, TClass(wxWindow) parent,
-    int id, TClass(wxAnimation) anim, TPoint(x, y), TSize(width, height), long style,
-    TClass(wxString) name);
+TBool wxGenericAnimationCtrl_CreateOnExisting(TSelf(wxGenericAnimationCtrl) pObject,
+    TClass(wxWindow) parent, int id, TClass(wxAnimation) anim, TPoint(x, y), TSize(width, height),
+    long style, TClass(wxString) name);
 TBool wxGenericAnimationCtrl_LoadFile(TSelf(wxGenericAnimationCtrl) pObject,
     TClass(wxString) filename, int type);
 TBool wxGenericAnimationCtrl_Load(TSelf(wxGenericAnimationCtrl) pObject,
@@ -831,6 +867,8 @@ TClassDefExtend(wxGenericMDIParentFrame, wxMDIParentFrameBase)
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxGenericPageSetupDialog, wxPageSetupDialogBase)
+TClass(wxGenericPageSetupDialog) wxGenericPageSetupDialog_CreateDefault(TClass(wxWindow) parent,
+    TClass(wxPageSetupDialogData) data);
 TBool wxGenericPageSetupDialog_TransferDataFromWindow(TSelf(wxGenericPageSetupDialog) pObject);
 TBool wxGenericPageSetupDialog_TransferDataToWindow(TSelf(wxGenericPageSetupDialog) pObject);
 TClass(wxPageSetupDialogData) wxGenericPageSetupDialog_GetPageSetupDialogData(
@@ -845,8 +883,11 @@ TClass(wxComboBox) wxGenericPageSetupDialog_CreatePaperTypeChoice(
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxGenericTreeCtrl, wxTreeCtrlBase)
-TBool wxGenericTreeCtrl_Create(TSelf(wxGenericTreeCtrl) pObject, TClass(wxWindow) parent, int id,
-    TPoint(x, y), TSize(width, height), long style, TClass(wxValidator) validator,
+TClass(wxGenericTreeCtrl) wxGenericTreeCtrl_CreateDefault();
+TClass(wxGenericTreeCtrl) wxGenericTreeCtrl_Create(TClass(wxWindow) parent, int id, TPoint(x, y),
+    TSize(width, height), long style, TClass(wxValidator) validator, TClass(wxString) name);
+TBool wxGenericTreeCtrl_CreateOnExisting(TSelf(wxGenericTreeCtrl) pObject, TClass(wxWindow) parent,
+    int id, TPoint(x, y), TSize(width, height), long style, TClass(wxValidator) validator,
     TClass(wxString) name);
 unsigned wxGenericTreeCtrl_GetCount(TSelf(wxGenericTreeCtrl) pObject);
 unsigned wxGenericTreeCtrl_GetIndent(TSelf(wxGenericTreeCtrl) pObject);
@@ -1021,6 +1062,7 @@ TClassOwned(wxGridBlockDiffResult) wxGridBlockCoords_Difference(TSelf(wxGridBloc
     TClass(wxGridBlockCoords) other, int splitOrientation);
 TClassOwned(wxGridBlockDiffResult) wxGridBlockCoords_SymDifference(
     TSelf(wxGridBlockCoords) pObject, TClass(wxGridBlockCoords) other);
+void wxGridBlockCoords_Delete(TSelf(wxGridBlockCoords) pObject);
 
 // ---------------------------------------------------------------------------
 // wxGridBlocks -- wx/generic/grid.h
@@ -1047,6 +1089,7 @@ TBool wxGridCellCoords_IsFullySpecified(TSelf(wxGridCellCoords) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDef(wxGridSizesInfo)
+TClass(wxGridSizesInfo) wxGridSizesInfo_Create(int defSize, TClass(wxArrayInt) allSizes);
 
 // ---------------------------------------------------------------------------
 // wxGridUpdateLocker -- wx/generic/grid.h
@@ -1062,6 +1105,8 @@ void wxGridUpdateLocker_Delete(TSelf(wxGridUpdateLocker) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDef(wxHeaderButtonParams)
+TClass(wxHeaderButtonParams) wxHeaderButtonParams_CreateDefault();
+void wxHeaderButtonParams_Delete(TSelf(wxHeaderButtonParams) pObject);
 
 // ---------------------------------------------------------------------------
 // wxHtmlModalHelp -- wx/html/helpctrl.h
@@ -1070,6 +1115,7 @@ TClassDef(wxHeaderButtonParams)
 TClassDef(wxHtmlModalHelp)
 TClass(wxHtmlModalHelp) wxHtmlModalHelp_Create(TClass(wxWindow) parent, TClass(wxString) helpFile,
     TClass(wxString) topic, int style);
+void wxHtmlModalHelp_Delete(TSelf(wxHtmlModalHelp) pObject);
 
 // ---------------------------------------------------------------------------
 // wxHtmlProcessor -- wx/html/htmlproc.h
@@ -1167,6 +1213,7 @@ TBool wxInfoDC_SetTransformMatrix(TSelf(wxInfoDC) pObject, TClass(wxAffineMatrix
 TClassOwned(wxAffineMatrix2D) wxInfoDC_GetTransformMatrix(TSelf(wxInfoDC) pObject);
 void wxInfoDC_ResetTransformMatrix(TSelf(wxInfoDC) pObject);
 void wxInfoDC_SetDeviceLocalOrigin(TSelf(wxInfoDC) pObject, int x, int y);
+void wxInfoDC_Delete(TSelf(wxInfoDC) pObject);
 
 // ---------------------------------------------------------------------------
 // wxInitializer -- wx/init.h
@@ -1210,6 +1257,9 @@ void* wxLongLong_asArray(TSelf(wxLongLong) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxMessageDialogBase, wxDialog)
+TClass(wxMessageDialogBase) wxMessageDialogBase_CreateDefault();
+TClass(wxMessageDialogBase) wxMessageDialogBase_Create(TClass(wxWindow) parent,
+    TClass(wxString) message, TClass(wxString) caption, long style);
 TClass(wxString) wxMessageDialogBase_GetCaption(TSelf(wxMessageDialogBase) pObject);
 void wxMessageDialogBase_SetTitle(TSelf(wxMessageDialogBase) pObject, TClass(wxString) title);
 TClass(wxString) wxMessageDialogBase_GetTitle(TSelf(wxMessageDialogBase) pObject);
@@ -1233,6 +1283,9 @@ long wxMessageDialogBase_GetEffectiveIcon(TSelf(wxMessageDialogBase) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxMouseCaptureLostEvent, wxEvent)
+TClass(wxMouseCaptureLostEvent) wxMouseCaptureLostEvent_CreateDefault(int winid);
+TClass(wxMouseCaptureLostEvent) wxMouseCaptureLostEvent_Create(
+    TClass(wxMouseCaptureLostEvent) event);
 TClass(wxEvent) wxMouseCaptureLostEvent_Clone(TSelf(wxMouseCaptureLostEvent) pObject);
 
 // ---------------------------------------------------------------------------
@@ -1240,6 +1293,8 @@ TClass(wxEvent) wxMouseCaptureLostEvent_Clone(TSelf(wxMouseCaptureLostEvent) pOb
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxMultiTouchEvent, wxEvent)
+TClass(wxMultiTouchEvent) wxMultiTouchEvent_CreateDefault(int winid, int type);
+TClass(wxMultiTouchEvent) wxMultiTouchEvent_Create(TClass(wxMultiTouchEvent) event);
 TClass(wxPoint2DDouble) wxMultiTouchEvent_GetPosition(TSelf(wxMultiTouchEvent) pObject);
 void wxMultiTouchEvent_SetPosition(TSelf(wxMultiTouchEvent) pObject, TClass(wxPoint2DDouble) pos);
 TBool wxMultiTouchEvent_IsPrimary(TSelf(wxMultiTouchEvent) pObject);
@@ -1326,6 +1381,7 @@ TClass(wxPGWindowList) wxPGWindowList_Create(TClass(wxWindow) primary, TClass(wx
 void wxPGWindowList_SetSecondary(TSelf(wxPGWindowList) pObject, TClass(wxWindow) secondary);
 TClass(wxWindow) wxPGWindowList_GetPrimary(TSelf(wxPGWindowList) pObject);
 TClass(wxWindow) wxPGWindowList_GetSecondary(TSelf(wxPGWindowList) pObject);
+void wxPGWindowList_Delete(TSelf(wxPGWindowList) pObject);
 
 // ---------------------------------------------------------------------------
 // wxPenInfo -- wx/pen.h
@@ -1380,12 +1436,14 @@ double wxPlatform_GetDouble(TSelf(wxPlatform) pObject);
 void wxPlatform_AddPlatform(int platform);
 TBool wxPlatform_Is(int platform);
 void wxPlatform_ClearPlatforms();
+void wxPlatform_Delete(TSelf(wxPlatform) pObject);
 
 // ---------------------------------------------------------------------------
 // wxPostScriptPrinter -- wx/generic/printps.h
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxPostScriptPrinter, wxPrinterBase)
+TClass(wxPostScriptPrinter) wxPostScriptPrinter_CreateDefault(TClass(wxPrintDialogData) data);
 TBool wxPostScriptPrinter_Print(TSelf(wxPostScriptPrinter) pObject, TClass(wxWindow) parent,
     TClass(wxPrintout) printout, TBool prompt);
 TClass(wxDC) wxPostScriptPrinter_PrintDialog(TSelf(wxPostScriptPrinter) pObject,
@@ -1397,6 +1455,7 @@ TBool wxPostScriptPrinter_Setup(TSelf(wxPostScriptPrinter) pObject, TClass(wxWin
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxPowerEvent, wxEvent)
+TClass(wxPowerEvent) wxPowerEvent_Create(int evtType);
 void wxPowerEvent_Veto(TSelf(wxPowerEvent) pObject);
 TBool wxPowerEvent_IsVetoed(TSelf(wxPowerEvent) pObject);
 TClass(wxEvent) wxPowerEvent_Clone(TSelf(wxPowerEvent) pObject);
@@ -1420,6 +1479,7 @@ TClass(wxPrintPageRange) wxPrintPageRange_CreateDefault();
 TClass(wxPrintPageRange) wxPrintPageRange_Create(int from, int to);
 TBool wxPrintPageRange_IsValid(TSelf(wxPrintPageRange) pObject);
 int wxPrintPageRange_GetNumberOfPages(TSelf(wxPrintPageRange) pObject);
+void wxPrintPageRange_Delete(TSelf(wxPrintPageRange) pObject);
 
 // ---------------------------------------------------------------------------
 // wxPrintPaperType -- wx/paper.h
@@ -1523,12 +1583,16 @@ void wxRegKey_ReserveMemoryForName(TSelf(wxRegKey) pObject, size_t bytes);
 // ---------------------------------------------------------------------------
 
 TClassDef(wxRendererVersion)
+TClass(wxRendererVersion) wxRendererVersion_Create(int version_, int age_);
+TBool wxRendererVersion_IsCompatible(TClass(wxRendererVersion) ver);
+void wxRendererVersion_Delete(TSelf(wxRendererVersion) pObject);
 
 // ---------------------------------------------------------------------------
 // wxRibbonAUIArtProvider -- wx/ribbon/art.h
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxRibbonAUIArtProvider, wxRibbonMSWArtProvider)
+TClass(wxRibbonAUIArtProvider) wxRibbonAUIArtProvider_CreateDefault();
 TClass(wxRibbonArtProvider) wxRibbonAUIArtProvider_Clone(TSelf(wxRibbonAUIArtProvider) pObject);
 TClassOwned(wxColour) wxRibbonAUIArtProvider_GetColour(TSelf(wxRibbonAUIArtProvider) pObject,
     int id);
@@ -1594,6 +1658,7 @@ void wxRibbonAUIArtProvider_DrawTool(TSelf(wxRibbonAUIArtProvider) pObject, TCla
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxRibbonMSWArtProvider, wxRibbonArtProvider)
+TClass(wxRibbonMSWArtProvider) wxRibbonMSWArtProvider_CreateDefault(TBool set_colour_scheme);
 TClass(wxRibbonArtProvider) wxRibbonMSWArtProvider_Clone(TSelf(wxRibbonMSWArtProvider) pObject);
 void wxRibbonMSWArtProvider_SetFlags(TSelf(wxRibbonMSWArtProvider) pObject, long flags);
 long wxRibbonMSWArtProvider_GetFlags(TSelf(wxRibbonMSWArtProvider) pObject);
@@ -1698,6 +1763,7 @@ TClassOwned(wxRect) wxRibbonMSWArtProvider_GetRibbonHelpButtonArea(
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxRibbonMSWFlatArtProvider, wxRibbonMSWArtProvider)
+TClass(wxRibbonMSWFlatArtProvider) wxRibbonMSWFlatArtProvider_CreateDefault();
 TClass(wxRibbonArtProvider) wxRibbonMSWFlatArtProvider_Clone(
     TSelf(wxRibbonMSWFlatArtProvider) pObject);
 void wxRibbonMSWFlatArtProvider_DrawTab(TSelf(wxRibbonMSWFlatArtProvider) pObject, TClass(wxDC) dc,
@@ -1778,6 +1844,7 @@ TBool wxSelectionStore_SelectRange(TSelf(wxSelectionStore) pObject, unsigned ite
 TBool wxSelectionStore_IsSelected(TSelf(wxSelectionStore) pObject, unsigned item);
 TBool wxSelectionStore_IsEmpty(TSelf(wxSelectionStore) pObject);
 unsigned wxSelectionStore_GetSelectedCount(TSelf(wxSelectionStore) pObject);
+void wxSelectionStore_Delete(TSelf(wxSelectionStore) pObject);
 
 // ---------------------------------------------------------------------------
 // wxSortedArrayString -- wx/arrstr.h
@@ -1853,7 +1920,9 @@ TBool wxStaticTextBase_IsEllipsized(TSelf(wxStaticTextBase) pObject);
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxStyledTextCtrlMiniMap, wxStyledTextCtrl)
-TBool wxStyledTextCtrlMiniMap_Create(TSelf(wxStyledTextCtrlMiniMap) pObject,
+TClass(wxStyledTextCtrlMiniMap) wxStyledTextCtrlMiniMap_Create(TClass(wxWindow) parent,
+    TClass(wxStyledTextCtrl) edit);
+TBool wxStyledTextCtrlMiniMap_CreateOnExisting(TSelf(wxStyledTextCtrlMiniMap) pObject,
     TClass(wxWindow) parent, TClass(wxStyledTextCtrl) edit);
 void wxStyledTextCtrlMiniMap_SetEdit(TSelf(wxStyledTextCtrlMiniMap) pObject,
     TClass(wxStyledTextCtrl) edit);
@@ -1865,6 +1934,8 @@ void wxStyledTextCtrlMiniMap_SetThumbColours(TSelf(wxStyledTextCtrlMiniMap) pObj
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxStylusEvent, wxEvent)
+TClass(wxStylusEvent) wxStylusEvent_CreateDefault(int winid, int type);
+TClass(wxStylusEvent) wxStylusEvent_Create(TClass(wxStylusEvent) event);
 TClassOwned(wxDouble) wxStylusEvent_GetPressure(TSelf(wxStylusEvent) pObject);
 void wxStylusEvent_SetPressure(TSelf(wxStylusEvent) pObject, int p);
 TClassOwned(wxDouble) wxStylusEvent_GetTiltX(TSelf(wxStylusEvent) pObject);
@@ -1961,6 +2032,7 @@ TClass(wxTaskBarJumpListCategory) wxTaskBarJumpListItem_GetCategory(
     TSelf(wxTaskBarJumpListItem) pObject);
 void wxTaskBarJumpListItem_SetCategory(TSelf(wxTaskBarJumpListItem) pObject,
     TClass(wxTaskBarJumpListCategory) category);
+void wxTaskBarJumpListItem_Delete(TSelf(wxTaskBarJumpListItem) pObject);
 
 // ---------------------------------------------------------------------------
 // wxTextEntryBase -- wx/textentry.h
@@ -2259,6 +2331,7 @@ TBool wxUniChar_IsBMP2(TSelf(wxUniChar) pObject);
 TBool wxUniChar_IsSupplementary2(TSelf(wxUniChar) pObject);
 TUInt16 wxUniChar_HighSurrogate2(TSelf(wxUniChar) pObject);
 TUInt16 wxUniChar_LowSurrogate2(TSelf(wxUniChar) pObject);
+void wxUniChar_Delete(TSelf(wxUniChar) pObject);
 
 // ---------------------------------------------------------------------------
 // wxWebAuthChallenge -- wx/webrequest.h
@@ -2283,6 +2356,7 @@ TClass(wxWebCredentials) wxWebCredentials_CreateDefault(TClass(wxString) user,
 TBool wxWebCredentials_IsOk(TSelf(wxWebCredentials) pObject);
 TClass(wxString) wxWebCredentials_GetUser(TSelf(wxWebCredentials) pObject);
 TClass(wxSecretValue) wxWebCredentials_GetPassword(TSelf(wxWebCredentials) pObject);
+void wxWebCredentials_Delete(TSelf(wxWebCredentials) pObject);
 
 // ---------------------------------------------------------------------------
 // wxWebRequest -- wx/webrequest.h
@@ -2388,13 +2462,17 @@ TClass(wxWebViewHistoryItem) wxWebViewHistoryItem_Create(TClass(wxString) url,
     TClass(wxString) title);
 TClass(wxString) wxWebViewHistoryItem_GetUrl(TSelf(wxWebViewHistoryItem) pObject);
 TClass(wxString) wxWebViewHistoryItem_GetTitle(TSelf(wxWebViewHistoryItem) pObject);
+void wxWebViewHistoryItem_Delete(TSelf(wxWebViewHistoryItem) pObject);
 
 // ---------------------------------------------------------------------------
 // wxWebViewIE -- wx/msw/webview_ie.h
 // ---------------------------------------------------------------------------
 
 TClassDefExtend(wxWebViewIE, wxWebView)
-TBool wxWebViewIE_Create(TSelf(wxWebViewIE) pObject, TClass(wxWindow) parent, int id,
+TClass(wxWebViewIE) wxWebViewIE_CreateDefault();
+TClass(wxWebViewIE) wxWebViewIE_Create(TClass(wxWindow) parent, int id, TClass(wxString) url,
+    TPoint(x, y), TSize(width, height), long style, TClass(wxString) name);
+TBool wxWebViewIE_CreateOnExisting(TSelf(wxWebViewIE) pObject, TClass(wxWindow) parent, int id,
     TClass(wxString) url, TPoint(x, y), TSize(width, height), long style, TClass(wxString) name);
 void wxWebViewIE_LoadURL(TSelf(wxWebViewIE) pObject, TClass(wxString) url);
 TBool wxWebViewIE_CanGoForward(TSelf(wxWebViewIE) pObject);

@@ -29,6 +29,7 @@ set(KWXGEN_SRC_FILES
     src/lang/lang_go.cpp       # Generates Go FFI bindings
     src/lang/lang_julia.cpp    # Generates Julia FFI wrappers
     src/lang/lang_luajit.cpp   # Generates LuaJIT FFI declarations
+    src/lang/lang_lua_capi.cpp # Generates the portable Lua bindings (typed stubs, no ffi.cdef)
     # src/lang/lang_perl.cpp     # Generates Perl FFI bindings
     src/lang/lang_cpphost.cpp  # Generates the kwxApp_* application bridge (generate-app --lang cpp)
     src/lang/lang_rust.cpp     # Generates Rust FFI bindings
@@ -50,6 +51,7 @@ set(KWXGEN_SRC_FILES
     src/hook_signatures.h      # Declarations for the hook-signature corpus loader
     src/lang/lang_common.h     # Common definitions and utilities for language bindings
     src/lang/lang_cpphost.h    # Declarations for the C++ host bridge generator (generate-app --lang cpp)
+    src/lang/lang_lua_capi.h   # Declarations for the portable Lua binding generator
     src/lang/lang_rust.h       # Declarations for the Rust FFI generator
     src/lang/rust_type_map.h   # Rust type mapping for the FFI declarations
     src/lang/scalar_types.h    # Canonical scalar-type table shared by every backend

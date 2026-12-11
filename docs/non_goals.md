@@ -452,7 +452,11 @@ surface, the model and all six emitters treat every `X_Create*` export as a cons
 Their exports therefore live in the constructor namespace (`wxFile_CreateOnDisk`,
 `wxTextFile_CreateOnDisk` / `_CreateOnDiskNamed`, `wxImage_CreateSized` / `_CreateFromData` /
 `_CreateFromByteString` / `_CreateFromXPMData`); call the `…OnDisk` spellings on an object from
-the real factory. `wxLocale::CreateLanguagesDB()` is a build-time helper that regenerates the
+the real factory. `wxSound` has the same shape and is exported the same way: the file and
+Windows-resource form is `wxSound_Create(fileName, isResource)` and the in-memory WAV form —
+the `Create(size, const void*)` overload a sample uses to play a compiled-in sound — is
+`wxSound_CreateFromData(size, data)`.
+`wxLocale::CreateLanguagesDB()` is a build-time helper that regenerates the
 compiled-in language database header for the wxWidgets source tree and has no runtime effect;
 `wxLocale_DestroyLanguagesDB()` releases that database and *is* exported.
 
@@ -552,6 +556,19 @@ worth naming here:
   A separator tool comes from `wxToolBar_AddSeparator` / `_InsertSeparator`, and an accelerator
   table from `wxAcceleratorEntry` values. `wxMenuBar::Create()` (the MSW HMENU helper) is
   `internal` for the same reason plus its native scope; `wxMenuBar_Create` is the constructor.
+- **`wxAcceleratorTable::Add` / `Remove`.** Both are declared only in the *generic* implementation
+  (wx/generic/accel.h:27-28), which wxUniversal and wxGTK use. The MSW class (wx/msw/accel.h:19-48)
+  owns an `HACCEL` built once from a constructor array and has no `Add`, so the two rows are
+  `platform-absent`, not unbound. A table is therefore built in one call from the entries:
+  `wxAcceleratorTable_Create(count, entries)` copies each `wxAcceleratorEntry` the pointer array
+  names, so a port constructs `count` entries, packs their pointers, and passes both. That manual
+  packing is the ABI's shape, not a missing convenience: the C++ constructor takes the entries by
+  value, and an array of C++ objects cannot cross without the wrapper's copy.
+  To *prove* such a table in a test, do not post `WM_KEYDOWN` messages — a message-level driver
+  cannot synthesize the Ctrl state that `wxAcceleratorEntry::MatchesEvent` compares. Drive the
+  key through `wxUIActionSimulator_KeyDown` / `_KeyUp` (or `_Char`) on a `wxUIActionSimulator`,
+  which synthesizes real input on MSW; `wxMOD_CONTROL` has the value of `wxACCEL_CTRL` (2), so the
+  same constant selects the modifier for both.
 - **`wxNavigationEnabled<W>`.** `SetFocusIgnoringChildren()` lives in that template base, which the
   model does not link, and only the four `wxCompositeBookCtrlBase` book controls inherit it; each
   of `wxChoicebook`, `wxListbook`, `wxTreebook` and `wxSimplebook` therefore has its own

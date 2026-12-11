@@ -48,6 +48,7 @@
 #include "lang/lang_fortran.h"
 #include "lang/lang_go.h"
 #include "lang/lang_julia.h"
+#include "lang/lang_lua_capi.h"
 #include "lang/lang_luajit.h"
 // #include "lang/lang_perl.h"
 #include "kwxgen_version.h"
@@ -174,7 +175,7 @@ static void PrintUsage(const char* prog_name)
     std::println(
         stderr, "  {} check    --headers <dir> --defs <file> [--deno <exe>] [--deno-config <file>]",
         prog_name);
-    std::println(stderr, "  Available langs: fortran go julia lua rust typescript");
+    std::println(stderr, "  Available langs: fortran go julia lua lua_capi rust typescript");
     std::println(stderr,
                  "  Host backend (generate-app only): cpp \u2014 the kwxApp_* bridge compiled into "
                  "kwxFFI");
@@ -630,6 +631,10 @@ static int RunVersionCommand(const Args& args)
 // LuaJIT's emitter identifies itself as "lua" - that is the id every command compares
 // against (`FindEmitter`, `GeneratedSuffixes`, the emit-ui descriptor check) - so fold the
 // descriptive "luajit" spelling onto the canonical name before dispatch.
+//
+// `lua_capi` is deliberately NOT folded onto `lua`: it is a different output tree for a
+// different runtime, and folding it would make `generate --lang lua_capi` overwrite the
+// LuaJIT baseline in wx/.
 static void NormalizeLanguageName(Args& args)
 {
     if (args.lang == "luajit")
@@ -649,6 +654,9 @@ static std::vector<std::unique_ptr<LanguageEmitter>> CreateEmitters()
     emitters.push_back(std::make_unique<GoEmitter>());
     emitters.push_back(std::make_unique<JuliaEmitter>());
     emitters.push_back(std::make_unique<LuaJITEmitter>());
+    // The portable Lua backend: the same Lua surface, emitted against typed stubs instead of
+    // `ffi.cdef`, into its own output tree (wx_capi/).
+    emitters.push_back(std::make_unique<LuaCapiEmitter>());
     // emitters.push_back(std::make_unique<PerlEmitter>());
     emitters.push_back(std::make_unique<TypeScriptEmitter>());
     emitters.push_back(std::make_unique<RustEmitter>());
@@ -717,8 +725,8 @@ static LanguageEmitter* FindEmitter(const std::vector<std::unique_ptr<LanguageEm
     }
     // The LuaJIT emitter's Name() is "lua" (main() maps the "luajit" alias onto it), so
     // `verify --lang lua` reaches this function with "lua" and must not fall through to
-    // the Go suffix below.
-    if (lang == "lua")
+    // the Go suffix below.  `lua_capi` emits the same tree shape, so it shares the suffix.
+    if (lang == "lua" || lang == "lua_capi")
     {
         return { ".lua" };
     }
@@ -2446,8 +2454,8 @@ int main(int argc, char* argv[])
 
         if (!args.lang.empty())
         {
-            static constexpr std::array<std::string_view, 6> AUDIT_LANGUAGES {
-                "fortran", "go", "julia", "lua", "rust", "typescript"
+            static constexpr std::array<std::string_view, 7> AUDIT_LANGUAGES {
+                "fortran", "go", "julia", "lua", "lua_capi", "rust", "typescript"
             };
             if (std::ranges::find(AUDIT_LANGUAGES, std::string_view(args.lang)) ==
                 AUDIT_LANGUAGES.end())
@@ -2683,8 +2691,9 @@ int main(int argc, char* argv[])
         }
         std::println("\nDefault profile per language:");
         // These must match LanguageEmitter::Name() exactly - they are the ids `--lang` accepts.
-        static constexpr std::array<std::string_view, 6> LANGS { "fortran", "go",   "julia",
-                                                                 "lua",     "rust", "typescript" };
+        static constexpr std::array<std::string_view, 7> LANGS { "fortran",   "go",       "julia",
+                                                                 "lua",       "lua_capi", "rust",
+                                                                 "typescript" };
         for (const std::string_view lang: LANGS)
         {
             std::println("  {:<11} {}", lang, DefaultProfileForLanguage(lang));

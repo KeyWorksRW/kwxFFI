@@ -581,12 +581,11 @@ extern "C"
         return self->XToEdgeOfCol(x);
     }
 
-    EXPORT wxRect* wxGrid_CellToRect(wxGrid* self, int top, int left, int bottom, int right)
+    // CellToRect() (wx/generic/grid.h:1846) is a different query from
+    // BlockToDeviceRect() below: it maps one cell, not a block.
+    EXPORT wxRect* wxGrid_CellToRect(wxGrid* self, int row, int col)
     {
-        wxRect* rct = new wxRect();
-        *rct =
-            self->BlockToDeviceRect(wxGridCellCoords(top, left), wxGridCellCoords(bottom, right));
-        return rct;
+        return new wxRect(self->CellToRect(row, col));
     }
 
     EXPORT int wxGrid_GetGridCursorRow(wxGrid* self)

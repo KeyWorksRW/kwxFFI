@@ -332,9 +332,22 @@ void* wxSingleChoiceDialog_GetSelectionData(TSelf(wxSingleChoiceDialog) pObject)
 
 // wxHelpController is a platform alias (wxCHMHelpController on MSW,
 // wxHtmlHelpController elsewhere), so only the inherited base surface is wrapped
-// and no platform-specific constructor is declared.
-TClassDefExtend(wxHelpController, wxHelpControllerBase) TBool
-    wxHelpController_Initialize(TSelf(wxHelpController) pObject, TClass(wxString) file);
+// here and the constructor is the platform class's own. Because the alias is a macro,
+// one declaration serves every platform: `new wxHelpController(...)` names the local
+// class, which is what lets a port write the demo.cpp branch verbatim.
+//
+// Both exports use the shape the two platform classes share. MSW's
+// wxCHMHelpController(wxWindow*) takes no style, so a Create(style, parent) form would
+// not compile there; CreateDefault() and Create(parentWindow) do, because
+// wxHtmlHelpController's second constructor defaults the style.
+TClassDefExtend(wxHelpController, wxHelpControllerBase) TClass(wxHelpController)
+    wxHelpController_Create(TClass(wxWindow) parentWindow);
+TClass(wxHelpController) wxHelpController_CreateDefault();
+// Deleting through the alias is a delete of the exact dynamic type the factory returned:
+// wxHelpControllerBase's destructor is not virtual, but neither factory ever hands back a
+// base-typed pointer.
+void wxHelpController_Delete(TSelf(wxHelpController) pObject);
+TBool wxHelpController_Initialize(TSelf(wxHelpController) pObject, TClass(wxString) file);
 TBool wxHelpController_LoadFile(TSelf(wxHelpController) pObject, TClass(wxString) file);
 TBool wxHelpController_DisplayContents(TSelf(wxHelpController) pObject);
 TBool wxHelpController_DisplaySection(TSelf(wxHelpController) pObject, int section);

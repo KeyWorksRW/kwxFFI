@@ -20,6 +20,12 @@ extern "C"
         return new wxSound(*fileName, isResource);
     }
 
+    // Memory construction path; the header documents the buffer-copy contract.
+    EXPORT wxSound* wxSound_CreateFromData(size_t size, const unsigned char* data)
+    {
+        return new wxSound(size, data);
+    }
+
     EXPORT void wxSound_Delete(wxSound* self)
     {
         delete self;

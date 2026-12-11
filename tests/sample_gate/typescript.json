@@ -1,0 +1,9 @@
+{
+  "language": "typescript",
+  "toolchain": ["deno"],
+  "version_args": ["--version"],
+  "command": ["deno", "check", "--no-lock", "--config", "{out}/deno.jsonc", "{entry}"],
+  "module_layout": "One ES module per class: ./<wxClass>_gen.ts, plus kwx_ffi_gen.ts (the dlopen symbol table), kwx_free_functions_gen.ts and kwx_constants_gen.ts. All imports are relative or resolved through the `kwx/platform` import map written by kwxgen.",
+  "skip_return_code": 77,
+  "notes": "The reference imports the class modules and calls each demanded member with the wrapper's exact arity. `deno check` type-checks the whole import graph, so a member the class does not declare fails with TS2339 naming the member."
+}

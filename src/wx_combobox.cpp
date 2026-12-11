@@ -12,16 +12,23 @@
 
 extern "C"
 {
+    // The item list crosses as `TArrayString`: `count` plus a `char*[]` of UTF-8 strings.
+    // No script can own an array of wxString*, so the wxStrings are built here.
     EXPORT wxComboBox* wxComboBox_Create(wxWindow* parent, int id, wxString* text, int x, int y,
-                                         int width, int height, int count, void* items, int style)
+                                         int width, int height, int count, char** items, int style)
     {
-        wxString* list = new wxString[count];
+        const int safe_count = count < 0 ? 0 : count;
+        wxString* list = safe_count ? new wxString[safe_count] : nullptr;
 
-        for (int i = 0; i < count; i++)
-            list[i] = ((char**) items)[i];
+        for (int i = 0; i < safe_count; ++i)
+        {
+            const char* const entry = (items != nullptr) ? items[i] : nullptr;
+            list[i] = entry ? wxString::FromUTF8(entry) : wxString();
+        }
 
-        wxComboBox* result = new wxComboBox(parent, id, *text, wxPoint(x, y), wxSize(width, height),
-                                            count, list, style, wxDefaultValidator);
+        wxComboBox* result =
+            new wxComboBox(parent, id, text ? *text : wxString(), wxPoint(x, y),
+                           wxSize(width, height), safe_count, list, style, wxDefaultValidator);
 
         delete[] list;
         if ((result->GetCount()) && (result->GetSelection() == -1))

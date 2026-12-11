@@ -296,11 +296,20 @@ struct ClassHead
 {
     std::string name;
     std::vector<std::string> bases;
+    // A `struct` body starts public, a `class` body starts private. Getting this wrong loses
+    // every member declared before the first access label -- wxHeaderButtonParams,
+    // wxRendererVersion, wxGridSizesInfo, wxCmdLineEntryDesc and wxAuiDockLayoutInfo are
+    // structs whose whole surface (constructor and data fields) precedes any `public:`.
+    bool starts_public = false;
 };
 
-// Parse the text between the class/struct keyword and the opening brace.
-[[nodiscard]] static bool ParseClassHead(std::string_view head_text, ClassHead& head)
+// Parse the text between the class/struct keyword and the opening brace. `starts_public` is
+// true for a `struct` (the indexer only recognises `class` and `struct`).
+[[nodiscard]] static bool ParseClassHead(std::string_view head_text, bool starts_public,
+                                         ClassHead& head)
 {
+    head.starts_public = starts_public;
+
     const std::string stripped = StripTemplateArguments(head_text);
 
     size_t colon = std::string::npos;
@@ -634,11 +643,13 @@ static void CollectEnumerators(const std::string& text, size_t brace_pos,
     return true;
 }
 
-// Walk a class body and collect its public member declarations.
+// Walk a class body and collect its public member declarations, plus the function
+// declarations from the non-public sections (they decide abstractness, never the surface).
 static void ParseClassBody(const std::string& text, size_t body_begin, size_t body_end,
-                           const std::vector<size_t>& line_starts, WxHeaderClass& header_class)
+                           const std::vector<size_t>& line_starts, bool starts_public,
+                           WxHeaderClass& header_class)
 {
-    bool is_public = false;
+    bool is_public = starts_public;
     int paren_depth = 0;
     std::string statement;
     size_t statement_start = body_begin;
@@ -689,6 +700,18 @@ static void ParseClassBody(const std::string& text, size_t body_begin, size_t bo
                     header_class.members.push_back(member);
                 }
             }
+            else if (!pending.empty())
+            {
+                // An inline member definition in a non-public section. Only the declaration is
+                // kept, and only to decide whether the class is abstract.
+                WxHeaderMember member;
+                member.header = header_class.header;
+                member.line = LineOf(line_starts, statement_start);
+                if (BuildMember(statement, header_class.name, member))
+                {
+                    header_class.non_public.push_back(member);
+                }
+            }
             statement.clear();
             position = block_end + 1;
             continue;
@@ -704,6 +727,16 @@ static void ParseClassBody(const std::string& text, size_t body_begin, size_t bo
                 if (BuildMember(statement, header_class.name, member))
                 {
                     header_class.members.push_back(member);
+                }
+            }
+            else
+            {
+                WxHeaderMember member;
+                member.header = header_class.header;
+                member.line = LineOf(line_starts, statement_start);
+                if (BuildMember(statement, header_class.name, member))
+                {
+                    header_class.non_public.push_back(member);
                 }
             }
             statement.clear();
@@ -1186,7 +1219,10 @@ static void IndexHeaderFile(const fs::path& path, const fs::path& root, WxHeader
         }
 
         ClassHead head;
-        if (!ParseClassHead(std::string_view(text).substr(keyword_end, brace - keyword_end), head))
+        // The keyword itself was consumed into `keyword`, so `text[keyword] == 's'` is the
+        // `struct` case: a struct body starts in the public section.
+        if (!ParseClassHead(std::string_view(text).substr(keyword_end, brace - keyword_end),
+                            text[keyword] == 's', head))
         {
             position = line_end + 1;
             continue;
@@ -1206,7 +1242,8 @@ static void IndexHeaderFile(const fs::path& path, const fs::path& root, WxHeader
             header_class.line = LineOf(line_starts, keyword);
             header_class.bases = head.bases;
             header_class.conditional = IsWxHeaderOffsetConditional(raw_text, keyword);
-            ParseClassBody(text, brace + 1, body_end, line_starts, header_class);
+            ParseClassBody(text, brace + 1, body_end, line_starts, head.starts_public,
+                           header_class);
             for (const std::string& enumerator: header_class.enumerators)
             {
                 if (!index.enumerators.contains(enumerator))

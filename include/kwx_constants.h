@@ -59,6 +59,13 @@ WXFFI_EXPORT(int, expGridActivationIgnore)();
 WXFFI_EXPORT(int, expGridActivationChange)();
 WXFFI_EXPORT(int, expGridActivationShowEditor)();
 
+// wxHelpSearchMode values (wx/helpbase.h:26-30), the `mode` argument of
+// wxHelpController_KeywordSearch. The enum sits behind `#if wxUSE_HELP`, so it is exported
+// from src/kwx_defs.cpp instead of generated; the declarations live here because this is the
+// header the constant table scans for WXFFI_EXPORT entries.
+WXFFI_EXPORT(int, expwxHELP_SEARCH_INDEX)();
+WXFFI_EXPORT(int, expwxHELP_SEARCH_ALL)();
+
 // ---------------------------------------------------------------------------
 // System information
 // ---------------------------------------------------------------------------

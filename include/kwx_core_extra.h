@@ -84,6 +84,14 @@ TString wxPlatformInfo_GetLinuxDistributionInfoParentCodeName(TSelf(wxPlatformIn
 // ---------------------------------------------------------------------------
 
 TClassDef(wxSecretValue) TClass(wxSecretValue) wxSecretValue_Create(TClass(wxString) secret);
+// A secret may be arbitrary binary data, including NUL bytes and bytes that are not valid
+// UTF-8.  The wxString constructor re-encodes its argument as UTF-8, so it cannot reproduce
+// such a payload; CreateFromData takes the bytes as they are.  CopyData is the byte-exact
+// read half: call it with a null buffer to learn the size, then with a TBytesOut buffer of at
+// least that size.  GetSize/GetAsString return the text form and are lossy for raw bytes.
+TClassDef(wxSecretValue) TClass(wxSecretValue)
+    wxSecretValue_CreateFromData(size_t size, TBytesIn data);
+size_t wxSecretValue_CopyData(TSelf(wxSecretValue) pObject, TBytesOut data);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 size_t wxSecretValue_GetSize(TSelf(wxSecretValue) pObject);
 void wxSecretValue_WipeString(TClass(wxString) str);
@@ -91,6 +99,10 @@ TClass(wxSecretValue) wxSecretValue_CreateDefault();
 void wxSecretValue_Delete(TSelf(wxSecretValue) pObject);
 TBool wxSecretValue_IsOk(TSelf(wxSecretValue) pObject);
 TClass(wxString) wxSecretValue_GetAsString(TSelf(wxSecretValue) pObject);
+// Exposes wxSecretValue::operator== (the wxBrush_IsEqual / wxIcon_IsEqual shape), which
+// compares the stored bytes; comparing GetSize plus GetAsString is lossy once a secret holds
+// non-UTF-8 data.
+TBool wxSecretValue_IsEqual(TSelf(wxSecretValue) pObject, TClass(wxSecretValue) other);
 
 // wxSecretStore_DeleteSecret deletes a stored secret; wxSecretStore_Delete
 // destroys the store itself.

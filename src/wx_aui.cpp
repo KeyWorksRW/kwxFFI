@@ -2828,9 +2828,18 @@ extern "C"
     // wxBookCtrlBase
 
     EXPORT int wxBookCtrlBase_CreateFromDefault(wxAuiNotebook* self, wxWindow* parent, int winid,
-                                                int x, int y, int width, int height, long style)
+                                                int x, int y, int width, int height, long style,
+                                                wxString* name)
     {
-        return self->Create(parent, winid, wxPoint(x, y), wxSize(width, height), style);
+        const bool created =
+            self->Create(parent, winid, wxPoint(x, y), wxSize(width, height), style);
+        // wxAuiNotebook::Create() has no name parameter, so the declared name is applied
+        // after creation instead of being dropped.
+        if (created && name)
+        {
+            self->SetName(*name);
+        }
+        return created;
     }
 
     EXPORT void wxBookCtrlBase_SetPageSize(wxBookCtrlBase* self, int width, int height)

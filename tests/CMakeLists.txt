@@ -111,6 +111,15 @@ add_test(NAME guard_parity
 )
 set_tests_properties(guard_parity PROPERTIES LABELS cheap)
 
+# The generator emits the declared parameter list; extern "C" dispatches by
+# position into the definition. A disagreement is not a link error -- it faults
+# inside wxWidgets -- so nothing else catches it.
+add_test(NAME signature_parity
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/signature_parity.py"
+        --root "${KWXFFI_ROOT}"
+)
+set_tests_properties(signature_parity PROPERTIES LABELS cheap)
+
 # Every sibling repository's kwxgen.config.json must declare app_out_path, which is
 # where bare `kwxgen generate-app` writes its app module. The checker exits 77
 # (CTest SKIP) when no sibling checkout is present.

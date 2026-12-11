@@ -21,9 +21,9 @@ extern "C"
     // Button management - Add methods
     EXPORT wxRibbonButtonBarButtonBase*
         wxRibbonButtonBar_AddButton(wxRibbonButtonBar* self, int button_id, wxString* label,
-                                    wxBitmap* bitmap, wxBitmap* bitmap_small,
-                                    wxBitmap* bitmap_disabled, wxBitmap* bitmap_small_disabled,
-                                    wxString* help_string, int kind)
+                                    wxBitmap* bitmap, wxString* help_string, int kind,
+                                    wxBitmap* bitmap_small, wxBitmap* bitmap_disabled,
+                                    wxBitmap* bitmap_small_disabled)
     {
         wxBitmap bmpSmall = bitmap_small ? *bitmap_small : wxNullBitmap;
         wxBitmap bmpDisabled = bitmap_disabled ? *bitmap_disabled : wxNullBitmap;
@@ -56,9 +56,9 @@ extern "C"
     // Button management - Insert methods
     EXPORT wxRibbonButtonBarButtonBase*
         wxRibbonButtonBar_InsertButton(wxRibbonButtonBar* self, size_t pos, int button_id,
-                                       wxString* label, wxBitmap* bitmap, wxBitmap* bitmap_small,
-                                       wxBitmap* bitmap_disabled, wxBitmap* bitmap_small_disabled,
-                                       wxString* help_string, int kind)
+                                       wxString* label, wxBitmap* bitmap, wxString* help_string,
+                                       int kind, wxBitmap* bitmap_small, wxBitmap* bitmap_disabled,
+                                       wxBitmap* bitmap_small_disabled)
     {
         wxBitmap bmpSmall = bitmap_small ? *bitmap_small : wxNullBitmap;
         wxBitmap bmpDisabled = bitmap_disabled ? *bitmap_disabled : wxNullBitmap;

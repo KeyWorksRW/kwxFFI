@@ -5194,6 +5194,16 @@ extern "C"
                                       static_cast<wxHeaderSortIconType>(sort_arrow), params);
     }
 
+    EXPORT int wxRendererNative_DrawHeaderButtonContents(wxRendererNative* self, wxWindow* win,
+                                                         wxDC* dc, int left, int top, int width,
+                                                         int height, int flags, int sort_arrow,
+                                                         wxHeaderButtonParams* params)
+    {
+        return self->DrawHeaderButtonContents(win, *dc, wxRect(left, top, width, height), flags,
+                                              static_cast<wxHeaderSortIconType>(sort_arrow),
+                                              params);
+    }
+
     EXPORT int wxRendererNative_GetHeaderButtonHeight(wxRendererNative* self, wxWindow* win)
     {
         return self->GetHeaderButtonHeight(win);

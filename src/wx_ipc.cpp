@@ -10,9 +10,14 @@ extern "C"
         return new kwxConnection();
     }
 
-    EXPORT void* kwxConnection_Create(char* buffer, int size)
+    // The declared contract carries a callback object, so it must be installed here. The
+    // previous two-argument form let the caller's object arrive as the buffer and the
+    // buffer as the size.
+    EXPORT void* kwxConnection_Create(void* pObject, void* buffer, int size)
     {
-        return new kwxConnection(buffer, size);
+        kwxConnection* connection = new kwxConnection(static_cast<char*>(buffer), size);
+        connection->SetCallbackObject(pObject);
+        return connection;
     }
 
     EXPORT void kwxConnection_Delete(void* self)

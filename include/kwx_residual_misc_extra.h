@@ -166,6 +166,46 @@ TClass(wxDelegateRendererNative) wxDelegateRendererNative_Create();
 // Owned: the C++ call returns wxRendererVersion by value.
 TClassOwned(wxRendererVersion) wxRendererNative_GetVersion(TSelf(wxRendererNative) pObject);
 
+// wxRendererVersion is a `{version, age}` pair (wx/renderer.h:143-171) whose two fields are
+// `const int` data members with no accessors. A port reads them to log or compare an installed
+// renderer against the compile-time Current_Version / Current_Age, which surface-gen exports as
+// expwxRendererVersion_Current_Version / _Current_Age on wxRendererVersion_Create / _Delete.
+int wxRendererVersion_GetVersion(TSelf(wxRendererVersion) pObject);
+int wxRendererVersion_GetAge(TSelf(wxRendererVersion) pObject);
+
+// ---------------------------------------------------------------------------
+// wxHeaderButtonParams (wx/renderer.h)
+// ---------------------------------------------------------------------------
+
+// A plain data bag -- `wx/renderer.h:119-132` is seven public fields and a default constructor.
+// `surface-gen` emits the constructor and the destructor; the fields cross through these
+// accessors, the "standalone value class with field accessors" shape in docs/non_goals.md
+// §"C++-only value types with no ABI" (the same shape wxPrintPageRange uses). A port builds one
+// object, fills the fields it needs, passes the handle to wxRendererNative_DrawHeaderButton, and
+// releases it with wxHeaderButtonParams_Delete.
+
+// Borrowed in, owned copy out (`TClassOwned`), matching wxAnyButtonBase_GetBitmapLabel.
+void wxHeaderButtonParams_SetLabelText(TSelf(wxHeaderButtonParams) pObject, TClass(wxString) text);
+TClass(wxString) wxHeaderButtonParams_GetLabelText(TSelf(wxHeaderButtonParams) pObject);
+void wxHeaderButtonParams_SetLabelBitmap(TSelf(wxHeaderButtonParams) pObject,
+                                         TClass(wxBitmap) bitmap);
+TClassOwned(wxBitmap) wxHeaderButtonParams_GetLabelBitmap(TSelf(wxHeaderButtonParams) pObject);
+// wxALIGN_LEFT / wxALIGN_CENTRE / wxALIGN_RIGHT control where the label sits in the button.
+void wxHeaderButtonParams_SetLabelAlignment(TSelf(wxHeaderButtonParams) pObject, int alignment);
+int wxHeaderButtonParams_GetLabelAlignment(TSelf(wxHeaderButtonParams) pObject);
+void wxHeaderButtonParams_SetLabelFont(TSelf(wxHeaderButtonParams) pObject, TClass(wxFont) font);
+TClassOwned(wxFont) wxHeaderButtonParams_GetLabelFont(TSelf(wxHeaderButtonParams) pObject);
+void wxHeaderButtonParams_SetLabelColour(TSelf(wxHeaderButtonParams) pObject,
+                                         TClass(wxColour) colour);
+TClassOwned(wxColour) wxHeaderButtonParams_GetLabelColour(TSelf(wxHeaderButtonParams) pObject);
+// The sort-arrow and pressed/selected fill colours; left unset, the renderer's defaults apply.
+void wxHeaderButtonParams_SetArrowColour(TSelf(wxHeaderButtonParams) pObject,
+                                         TClass(wxColour) colour);
+TClassOwned(wxColour) wxHeaderButtonParams_GetArrowColour(TSelf(wxHeaderButtonParams) pObject);
+void wxHeaderButtonParams_SetSelectionColour(TSelf(wxHeaderButtonParams) pObject,
+                                             TClass(wxColour) colour);
+TClassOwned(wxColour) wxHeaderButtonParams_GetSelectionColour(TSelf(wxHeaderButtonParams) pObject);
+
 // ---------------------------------------------------------------------------
 // wxDialUpEvent (wx/dialup.h)
 // ---------------------------------------------------------------------------

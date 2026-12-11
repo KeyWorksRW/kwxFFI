@@ -322,9 +322,70 @@ namespace
         return text;
     }
 
+    // The surface expands these aggregates into scalar pairs (`const wxPoint&` becomes
+    // `TPoint(x, y)`, two ints) instead of handing the object across. `CTypeClass` has no token
+    // for a multi-scalar expansion, so they are deliberately not treated as object handles here:
+    // claiming `objptr` would report a shape the emitted wrapper does not have. They stay
+    // non-portable until the inventory learns the expansion.
+    constexpr std::string_view EXPANDED_AGGREGATES[] = { "wxPoint", "wxRealPoint", "wxSize",
+                                                         "wxRect" };
+
+    // True when a parameter is a class type the C ABI receives as a borrowed `TClass(...)`
+    // handle — a `void*` — whether the header spells it `T`, `const T&` or `T*`. The surface
+    // generator makes exactly that choice for every class it knows (surface_gen.cpp, MapParameter:
+    // "Anything the model or the known-type table calls a class is a borrowed pointer"), so
+    // `const wxKeyEvent&` and `wxWindow*` parameters are expressible and must not be classified by
+    // a `T*` test that only recognises the int/char/double pointees. Classifying references as
+    // nothing left every class-reference parameter `excluded`/`non-portable` even where an export
+    // demonstrably wraps it (`wxAcceleratorTable_GetEntry` takes the `wxKeyEvent` it was reported
+    // to reject).
+    //
+    // The pointer form is gated behind the same second pass, because a wider rule lets a
+    // declaration that was never expressible compete for an export that already had an owner.
+    [[nodiscard]] bool IsClassHandleParameter(std::string_view type, const WxHeaderIndex& index,
+                                              bool widen_class_params)
+    {
+        if (!widen_class_params)
+        {
+            return false;
+        }
+        std::string_view base = type;
+        while (true)
+        {
+            if (base.starts_with("const "))
+            {
+                base.remove_prefix(6);
+            }
+            else if (base.starts_with("volatile "))
+            {
+                base.remove_prefix(9);
+            }
+            else
+            {
+                break;
+            }
+            base = TrimView(base);
+        }
+        while (!base.empty() && (base.back() == '*' || base.back() == '&'))
+        {
+            base.remove_suffix(1);
+            base = TrimView(base);
+        }
+        if (base.starts_with("struct ") || base.starts_with("class "))
+        {
+            base = TrimView(base.substr(7));
+        }
+        if (base.empty() || !base.starts_with("wx") || ContainsAny(base, EXPANDED_AGGREGATES))
+        {
+            return false;
+        }
+        return FindWxHeaderClass(index, std::string(base)) != nullptr;
+    }
+
     // Reduce one parameter to the C class it can be passed as. An empty result means "not
     // expressible in C"; a "void" parameter list is handled before this is called.
-    [[nodiscard]] std::string_view CTypeClass(std::string_view type)
+    [[nodiscard]] std::string_view CTypeClass(std::string_view type, const WxHeaderIndex& index,
+                                              bool widen_class_params = true)
     {
         if (type.empty() || type == "void")
         {
@@ -372,6 +433,10 @@ namespace
             {
                 return "boolptr";
             }
+            if (IsClassHandleParameter(type, index, widen_class_params))
+            {
+                return "objptr";
+            }
             return {};
         }
         if (type.contains("size_t"))
@@ -407,13 +472,18 @@ namespace
         {
             return "int";
         }
+        if (IsClassHandleParameter(type, index, widen_class_params))
+        {
+            return "objptr";
+        }
         return {};
     }
 
     // Return the C shape of the declaration's parameter list, or false when a parameter has no C
     // spelling. The return type is not part of the shape: the wrapper always copies the result out
     // (a wxString or a scoped buffer becomes a dup'ed TString).
-    [[nodiscard]] bool CSurfaceShape(std::string_view signature, std::string& shape)
+    [[nodiscard]] bool CSurfaceShape(std::string_view signature, std::string& shape,
+                                     const WxHeaderIndex& index, bool widen_class_params = true)
     {
         if (ContainsAny(signature, CXX_ONLY_TOKENS))
         {
@@ -495,7 +565,8 @@ namespace
             {
                 part.remove_suffix(1);
             }
-            const std::string_view type_class = CTypeClass(TrimView(part));
+            const std::string_view type_class =
+                CTypeClass(TrimView(part), index, widen_class_params);
             if (type_class.empty())
             {
                 return false;
@@ -536,20 +607,24 @@ namespace
         std::string export_name;
     };
 
-    // One pairing state per member name: the C shape already assigned to an export, and how many
-    // exports have been consumed. Repeated declarations of the same C shape reuse the export.
+    // One pairing state per member name: the C shape already assigned to an export, and which
+    // exports have been consumed. Repeated declarations of the same C shape reuse the export; a
+    // new shape takes the next unconsumed export, in the order `include/` declares them.
     struct MemberState
     {
         std::map<std::string, std::string> shape_to_export;
-        size_t next_export = 0;
+        std::set<std::string> consumed;
     };
 
+    // Pair one declaration with an export of the same member name, unless its parameter list has
+    // no C spelling. Exports are tried in the order `include/` declares them.
     [[nodiscard]] Pairing PairDeclaration(const WxHeaderMember& member,
                                           const std::vector<std::string>& exports,
-                                          MemberState& state)
+                                          MemberState& state, const WxHeaderIndex& index,
+                                          bool widen_class_params)
     {
         std::string shape;
-        if (!CSurfaceShape(member.signature, shape))
+        if (!CSurfaceShape(member.signature, shape, index, widen_class_params))
         {
             return Pairing { .result = PairResult::not_expressible };
         }
@@ -559,13 +634,15 @@ namespace
         {
             return Pairing { .result = PairResult::wrapped, .export_name = known->second };
         }
-        if (state.next_export >= exports.size())
+        for (const std::string& export_name: exports)
         {
-            return Pairing { .result = PairResult::exhausted };
+            if (state.consumed.insert(export_name).second)
+            {
+                state.shape_to_export.emplace(std::move(shape), export_name);
+                return Pairing { .result = PairResult::wrapped, .export_name = export_name };
+            }
         }
-        const std::string& export_name = exports[state.next_export++];
-        state.shape_to_export.emplace(std::move(shape), export_name);
-        return Pairing { .result = PairResult::wrapped, .export_name = export_name };
+        return Pairing { .result = PairResult::exhausted };
     }
 
     struct InventoryRow
@@ -761,89 +838,127 @@ int RunMemberInventory(const MemberInventoryOptions& options)
         MemberState constructor_state;
         std::map<std::string, MemberState> member_states;
 
-        for (const WxOwnedMember& owned: members)
+        // Two passes over the same declarations. Pass 1 pairs with the pre-widening shape rule (a
+        // class parameter is not a handle), so every declaration that was expressible before the
+        // class-handle rule landed claims its export first. Pass 2 re-runs only the declarations
+        // pass 1 found not-expressible, with the widened rule, and can therefore only consume
+        // exports nobody else wanted. Without the split a newly-expressible overload steals the
+        // export of a declaration that already paired — `wxWindow::FromPhys(int, const
+        // wxWindowBase*)` reduces to `(int,objptr)` and took `wxWindow_FromPhys` away from the
+        // instance `FromPhys(int)`.
+        struct PendingRow
         {
-            const WxHeaderMember& member = *owned.member;
+            const WxHeaderMember* member = nullptr;
+            Pairing pairing;
+        };
+        std::vector<PendingRow> pending_rows(members.size());
+        for (size_t position = 0; position < members.size(); ++position)
+        {
+            pending_rows[position].member = members[position].member;
+            if (IsFunctionMember(pending_rows[position].member->kind))
+            {
+                ++stat.declared;
+            }
+        }
+
+        for (const int pass: { 0, 1 })
+        {
+            const bool widen_class_params = (pass == 1);
+            for (PendingRow& entry: pending_rows)
+            {
+                if (pass == 1 && entry.pairing.result != PairResult::not_expressible)
+                {
+                    continue;
+                }
+                const WxHeaderMember& member = *entry.member;
+                const bool is_function = IsFunctionMember(member.kind);
+
+                // Precedence: a real export always wins. Pairing is evaluated first, against a
+                // trial copy of the pairing state, so a declaration that ends up excluded consumes
+                // no export and does not shift the pairing of a later declaration of the same name;
+                // the trial state is committed only when the declaration actually pairs with an
+                // export. The exclusion ledger therefore only classifies declarations that no
+                // export pairs with — a ledger row must never mask a wrapped member, or
+                // `--require-covered` would hide a real export and §3 would carry a row for a
+                // symbol that is in fact wrapped. The row may be recorded on a base class or mixin
+                // (docs/decisions.md, "Member-inventory exclusion status is chain-scoped"), because
+                // `CollectPublicMembers` collects the declarations this class inherits;
+                // `ledger_source` names that class for diagnostics only and is deliberately not a
+                // column of the TSV.
+                Pairing pairing;
+                if (member.kind == "dtor" ||
+                    (member.kind == "ctor" && IsDestructorDeclaration(member)))
+                {
+                    const std::map<std::string, std::vector<std::string>>::const_iterator found =
+                        model_surface.methods.find("Delete");
+                    if (found != model_surface.methods.end() && !found->second.empty())
+                    {
+                        pairing.result = PairResult::wrapped;
+                        pairing.export_name = found->second.front();
+                    }
+                }
+                else if (member.kind == "ctor")
+                {
+                    MemberState trial = constructor_state;
+                    pairing = PairDeclaration(member, model_surface.constructors, trial,
+                                              header_index, widen_class_params);
+                    if (pairing.result == PairResult::wrapped)
+                    {
+                        constructor_state = std::move(trial);
+                    }
+                }
+                else if (member.kind == "static-method" && member.name == "Create")
+                {
+                    // A wx static factory named `Create` (wxConfigBase::Create) is exported as the
+                    // class's `X_Create` factory, and the model classifies every Create-named
+                    // export as a constructor. Pair the declaration with that export so the row
+                    // reports what the surface actually wraps instead of reading as a gap.
+                    const std::string export_name = class_name + "_Create";
+                    if (std::ranges::find(model_surface.constructors, export_name) !=
+                        model_surface.constructors.end())
+                    {
+                        pairing.result = PairResult::wrapped;
+                        pairing.export_name = export_name;
+                    }
+                }
+                else if (is_function)
+                {
+                    static const std::vector<std::string> NO_EXPORTS;
+                    const std::map<std::string, std::vector<std::string>>::const_iterator found =
+                        attributed_exports.find(member.name);
+                    MemberState trial = member_states[member.name];
+                    pairing = PairDeclaration(
+                        member, found == attributed_exports.end() ? NO_EXPORTS : found->second,
+                        trial, header_index, widen_class_params);
+                    if (pairing.result == PairResult::wrapped)
+                    {
+                        member_states[member.name] = std::move(trial);
+                    }
+                }
+
+                entry.pairing = pairing;
+            }
+        }
+
+        for (const PendingRow& entry: pending_rows)
+        {
+            const WxHeaderMember& member = *entry.member;
+            const bool is_function = IsFunctionMember(member.kind);
             InventoryRow row;
             row.class_name = class_name;
             row.member = member.name;
             row.kind = member.kind;
             row.declared = member.signature;
 
-            const bool is_function = IsFunctionMember(member.kind);
-            if (is_function)
-            {
-                ++stat.declared;
-            }
-
-            // Precedence: a real export always wins. Pairing is evaluated first, against a trial
-            // copy of the pairing state, so a declaration that ends up excluded consumes no export
-            // and does not shift the pairing of a later declaration of the same name; the trial
-            // state is committed only when the declaration actually pairs with an export. The
-            // exclusion ledger therefore only classifies declarations that no export pairs with —
-            // a ledger row must never mask a wrapped member, or `--require-covered` would hide a
-            // real export and §3 would carry a row for a symbol that is in fact wrapped. The row
-            // may be recorded on a base class or mixin (docs/decisions.md, "Member-inventory
-            // exclusion status is chain-scoped"), because `CollectPublicMembers` collects the
-            // declarations this class inherits; `ledger_source` names that class for diagnostics
-            // only and is deliberately not a column of the TSV.
-            Pairing pairing;
-            if (member.kind == "dtor" || (member.kind == "ctor" && IsDestructorDeclaration(member)))
-            {
-                const std::map<std::string, std::vector<std::string>>::const_iterator found =
-                    model_surface.methods.find("Delete");
-                if (found != model_surface.methods.end() && !found->second.empty())
-                {
-                    pairing.result = PairResult::wrapped;
-                    pairing.export_name = found->second.front();
-                }
-            }
-            else if (member.kind == "ctor")
-            {
-                MemberState trial = constructor_state;
-                pairing = PairDeclaration(member, model_surface.constructors, trial);
-                if (pairing.result == PairResult::wrapped)
-                {
-                    constructor_state = std::move(trial);
-                }
-            }
-            else if (member.kind == "static-method" && member.name == "Create")
-            {
-                // A wx static factory named `Create` (wxConfigBase::Create) is exported as the
-                // class's `X_Create` factory, and the model classifies every Create-named export
-                // as a constructor.  Pair the declaration with that export so the row reports
-                // what the surface actually wraps instead of reading as a gap.
-                const std::string export_name = class_name + "_Create";
-                if (std::ranges::find(model_surface.constructors, export_name) !=
-                    model_surface.constructors.end())
-                {
-                    pairing.result = PairResult::wrapped;
-                    pairing.export_name = export_name;
-                }
-            }
-            else if (is_function)
-            {
-                static const std::vector<std::string> NO_EXPORTS;
-                const std::map<std::string, std::vector<std::string>>::const_iterator found =
-                    attributed_exports.find(member.name);
-                MemberState trial = member_states[member.name];
-                pairing = PairDeclaration(
-                    member, found == attributed_exports.end() ? NO_EXPORTS : found->second, trial);
-                if (pairing.result == PairResult::wrapped)
-                {
-                    member_states[member.name] = std::move(trial);
-                }
-            }
-
             // Side-effect free, and cheap: consult it only once pairing has had its say.
             std::string ledger_source;
             const std::string ledger_reason =
                 exclusions.LookupInChain(parsed_ffi, class_name, member.name, ledger_source);
 
-            if (pairing.result == PairResult::wrapped)
+            if (entry.pairing.result == PairResult::wrapped)
             {
                 row.status = std::string(STATUS_WRAPPED);
-                row.wrapped_name = pairing.export_name;
+                row.wrapped_name = entry.pairing.export_name;
                 if (is_function)
                 {
                     ++stat.wrapped;
@@ -854,7 +969,7 @@ int RunMemberInventory(const MemberInventoryOptions& options)
                 row.status = std::string(STATUS_EXCLUDED);
                 row.reason = ledger_reason;
             }
-            else if (pairing.result == PairResult::not_expressible && is_function)
+            else if (entry.pairing.result == PairResult::not_expressible && is_function)
             {
                 // The declaration uses a type with no C spelling (docs/expressiveness.md §2).
                 row.status = std::string(STATUS_EXCLUDED);

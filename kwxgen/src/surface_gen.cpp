@@ -2291,31 +2291,164 @@ namespace
         return ordinal == 0 ? 1 : ordinal;
     }
 
-    // True when the class or any base the index can resolve declares a pure virtual member.
-    // A template base (`wxScrolled<wxPanel>`) does not resolve and is treated as concrete.
-    [[nodiscard]] bool IsAbstractClass(const WxHeaderIndex& index,
-                                       const WxHeaderClass& header_class, int depth = 0)
+    // One pure-virtual contract a class has to implement. `param_types` is the normalized
+    // parameter-type list, so an overload is matched by shape and not only by name.
+    struct PureVirtualContract
     {
-        if (depth > 16)
+        std::string name;
+        std::vector<std::string> param_types;
+    };
+
+    [[nodiscard]] std::string NormalizeTypeText(std::string_view text)
+    {
+        std::string normalized;
+        for (const char character: text)
         {
-            return false;
-        }
-        for (const WxHeaderMember& member: header_class.members)
-        {
-            if (!IsFunctionKind(member.kind) || IsDestructorDeclaration(member))
+            if (std::isspace(static_cast<unsigned char>(character)) == 0)
             {
-                continue;
+                normalized.push_back(character);
             }
-            CppFunction parsed_member;
-            if (ParseMemberSignature(member, parsed_member) && parsed_member.is_pure)
+        }
+        return normalized;
+    }
+
+    // Every pure virtual the class or a resolvable base declares, whether the declaration is in
+    // a public section or not: an abstract class can hide the contract it imposes. A template
+    // base (`wxScrolled<wxPanel>`) does not resolve through the index, so its contracts are
+    // invisible and the class is treated as concrete -- the documented long-standing case.
+    void CollectPureVirtualContracts(const WxHeaderIndex& index, const WxHeaderClass& header_class,
+                                     std::vector<PureVirtualContract>& contracts,
+                                     std::set<std::string>& visited, int depth)
+    {
+        if (depth > 16 || !visited.insert(header_class.name).second)
+        {
+            return;
+        }
+        for (const std::vector<WxHeaderMember>* const member_list:
+             { &header_class.members, &header_class.non_public })
+        {
+            for (const WxHeaderMember& member: *member_list)
             {
-                return true;
+                if (!IsFunctionKind(member.kind) || IsDestructorDeclaration(member))
+                {
+                    continue;
+                }
+                CppFunction parsed_member;
+                if (!ParseMemberSignature(member, parsed_member) || !parsed_member.is_pure)
+                {
+                    continue;
+                }
+                PureVirtualContract contract { .name = member.name };
+                for (const CppParam& param: parsed_member.params)
+                {
+                    contract.param_types.push_back(NormalizeTypeText(param.type));
+                }
+                contracts.push_back(std::move(contract));
             }
         }
         for (const std::string& base: header_class.bases)
         {
             const WxHeaderClass* const base_class = FindWxHeaderClass(index, base);
-            if (base_class != nullptr && IsAbstractClass(index, *base_class, depth + 1))
+            if (base_class != nullptr)
+            {
+                CollectPureVirtualContracts(index, *base_class, contracts, visited, depth + 1);
+            }
+        }
+    }
+
+    enum class OverrideState
+    {
+        unknown,      // no declaration of that shape is reachable (a template base hides it)
+        implemented,  // the most-derived declaration of that shape is not pure
+        still_pure    // the most-derived declaration of that shape is still `= 0`
+    };
+
+    // The most-derived declaration of `contract` at or below `header_class`. Walking from the
+    // derived end is what makes an override visible: a base's pure declaration must not be read
+    // when the class in between re-declares the same function without `= 0`.
+    [[nodiscard]] OverrideState FindOverrideState(const WxHeaderIndex& index,
+                                                  const WxHeaderClass& header_class,
+                                                  const PureVirtualContract& contract, int depth)
+    {
+        if (depth > 16)
+        {
+            return OverrideState::unknown;
+        }
+        for (const std::vector<WxHeaderMember>* const member_list:
+             { &header_class.members, &header_class.non_public })
+        {
+            for (const WxHeaderMember& member: *member_list)
+            {
+                if (!IsFunctionKind(member.kind) || IsDestructorDeclaration(member))
+                {
+                    continue;
+                }
+                if (member.name != contract.name)
+                {
+                    continue;
+                }
+                CppFunction parsed_member;
+                if (!ParseMemberSignature(member, parsed_member))
+                {
+                    continue;
+                }
+                if (parsed_member.params.size() != contract.param_types.size())
+                {
+                    continue;
+                }
+                bool types_match = true;
+                for (size_t index_value = 0; index_value < contract.param_types.size();
+                     ++index_value)
+                {
+                    const std::string type =
+                        NormalizeTypeText(parsed_member.params[index_value].type);
+                    if (type.empty())
+                    {
+                        continue;
+                    }
+                    if (type != contract.param_types[index_value])
+                    {
+                        types_match = false;
+                        break;
+                    }
+                }
+                if (!types_match)
+                {
+                    continue;
+                }
+                return parsed_member.is_pure ? OverrideState::still_pure :
+                                               OverrideState::implemented;
+            }
+        }
+        for (const std::string& base: header_class.bases)
+        {
+            const WxHeaderClass* const base_class = FindWxHeaderClass(index, base);
+            if (base_class == nullptr)
+            {
+                continue;
+            }
+            const OverrideState state = FindOverrideState(index, *base_class, contract, depth + 1);
+            if (state != OverrideState::unknown)
+            {
+                return state;
+            }
+        }
+        return OverrideState::unknown;
+    }
+
+    // True when the class must not be instantiated: a pure virtual it declares, or one a base
+    // declares for it, has no implementation at or below it. Reading the base chain without
+    // checking for an override in between mis-reports every fully-overriding class as abstract
+    // (that is why wxCHMHelpController and wxBestHelpController had no constructor export).
+    [[nodiscard]] bool IsAbstractClass(const WxHeaderIndex& index,
+                                       const WxHeaderClass& header_class)
+    {
+        std::vector<PureVirtualContract> contracts;
+        std::set<std::string> visited;
+        CollectPureVirtualContracts(index, header_class, contracts, visited, 0);
+        for (const PureVirtualContract& contract: contracts)
+        {
+            if (FindOverrideState(index, header_class, contract, 0) != OverrideState::implemented)
             {
                 return true;
             }
@@ -2326,6 +2459,7 @@ namespace
     void BuildClassEmission(const std::string& class_name, const WxHeaderClass& header_class,
                             const WxHeaderIndex& index, const std::set<std::string>& model_classes,
                             const std::map<std::string, std::string>& model_parents,
+                            const std::set<std::string>& model_exports,
                             const AnnotationTable& annotations, ClassEmission& emission)
     {
         std::string parent;
@@ -2356,6 +2490,8 @@ namespace
 
         std::vector<EmittedFunction> functions;
         bool has_constructor_export = false;
+        bool emitted_constructor_export = false;
+        bool declared_destructor = false;
         for (const WxHeaderMember& member: header_class.members)
         {
             if (member.kind != "ctor" || IsDestructorDeclaration(member) || is_abstract)
@@ -2410,9 +2546,10 @@ namespace
 
             if (is_dtor)
             {
+                declared_destructor = true;
                 // A destructor export belongs to the hierarchy root; a derived class inherits
                 // it (plan §6.3).
-                if (parent.empty())
+                if (parent.empty() && !model_exports.contains(std::format("{}_Delete", class_name)))
                 {
                     const std::string export_name = std::format("{}_Delete", class_name);
                     EmittedFunction function;
@@ -2509,6 +2646,17 @@ namespace
                 export_name = std::format("{}_{}{}", class_name, member.name, suffix);
             }
 
+            const bool build_skipped = model_exports.contains(export_name);
+            if (build_skipped)
+            {
+                // A hand-written wrapper already publishes this symbol; emitting it again
+                // would fail the link with a duplicate definition.
+                emission.outcomes.push_back(MemberOutcome { .member = member.name,
+                                                            .kind = member.kind,
+                                                            .status = "skipped",
+                                                            .detail = "hand-written export" });
+                continue;
+            }
             const FunctionBuild build =
                 BuildFunction(class_name, member, member.kind == "ctor" && !is_dtor, export_name,
                               annotation, index, model_classes);
@@ -2526,6 +2674,10 @@ namespace
             }
 
             functions.push_back(build.function);
+            if (member.kind == "ctor" && !is_dtor)
+            {
+                emitted_constructor_export = true;
+            }
             ++emission.scan.emitted;
             if (annotation == nullptr)
             {
@@ -2550,7 +2702,8 @@ namespace
             }
         }
 
-        if (emit_default_ctor && has_constructor_export && !has_default_ctor_export)
+        if (emit_default_ctor && has_constructor_export && !has_default_ctor_export &&
+            !model_exports.contains(std::format("{}_CreateDefault", class_name)))
         {
             const std::string export_name = std::format("{}_CreateDefault", class_name);
             EmittedFunction function;
@@ -2560,6 +2713,29 @@ namespace
             function.definition =
                 std::format("    EXPORT {}* {}()\n    {{\n        return new {}();\n    }}",
                             class_name, export_name, class_name);
+            functions.push_back(std::move(function));
+            emitted_constructor_export = true;
+        }
+
+        // A caller that can allocate must be able to free. For a class with no base the
+        // hierarchy-root rule above never fires -- it keys off a declared destructor, and these
+        // classes declare none -- so the export is emitted here with a plain `delete`, exactly
+        // as every modal dialog is disposed of (wxMessageDialog_Delete in
+        // src/wx_messagedialog.cpp). A polymorphic delete is not at risk: no base means nothing
+        // to slice through. A hand-written Delete suppresses this one through model_exports, or
+        // the symbol would be defined twice.
+        if (parent.empty() && emitted_constructor_export && !declared_destructor &&
+            !model_exports.contains(std::format("{}_Delete", class_name)))
+        {
+            const std::string export_name = std::format("{}_Delete", class_name);
+            EmittedFunction function;
+            function.member = "Delete";
+            function.c_name = export_name;
+            function.declaration =
+                std::format("void {}(TSelf({}) pObject);", export_name, class_name);
+            function.definition = std::format(
+                "    EXPORT void {}({}* pObject)\n    {{\n        delete pObject;\n    }}",
+                export_name, class_name);
             functions.push_back(std::move(function));
         }
 
@@ -2918,6 +3094,56 @@ namespace
                 names.insert(text.substr(name_begin, scan - name_begin));
             }
             position = text.find(MARKER, scan);
+        }
+    }
+
+    // Every identifier a header under `root` names immediately before a '('. Comments are not
+    // stripped: a false positive here only means "do not re-emit a symbol that already exists",
+    // and the model supplies the authoritative name list this is intersected with.
+    void CollectDeclaredNames(const fs::path& root, std::set<std::string>& names)
+    {
+        std::error_code walk_error;
+        for (const fs::directory_entry& entry: fs::recursive_directory_iterator(
+                 root, fs::directory_options::skip_permission_denied, walk_error))
+        {
+            if (walk_error)
+            {
+                break;
+            }
+            if (!entry.is_regular_file() || entry.path().extension() != ".h")
+            {
+                continue;
+            }
+            std::string text;
+            if (!ReadFileText(entry.path(), text))
+            {
+                continue;
+            }
+            size_t position = 0;
+            while (position < text.size())
+            {
+                if (!IsIdentifierChar(text[position]) ||
+                    std::isdigit(static_cast<unsigned char>(text[position])) != 0)
+                {
+                    ++position;
+                    continue;
+                }
+                const size_t begin = position;
+                while (position < text.size() && IsIdentifierChar(text[position]))
+                {
+                    ++position;
+                }
+                size_t after = position;
+                while (after < text.size() &&
+                       std::isspace(static_cast<unsigned char>(text[after])) != 0)
+                {
+                    ++after;
+                }
+                if (after < text.size() && text[after] == '(')
+                {
+                    names.insert(text.substr(begin, position - begin));
+                }
+            }
         }
     }
 
@@ -3407,6 +3633,39 @@ int RunSurfaceGen(const SurfaceGenOptions& options)
         return 1;
     }
 
+    // Export names the hand-written headers declare. `surface-gen` never re-emits one: a
+    // hand-written wrapper is authoritative (the same rule the constant exports follow), and a
+    // second body is a duplicate-symbol link failure. This is how a class that gains a
+    // constructor export here stays clear of the hand-written factory that already existed in
+    // include/kwx_*_extra.h. Only identifiers the tree actually declares count, so a class the
+    // model knows from `include/gen` alone does not suppress its own generated export.
+    std::map<std::string, std::set<std::string>> model_exports;
+    {
+        // A name is hand-written when a header declares it and the generated directory does
+        // not. Subtracting the generated names is what makes the decision idempotent: the
+        // generated file is itself parsed by the model on the next run, so without the
+        // subtraction every emitted export would look pre-existing and the second run would
+        // emit nothing at all.
+        std::set<std::string> declared;
+        std::set<std::string> generated_names;
+        CollectDeclaredNames(fs::path(options.headers_dir), declared);
+        CollectDeclaredNames(fs::path(options.headers_dir) / "gen", generated_names);
+        for (const ClassInfo& class_info: model.classes)
+        {
+            for (const FunctionDecl& method: class_info.methods)
+            {
+                const std::string export_name =
+                    method.c_func_name.empty() ?
+                        std::format("{}_{}", class_info.name, method.method_name) :
+                        method.c_func_name;
+                if (declared.contains(export_name) && !generated_names.contains(export_name))
+                {
+                    model_exports[class_info.name].insert(export_name);
+                }
+            }
+        }
+    }
+
     // Every annotation row must name something this run can see. A typo would otherwise
     // silently drop an ownership decision.
     for (const auto& [key, annotation]: annotations)
@@ -3466,8 +3725,15 @@ int RunSurfaceGen(const SurfaceGenOptions& options)
         }
 
         ClassEmission emission;
+        std::set<std::string> class_model_exports;
+        const std::map<std::string, std::set<std::string>>::const_iterator exports_iter =
+            model_exports.find(class_name);
+        if (exports_iter != model_exports.end())
+        {
+            class_model_exports = exports_iter->second;
+        }
         BuildClassEmission(class_name, *header_class, header_index, model_classes, model_parents,
-                           annotations, emission);
+                           class_model_exports, annotations, emission);
 
         // A class whose members were all skipped contributes no body, so its header is not
         // pulled into the generated translation unit: several wx headers (wx/msw/mfc.h,

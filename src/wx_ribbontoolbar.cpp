@@ -20,9 +20,8 @@ extern "C"
 
     // Tool management - Add methods
     EXPORT wxRibbonToolBarToolBase* wxRibbonToolBar_AddTool(wxRibbonToolBar* self, int tool_id,
-                                                            wxBitmap* bitmap,
-                                                            wxBitmap* bitmap_disabled,
-                                                            wxString* help_string, int kind,
+                                                            wxBitmap* bitmap, wxString* help_string,
+                                                            int kind, wxBitmap* bitmap_disabled,
                                                             void* client_data)
     {
         wxBitmap bmpDisabled = bitmap_disabled ? *bitmap_disabled : wxNullBitmap;
@@ -59,8 +58,8 @@ extern "C"
     // Tool management - Insert methods
     EXPORT wxRibbonToolBarToolBase* wxRibbonToolBar_InsertTool(wxRibbonToolBar* self, size_t pos,
                                                                int tool_id, wxBitmap* bitmap,
-                                                               wxBitmap* bitmap_disabled,
                                                                wxString* help_string, int kind,
+                                                               wxBitmap* bitmap_disabled,
                                                                void* client_data)
     {
         wxBitmap bmpDisabled = bitmap_disabled ? *bitmap_disabled : wxNullBitmap;

@@ -8,6 +8,9 @@
 #include <wx/dateevt.h>
 #include <wx/dcgraph.h>
 #include <wx/editlbox.h>
+#if wxUSE_FS_ZIP
+    #include <wx/fs_zip.h>
+#endif
 #include <wx/help.h>
 #include <wx/hyperlink.h>
 #include <wx/mdi.h>
@@ -18,6 +21,25 @@
 #include <wx/taskbar.h>
 #include <wx/tipdlg.h>
 #include <wx/variant.h>
+
+// A help book can be a .zip/x.zip archive on either platform branch, and
+// wxHtmlHelpController::AddBook cannot open one until the handler is registered. This is the
+// same idempotent registration src/wx_helpcontroller.cpp performs for its factory. Guarded
+// because wxZipFSHandler only exists when wxUSE_FS_ZIP is on, and a help controller that has
+// no archive support is still constructible.
+#if wxUSE_FS_ZIP
+static void InitHelpZipFileSystem()
+{
+    static bool is_initialized = false;
+    if (!is_initialized)
+    {
+        is_initialized = true;
+        wxFileSystem::AddHandler(new wxZipFSHandler());
+    }
+}
+#else
+static void InitHelpZipFileSystem() {}
+#endif  // wxUSE_FS_ZIP
 
 extern "C"
 {
@@ -1029,6 +1051,25 @@ extern "C"
     // ---------------------------------------------------------------------------
 
 #if wxUSE_HELP
+    // wxHelpController is a macro over the platform class, so both factories construct the
+    // local one.
+    EXPORT wxHelpController* wxHelpController_Create(wxWindow* parentWindow)
+    {
+        InitHelpZipFileSystem();
+        return new wxHelpController(parentWindow);
+    }
+
+    EXPORT wxHelpController* wxHelpController_CreateDefault()
+    {
+        InitHelpZipFileSystem();
+        return new wxHelpController();
+    }
+
+    EXPORT void wxHelpController_Delete(wxHelpController* self)
+    {
+        delete self;
+    }
+
     EXPORT int wxHelpController_Initialize(wxHelpController* self, wxString* file)
     {
         return self->Initialize(*file);
