@@ -8,8 +8,8 @@
 # callback returns, and `no` when it discards it. A discarded result can be
 # installed through a void thunk without changing behaviour, so a binding does not
 # report such a hook unsupported merely because the typedef says `int`.
-# hooks: 486
-# distinct (shape, result) pairs: 59
+# hooks: 487
+# distinct (shape, result) pairs: 60
 # non-void results discarded by the implementation: 16
 class	setter	typedef	source_file	c_result	c_params	c_result_used
 kwxAddRemoveAdaptor	SetOnAdd	kwxAddRemoveVoidFn	include/kwx_helper_hooks.h	void	void*,void*,void*	yes
@@ -252,6 +252,7 @@ kwxTextDropTarget	SetOnEnterWithData	DragWithDataFunc	include/kwx_wrapper.h	void
 kwxTextDropTarget	SetOnLeave	DragZeroFunc	include/kwx_wrapper.h	void	void*	yes
 kwxTextDropTarget	SetOnLeaveWithData	DragWithDataFunc	include/kwx_wrapper.h	void	void*,void*,void*	yes
 kwxTimer	SetOnNotify	kwxTimerFunc	include/kwx_helper_hooks.h	void	void*	yes
+kwxTreeListItemComparator	SetOnCompare	kwxTreeListItemComparatorFunc	include/kwx_helper_hooks.h	int	void*,void*,unsigned,void*,void*	yes
 kwxVListBox	SetOnOnDrawItem	kwxVListBoxDrawFunc	include/kwx_helper_hooks.h	void	void*,void*,void*,size_t	yes
 kwxVListBox	SetOnOnDrawSeparator	kwxVListBoxDrawFunc	include/kwx_helper_hooks.h	void	void*,void*,void*,size_t	yes
 kwxVListBox	SetOnOnMeasureItem	kwxVListBoxMeasureFunc	include/kwx_helper_hooks.h	int	void*,size_t	yes

@@ -798,6 +798,38 @@ Because the module declaration is unconditional, a Rust crate must run `generate
 
 **Status**: Accepted
 
+## Decision: a free item records its own `file` when the backend binds it outside the `free` group file
+
+**Date**: 2026-12-11
+
+**Context**: A `kwxGo` port reported that `SecretStore_GetDefault`, `SecretValue_Wipe` and `SecretValue_WipeString` resolved as `raw` even though `wx/secretvalue_gen.go:51` and `:85` contain first-class wrappers. The manifest was wrong, and the hole was much wider than three names: all 989 of `go_surface.json`'s `raw` entries are class statics or class-block free functions that `lang_go.cpp:7298-7309` emits with `EmitFreeFunction`, i.e. by construction every one of them has a Go wrapper. `AddRaw` was the *only* record written for them, so `909` functions the runtime actually calls were documented as "no wrapped replacement exists".
+
+The root cause is a structural mismatch, not a missing record. `free` is a single-file group (`SurfaceFreeFunction` had no per-item file), which is true for TypeScript — `GenerateFreeFunctions` writes both true free functions and class statics into `kwx_free_functions_gen.ts` — but false for Go, where a class static is a package-level function inside `<class>_gen.go`. Recording it as a `free` item without a file would have rendered `@functions_gen.go:69`, which is worse provenance than the status quo. A second problem sat in the resolver: `free` items are keyed by their exposed name (`SecretValue_Wipe`), and a class-suffix match cannot reach that key at all — `findClassRecords("secretvaluewipe")` rejects class `secretvalue` because the length delta is 5 > 4 — so the symbol fell through to `findRawSymbols` and got the wrong note.
+
+**Decision**: `SurfaceFreeFunction` gains an optional `file`, emitted only when it differs from the group's `file`, so an older manifest and every backend whose statics do live in the group file stay byte-identical. Go passes the class file name into `EmitFreeFunction` from the `is_free_function || is_class_static` branch; `AddRaw` is kept, matching the TypeScript pattern where the C symbol is still documented on the class. `key_wx_surface`'s `SurfaceItem` gains `file?: string` and `buildIndex` resolves each item with `item.file ?? group.file`, so `@file:line` names the file the declaration is really in.
+
+**Rationale**:
+
+1. **One record must be able to name its own file.** The class layer already carries `SurfaceClass.file`; the item layer was the only group that assumed a single file per group, and that assumption was a TypeScript-shaped generalisation over a Go-specific emission.
+2. **`raw` must mean "only reachable through the FFI layer".** Its whole purpose is to tell a port that a symbol has no wrapper. Recording a wrapped function there makes the manifest actively misleading — the failure the port hit is exactly the one the field exists to prevent.
+3. **Additive, per the schema-1 rule.** The key is written only when it differs, so `go_surface.json` grows 989 `file` fields and the other five manifests are byte-identical.
+
+**Verification measured this session**:
+
+- `go_surface.json` counts `free: 1323` (was 334) and `raw: 989` (unchanged): all 989 class statics are now both a `free` item with its own `file` and a `raw` symbol on the owning class. `SecretValue_Wipe` resolves as `free` at `secretvalue_gen.go:85`, `SecretValue_WipeString` at `:51`, `SecretStore_GetDefault` at `secretstore_gen.go:21` (owned, `Delete`).
+- `tests/checks/surface_manifest.py` gained rule `static-free-functions`, which asserts the three reported names are `free` items in the expected file with a positive line, and notes the deliberate `raw` overlap; it also allow-lists `file` in `ITEM_KEYS`. The whole suite reports `0 findings`, including byte-identical output across two runs, so `file` is stable and deterministic.
+- `npx tsc --noEmit` is clean in `rwKeyCode`.
+
+**Implications**:
+
+- Any backend that binds a class static outside its free-function file must pass that file to `AddFree`; a Go class static added later inherits this automatically because it routes through the same branch.
+- `key_wx_surface` needs the rebuilt extension before the manifest's new field reaches the tool; the manifests themselves are correct on disk immediately.
+- A consumer's `@file:line` for a Go static now points into `<class>_gen.go`; the old double-wrong `@functions_gen.go:<free-item line>` never shipped.
+
+**Status**: Accepted
+
+---
+
 ---
 
 ## Decision: the `cpp` host backend owns the `kwxApp_` application bridge

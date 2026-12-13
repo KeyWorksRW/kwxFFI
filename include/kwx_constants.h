@@ -213,6 +213,20 @@ WXFFI_EXPORT(int, expRIBBON_BAR_SHOW_PANEL_MINIMISE_BUTTONS)();
 WXFFI_EXPORT(int, expRIBBON_BAR_ALWAYS_SHOW_TABS)();
 WXFFI_EXPORT(int, expRIBBON_BAR_SHOW_TOGGLE_BUTTON)();
 WXFFI_EXPORT(int, expRIBBON_BAR_SHOW_HELP_BUTTON)();
+// wxRibbonDisplayMode (wx/ribbon/bar.h:57) -- the argument wxRibbonBar_ShowPanels takes.
+// Declared here because the generated corpus only covers the surface-gen class list.
+WXFFI_EXPORT(int, expRIBBON_BAR_PINNED)();
+WXFFI_EXPORT(int, expRIBBON_BAR_MINIMIZED)();
+WXFFI_EXPORT(int, expRIBBON_BAR_EXPANDED)();
+// Backstage enum classes (wx/ribbon/backstagecontrols.h:32,39; backstage.h:37). `enum class`
+// values carry no generated constant, so a port had to hardcode 0/1/2 and 0/1.
+WXFFI_EXPORT(int, expwxBACKSTAGE_BUTTON_TILE)();
+WXFFI_EXPORT(int, expwxBACKSTAGE_BUTTON_WIDE)();
+WXFFI_EXPORT(int, expwxBACKSTAGE_BUTTON_CARD)();
+WXFFI_EXPORT(int, expwxBACKSTAGE_HEADING_TITLE)();
+WXFFI_EXPORT(int, expwxBACKSTAGE_HEADING_SECTION)();
+WXFFI_EXPORT(int, expwxBACKSTAGE_HIGHLIGHT_FLAT)();
+WXFFI_EXPORT(int, expwxBACKSTAGE_HIGHLIGHT_GLOSSY)();
 WXFFI_EXPORT(int, expRIBBON_PANEL_DEFAULT_STYLE)();
 WXFFI_EXPORT(int, expRIBBON_PANEL_NO_AUTO_MINIMISE)();
 WXFFI_EXPORT(int, expRIBBON_PANEL_EXT_BUTTON)();

@@ -6736,6 +6736,11 @@ TBool wxSplitterWindow_IsSplit(TSelf(wxSplitterWindow) pObject);
 TBool wxSplitterWindow_ReplaceWindow(TSelf(wxSplitterWindow) pObject, TClass(wxWindow) winOld,
                                      TClass(wxWindow) winNew);
 void wxSplitterWindow_SetBorderSize(TSelf(wxSplitterWindow) pObject, int width);
+// wx 3.3 declares SetSashSize() as a deprecated inline no-op (wx/generic/splitter.h:232),
+// the same shape as SetBorderSize() above, but GUI builders still emit the call for the
+// sash-size property. Binding it keeps generated source compatible in every backend; the
+// call has no effect, exactly as it has none in C++.
+void wxSplitterWindow_SetSashSize(TSelf(wxSplitterWindow) pObject, int width);
 void wxSplitterWindow_SetMinimumPaneSize(TSelf(wxSplitterWindow) pObject, int min);
 void wxSplitterWindow_SetSashPosition(TSelf(wxSplitterWindow) pObject, int position, TBool redraw);
 void wxSplitterWindow_SetSplitMode(TSelf(wxSplitterWindow) pObject, int mode);
@@ -7564,6 +7569,16 @@ void wxTreeListItem_Delete(TSelf(wxTreeListItem) pObject);
 TBool wxTreeListItem_IsOk(TSelf(wxTreeListItem) pObject);
 TClass(wxTreeListItem) wxTreeListItem_Clone(TSelf(wxTreeListItem) pObject);
 
+// wxTreeListItems is `wxVector<wxTreeListItem>` (wx/treelist.h:75).  It crosses as an
+// opaque handle the caller creates, fills and deletes, the same shape as
+// wxDataViewItemArray.  Item() copies into a caller-allocated wxTreeListItem handle; the
+// vector never owns the node the item names.
+TClassDef(wxTreeListItems) TClass(wxTreeListItems) wxTreeListItems_Create();
+void wxTreeListItems_Delete(TSelf(wxTreeListItems) pObject);
+int wxTreeListItems_GetCount(TSelf(wxTreeListItems) pObject);
+void wxTreeListItems_Item(TSelf(wxTreeListItems) pObject, int index,
+                          TClassRef(wxTreeListItem) item);
+
 TClassDefExtend(wxTreeListCtrl, wxWindow) TClass(wxTreeListCtrl)
     wxTreeListCtrl_Create(TClass(wxWindow) parent, int id, TRect(x, y, width, height), int style);
 
@@ -7609,6 +7624,13 @@ void wxTreeListCtrl_SetItemText(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeList
                                 unsigned col, TClass(wxString) text);
 void wxTreeListCtrl_SetItemImage(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item,
                                  int closed, int opened);
+// Image list: wxTreeListCtrl inherits wxWithImages, so item image indices refer to a
+// wxImageList attached here.  SetImageList keeps ownership with the caller (delete the
+// list yourself); AssignImageList hands ownership to the control, which deletes it with
+// the control.  A null list clears the images.  Both are the wxWithImages members the
+// control re-exports.
+void wxTreeListCtrl_SetImageList(TSelf(wxTreeListCtrl) pObject, TClass(wxImageList) imageList);
+void wxTreeListCtrl_AssignImageList(TSelf(wxTreeListCtrl) pObject, TClass(wxImageList) imageList);
 
 // Expanding and collapsing
 void wxTreeListCtrl_Expand(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
@@ -7617,6 +7639,10 @@ TBool wxTreeListCtrl_IsExpanded(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeList
 
 // Selection handling
 void wxTreeListCtrl_GetSelection(TSelf(wxTreeListCtrl) pObject, TClassRef(wxTreeListItem) result);
+// Fills `selections` (its previous contents are destroyed) and returns the count.  Valid in
+// both single- and multi-selection modes.
+unsigned wxTreeListCtrl_GetSelections(TSelf(wxTreeListCtrl) pObject,
+                                      TClass(wxTreeListItems) selections);
 void wxTreeListCtrl_Select(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
 void wxTreeListCtrl_Unselect(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
 TBool wxTreeListCtrl_IsSelected(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);

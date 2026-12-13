@@ -757,7 +757,10 @@ non-mechanical decision. Columns are `class`, `member`, `directive`, `value`, `n
 `ownership` (`owned`/`borrowed`), `nullable`, `default-ctor`, `overload-suffix`, `hook`,
 `skip` (plan §3 reason vocabulary), `string-shape` (`TClass`/`TString`), `receiver`
 (`self`/`static`), `base-fallback`. Everything else follows conservative defaults:
-class-valued parameters are borrowed and non-null; a class-type return is borrowed unless
+class-valued parameters are borrowed and non-null **unless the header gives the parameter a
+default construction of its own type** (`const wxBitmapBundle& icon = wxBitmapBundle{}`),
+in which case the body tests the pointer and substitutes that same default, so a binding may
+pass NULL for an argument the C++ caller may omit; a class-type return is borrowed unless
 annotated `owned` (a by-value return must allocate, so it is emitted `TClassOwned` and the
 upgrade is reported); a `wxString*` return is a borrowed `wxString` the binding copies; a
 `char*` return is `TString`, a `::wxStrdup` copy freed with `wxCFree`.

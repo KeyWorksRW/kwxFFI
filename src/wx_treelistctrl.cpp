@@ -35,6 +35,27 @@ extern "C"
         return clone;
     }
 
+    // wxTreeListItems container (wxVector<wxTreeListItem>)
+    EXPORT wxTreeListItems* wxTreeListItems_Create()
+    {
+        return new wxTreeListItems();
+    }
+
+    EXPORT void wxTreeListItems_Delete(wxTreeListItems* self)
+    {
+        delete self;
+    }
+
+    EXPORT int wxTreeListItems_GetCount(wxTreeListItems* self)
+    {
+        return static_cast<int>(self->size());
+    }
+
+    EXPORT void wxTreeListItems_Item(wxTreeListItems* self, int index, wxTreeListItem* item)
+    {
+        *item = (*self)[static_cast<size_t>(index)];
+    }
+
     // wxTreeListCtrl constructor
     EXPORT wxTreeListCtrl* wxTreeListCtrl_Create(wxWindow* parent, int id, int x, int y, int width,
                                                  int height, int style)
@@ -167,6 +188,18 @@ extern "C"
         self->SetItemImage(*item, closed, opened);
     }
 
+    // Inherited from wxWithImages.  SetImageList leaves ownership with the caller;
+    // AssignImageList transfers it to the control.
+    EXPORT void wxTreeListCtrl_SetImageList(wxTreeListCtrl* self, wxImageList* imageList)
+    {
+        self->SetImageList(imageList);
+    }
+
+    EXPORT void wxTreeListCtrl_AssignImageList(wxTreeListCtrl* self, wxImageList* imageList)
+    {
+        self->AssignImageList(imageList);
+    }
+
     // Expanding and collapsing
     EXPORT void wxTreeListCtrl_Expand(wxTreeListCtrl* self, wxTreeListItem* item)
     {
@@ -187,6 +220,11 @@ extern "C"
     EXPORT void wxTreeListCtrl_GetSelection(wxTreeListCtrl* self, wxTreeListItem* result)
     {
         *result = self->GetSelection();
+    }
+
+    EXPORT unsigned wxTreeListCtrl_GetSelections(wxTreeListCtrl* self, wxTreeListItems* selections)
+    {
+        return self->GetSelections(*selections);
     }
 
     EXPORT void wxTreeListCtrl_Select(wxTreeListCtrl* self, wxTreeListItem* item)

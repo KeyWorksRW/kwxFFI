@@ -251,6 +251,19 @@ extern "C"
         return wxEVT_RIBBONTOOLBAR_DROPDOWN_CLICKED;
     }
 
+    // wxRibbonToolBarEvent -- constructible so a port can build and post the click
+    // notification the tool bar raises.
+    EXPORT wxRibbonToolBarEvent* wxRibbonToolBarEvent_Create(int command_type, int win_id,
+                                                             wxRibbonToolBar* bar)
+    {
+        return new wxRibbonToolBarEvent(static_cast<wxEventType>(command_type), win_id, bar);
+    }
+
+    EXPORT void wxRibbonToolBarEvent_Delete(wxRibbonToolBarEvent* pObject)
+    {
+        delete pObject;
+    }
+
     // wxRibbonToolBarEvent
     EXPORT wxRibbonToolBar* wxRibbonToolBarEvent_GetBar(wxRibbonToolBarEvent* self)
     {

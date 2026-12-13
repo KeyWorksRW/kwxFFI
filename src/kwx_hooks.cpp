@@ -3232,6 +3232,32 @@ public:
 };
 
 // ---------------------------------------------------------------------------
+// wxTreeListItemComparator
+// ---------------------------------------------------------------------------
+
+kwxTreeListItemComparator::kwxTreeListItemComparator(void* pObject) : wxTreeListItemComparator()
+{
+    m_object = pObject;
+    m_compare_func = nullptr;
+}
+
+int kwxTreeListItemComparator::Compare(wxTreeListCtrl* treelist, unsigned column,
+                                       wxTreeListItem first, wxTreeListItem second)
+{
+    if (m_compare_func == nullptr)
+    {
+        // No callback: reproduce what wxWidgets does without a comparator -- compare the two
+        // items' text in the sorted column.
+        return treelist->GetItemText(first, column).Cmp(treelist->GetItemText(second, column));
+    }
+
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
+    const int callback_result = m_compare_func(m_object, treelist, column, &first, &second);
+    return m_hook_result.publish ? static_cast<int>(m_hook_result.value) : callback_result;
+}
+
+// ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
 
@@ -8388,5 +8414,29 @@ extern "C"
         const wxString label = title ? *title : wxString();
         return new wxDataViewColumn(label, renderer, modelColumn, width,
                                     static_cast<wxAlignment>(align), flags);
+    }
+
+    // wxTreeListItemComparator -------------------------------------------------
+
+    EXPORT kwxTreeListItemComparator* kwxTreeListItemComparator_Create(void* pObject)
+    {
+        return new kwxTreeListItemComparator(pObject);
+    }
+
+    EXPORT void kwxTreeListItemComparator_Delete(kwxTreeListItemComparator* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxTreeListItemComparator_SetOnCompare(kwxTreeListItemComparator* self,
+                                                       void* pFunction)
+    {
+        self->SetOnCompare(pFunction);
+    }
+
+    EXPORT void kwxTreeListItemComparator_SetCompareResult(kwxTreeListItemComparator* self,
+                                                           int result)
+    {
+        self->SetCompareResult(result);
     }
 }

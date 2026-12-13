@@ -283,6 +283,21 @@ extern "C"
         return wxRIBBON_BUTTONBAR_BUTTON_LARGE;
     }
 
+    // wxRibbonButtonBarEvent -- constructible so a port can build and post the click and
+    // dropdown notifications the button bar raises.
+    EXPORT wxRibbonButtonBarEvent*
+        wxRibbonButtonBarEvent_Create(int command_type, int win_id, wxRibbonButtonBar* bar,
+                                      wxRibbonButtonBarButtonBase* button)
+    {
+        return new wxRibbonButtonBarEvent(static_cast<wxEventType>(command_type), win_id, bar,
+                                          button);
+    }
+
+    EXPORT void wxRibbonButtonBarEvent_Delete(wxRibbonButtonBarEvent* pObject)
+    {
+        delete pObject;
+    }
+
     // wxRibbonButtonBarEvent
     EXPORT wxRibbonButtonBar* wxRibbonButtonBarEvent_GetBar(wxRibbonButtonBarEvent* self)
     {

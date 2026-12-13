@@ -227,6 +227,18 @@ extern "C"
         static_cast<kwxThread*>(self)->SetHookResult(result);
     }
 
+    EXPORT int wxThread_SetName(wxThread* self, wxString* name)
+    {
+        // Only the kwxThread subclass carries the public accessor; a wxThread built elsewhere
+        // has no entry callback and is never handed to this export in practice. Returning 0
+        // keeps a null receiver from crashing, matching the other guarded exports here.
+        if (self == nullptr || name == nullptr)
+        {
+            return 0;
+        }
+        return static_cast<kwxThread*>(self)->SetName(*name) ? 1 : 0;
+    }
+
     // -----------------------------------------------------------------------
     // wxSemaphore
     // -----------------------------------------------------------------------

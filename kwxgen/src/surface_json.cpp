@@ -866,6 +866,13 @@ std::string SurfaceRecorder::BuildJson(std::size_t errors, std::size_t warnings)
             out += ", \"ret\": ";
             AppendJsonString(out, item.ret);
             out += ", \"line\": " + std::to_string(item.line);
+            // A backend that binds a class static as a package-level function writes it into
+            // that class's file, so the group file would give the consumer wrong provenance.
+            if (!item.file.empty() && item.file != m_free_file)
+            {
+                out += ", \"file\": ";
+                AppendJsonString(out, item.file);
+            }
             if (item.owned)
             {
                 out += ", \"owned\": true";

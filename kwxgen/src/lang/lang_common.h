@@ -243,6 +243,10 @@ inline std::string CFuncName(const FunctionDecl& func)
 // backend converts the host's native string to a temporary it owns for the duration of the
 // call.  A trailing `*` (an array/out slot such as `TClass(wxString) *items`) is never
 // converted; string arrays are declared with the TArrayString / TArrayStringOut macros.
+//
+// A `TClassOut(wxString)` parameter is explicitly excluded: the callee writes into the
+// caller's wxString, so converting a host string into a throw-away temporary would discard
+// the result (the wxSecretStore_Load username defect).  Use IsWxStringOutParam for it.
 [[nodiscard]] inline bool IsWxStringInputParam(const Param& param)
 {
     if ((param.macro_name != "TClass" && param.macro_name != "TClassOwned") ||
@@ -250,7 +254,27 @@ inline std::string CFuncName(const FunctionDecl& func)
     {
         return false;
     }
+    if (param.is_class_out)
+    {
+        return false;
+    }
     return param.raw_type.empty() || param.raw_type.back() != '*';
+}
+
+// True for a `TClassOut(tp)` parameter, already normalized to macro_name "TClass" by the
+// parser.  The caller allocates and owns the object and reads it back after the call, so a
+// backend must pass the object handle straight through and never build or free a temporary.
+[[nodiscard]] inline bool IsClassOutParam(const Param& param)
+{
+    return param.is_class_out;
+}
+
+// True for a `TClassOut(wxString)` parameter.  This is the readable frame the callee fills;
+// the wrapper treats it as a wxString handle the caller allocated (so it is read with the
+// borrowed-string helpers and is never freed by generated code).
+[[nodiscard]] inline bool IsWxStringOutParam(const Param& param)
+{
+    return param.is_class_out && param.macro_arg == "wxString";
 }
 
 // A class-valued parameter that legally accepts a null pointer.

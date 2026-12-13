@@ -16,7 +16,10 @@
 #   ownership <owned|borrowed>     the returned object: `owned` only with a source-level
 #                                  proof that the body allocates (new/Clone/dup)
 #   nullable <1|0>                 the class-valued parameters may be null; the body then
-#                                  null-tests them instead of dereferencing
+#                                  null-tests them instead of dereferencing. Only needed for a
+#                                  NULL that means something other than the header's own
+#                                  default -- a parameter declared `= T{}`/`= T()` is already
+#                                  emitted this way, and the substitution is that default.
 #   default-ctor <1|0>             also emit `<Class>_CreateDefault()` (the generator does
 #                                  this by itself when a C++ constructor has all defaults)
 #   overload-suffix <suffix>       suffix for this overload's export (`Method<suffix>`);

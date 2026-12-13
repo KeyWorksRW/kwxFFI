@@ -2,7 +2,7 @@
 // Generated EXPORT bodies for constants: every enumerator plus the committed macro list.
 //
 // Regenerate with the command documented in kwxgen/README.md (`surface-gen`).
-// Input digest: 492eed9db69d7ed5
+// Input digest: 3c7c3e47826cff59
 // Classes: 129 from the --classes file
 
 #include "kwx_wrapper.h"

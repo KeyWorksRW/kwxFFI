@@ -796,7 +796,11 @@ static std::vector<JuliaIdiomParam>
         // TClass(wxString): the callee takes an owned wxString*.  The temporary is not a
         // conversion — the bytes are already UTF-8 — it is the object's lifetime, so it is
         // created here and released in the call's finally block.
-        if (param.macro_arg == "wxString")
+        //
+        // A TClassOut(wxString) is the opposite direction: the callee writes into the caller's
+        // wxString, so no temporary may be created (its contents would be discarded) and the
+        // caller's handle is passed straight through by the handle path below.
+        if (param.macro_arg == "wxString" && !param.is_class_out)
         {
             std::string name = param.param_name.empty() ? "str" : param.param_name;
             name = JuliaEscapeName(name);

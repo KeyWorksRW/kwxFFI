@@ -736,7 +736,11 @@ struct RustConvertContext
         // null the underlying wxWidgets member acts on.  Option<&dyn Trait> rather than
         // Option<&impl Trait>: `None` cannot be inferred for a generic parameter.
         const bool nullable = context.func != nullptr && IsNullableClassParam(*context.func, param);
-        if (param.macro_arg == "wxString")
+        // A TClassOut(wxString) is written by the callee, so it must never be converted from a
+        // Rust &str: the WxStr temporary would be filled and then dropped, losing the result.
+        // It falls through to the class-handle path below, which passes the caller's own
+        // wxString handle by pointer without taking ownership.
+        if (param.macro_arg == "wxString" && !param.is_class_out)
         {
             if (nullable)
             {

@@ -543,8 +543,9 @@ static std::set<std::string> s_inherited_return_types;
     {
         return "Pointer";
     }
-    // Every scalar the FFI layer declares i64/u64/usize must be annotated bigint, or the return
-    // statement (EmitWrapReturn) and the emitted symbol both disagree with the signature.
+    // Every scalar the FFI layer declares as a 64-bit or ABI-width integer
+    // (i64/u64/usize/c_long/c_ulong) must be annotated bigint, or the return statement
+    // (EmitWrapReturn) and the emitted symbol both disagree with the signature.
     if (TsReturnTypeIsBigInt(func.return_type))
     {
         return "bigint";
@@ -4337,7 +4338,11 @@ struct HookNativeType
     {
         return HookNativeType { "\"u32\"", true };
     }
-    if (c_type == "long" || c_type == "int64_t" || c_type == "intptr_t")
+    if (c_type == "long")
+    {
+        return HookNativeType { "\"c_long\"", true };
+    }
+    if (c_type == "int64_t" || c_type == "intptr_t")
     {
         return HookNativeType { "\"i64\"", true };
     }

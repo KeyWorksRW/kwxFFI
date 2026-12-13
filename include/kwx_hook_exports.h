@@ -1466,3 +1466,20 @@ EXPORT void kwxListCtrl_SetGetItemIsCheckedResult(TSelf(kwxListCtrl) pObject, TB
 EXPORT void kwxListCtrl_SetGetItemColumnImageResult(TSelf(kwxListCtrl) pObject, int result);
 // Borrowed: the attribute must outlive the call that reads it back.
 EXPORT void kwxListCtrl_SetGetItemAttrResult(TSelf(kwxListCtrl) pObject, TClass(wxItemAttr) attr);
+
+// ---------------------------------------------------------------------------
+// wxTreeListItemComparator ordering callback
+// ---------------------------------------------------------------------------
+//
+// kwxTreeListItemComparator forwards wxTreeListItemComparator::Compare() (pure virtual)
+// to one callback.  treelist/first/second are handles valid only for the duration of the
+// call; `column` is the column being sorted.  Compare() must return <0, 0 or >0.
+// The callback publishes its answer with SetCompareResult() before returning; an unset
+// callback orders by the wxWidgets default (the items' text in that column).
+TClassDefExtend(kwxTreeListItemComparator, wxTreeListItemComparator) EXPORT
+    TClass(kwxTreeListItemComparator) kwxTreeListItemComparator_Create(void* pObject);
+EXPORT void kwxTreeListItemComparator_Delete(TSelf(kwxTreeListItemComparator) pObject);
+EXPORT void kwxTreeListItemComparator_SetOnCompare(TSelf(kwxTreeListItemComparator) pObject,
+                                                   void* pFunction);
+EXPORT void kwxTreeListItemComparator_SetCompareResult(TSelf(kwxTreeListItemComparator) pObject,
+                                                       int result);

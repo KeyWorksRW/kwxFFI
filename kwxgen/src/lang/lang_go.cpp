@@ -851,6 +851,20 @@ static std::vector<GoParam>
         go_param.glue_go_type = "unsafe.Pointer";
         go_param.glue_pass_expr = wx_var + ".Ptr()";
     }
+    else if (IsWxStringOutParam(param))
+    {
+        // TClassOut(wxString): the callee writes into the caller's wxString.  Exposing the
+        // WxString wrapper (rather than unsafe.Pointer) keeps the caller's ownership explicit:
+        // it allocates one with NewWxString, passes it here, reads the text back with
+        // WxStringToGo(ws.Ptr()) and frees it with Free().  No temporary is created and the
+        // generated code never frees the buffer, so the value the callee wrote survives
+        // (wxSecretStore_Load's username, wxSecretStore_IsOkWithError's text).
+        go_param.go_type = "*WxString";
+        go_param.needs_unsafe = false;
+        go_param.cgo_expr = go_param.name;  // glue body: the raw pointer, unchanged
+        go_param.glue_go_type = "unsafe.Pointer";
+        go_param.glue_pass_expr = go_param.name + ".Ptr()";
+    }
     else if (param.macro_name == "TClass" || param.macro_name == "TClassRef")
     {
         // A client-data object is the one class parameter the public layer passes as its wrapper
@@ -2083,10 +2097,14 @@ static void EmitMethod(std::ostream& output, const ClassInfo& /*class_info*/,
 
 // Emit a C free function (class_name empty, no TSelf) as a package-level Go function.
 // kwxMessageBox → MessageBox, kwxFoo → Foo, wxFoo → Foo
+//
+// `emit_file` names the file the declaration is being written into.  A class static is bound
+// here from inside `<class>_gen.go`, so the manifest must record that file rather than the
+// `free` group's own file; when the two agree the recorder omits it.
 static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl,
                              const std::string& go_name,
                              const std::unordered_set<std::string>& wrapped_classes,
-                             SurfaceRecorder* recorder = nullptr, const std::string& free_file = {})
+                             SurfaceRecorder* recorder = nullptr, const std::string& emit_file = {})
 {
     std::vector<std::vector<GoParam>> param_groups;
     param_groups.reserve(func_decl.params.size());
@@ -2204,7 +2222,7 @@ static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl
 
     output << "}\n\n";
 
-    if (recorder != nullptr && !free_file.empty())
+    if (recorder != nullptr && !emit_file.empty())
     {
         SurfaceFreeFunction record;
         record.name = SafeGoIdentifier(go_name);
@@ -2219,6 +2237,7 @@ static void EmitFreeFunction(std::ostream& output, const FunctionDecl& func_decl
             }
         }
         record.ret = go_ret_type.empty() ? "void" : go_ret_type;
+        record.file = emit_file;
         record.owned = IsOwnedWrappedReturn(func_decl, wrapped_classes);
         if (record.owned)
         {
@@ -6917,6 +6936,539 @@ static void EmitListCtrlHookRegistration(std::ostream& output, const std::string
     }
 }
 
+// -------------------------------------------------------------------------
+// kwxPrintout hook callbacks
+// -------------------------------------------------------------------------
+// kwxPrintout_Create() takes eight raw C function pointers (the wxPrintout virtuals a
+// print job calls), which cgo cannot form from a Go closure.  This is the same
+// //export dispatcher bridge as kwxAddRemoveAdaptor above: the helper's opaque object
+// pointer (its `self` argument) carries a token, and one dispatcher per virtual recovers
+// the caller's Go functions through it.  The token is a counter value rather than a
+// cgo.Handle because a printout outlives its Go wrapper during a print job -- see
+// printoutStates in the emitted code.
+//
+// Unlike the other hook families, an unset callback is NOT free: include/kwx_wrapper.h
+// calls every stored pointer without a null guard, and wxPrintout::OnPrintPage is pure
+// virtual besides.  All eight dispatchers are therefore always installed, and each one
+// reproduces the wxPrintout default (OnBeginDocument succeeds, HasPage is page 1,
+// GetPageInfo reports 1..32000, OnPrintPage cancels) when the caller passed a nil
+// function.  That makes a Go printout behave exactly like a C++ wxPrintout that
+// overrides nothing.
+constexpr std::string_view kPrintoutHookClass = "kwxPrintout";
+
+// True for the raw constructor, which EmitPrintoutHookRegistration replaces.
+[[nodiscard]] static bool IsPrintoutHookConstructor(const FunctionDecl& func)
+{
+    return func.class_name == kPrintoutHookClass && func.is_constructor;
+}
+
+// cgo preamble + imports for the class file that carries the eight dispatchers.
+constexpr std::string_view kPrintoutHookPreamble = R"GO(/*
+// Forward-declare the Go-exported dispatchers with the matching export attributes so CGo's
+// generated redeclaration in _cgo_export.h is identical and harmless.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) int kwxGoDispatchPrintoutBeginDocument(void *state, int startPage, int endPage);
+extern __declspec(dllexport) void kwxGoDispatchPrintoutEndDocument(void *state);
+extern __declspec(dllexport) void kwxGoDispatchPrintoutBeginPrinting(void *state);
+extern __declspec(dllexport) void kwxGoDispatchPrintoutEndPrinting(void *state);
+extern __declspec(dllexport) void kwxGoDispatchPrintoutPreparePrinting(void *state);
+extern __declspec(dllexport) int kwxGoDispatchPrintoutPrintPage(void *state, int page);
+extern __declspec(dllexport) int kwxGoDispatchPrintoutHasPage(void *state, int page);
+extern __declspec(dllexport) void kwxGoDispatchPrintoutPageInfo(void *state, int *minPage, int *maxPage, int *fromPage, int *toPage);
+#else
+extern int __attribute__((visibility("default"))) kwxGoDispatchPrintoutBeginDocument(void *state, int startPage, int endPage);
+extern void __attribute__((visibility("default"))) kwxGoDispatchPrintoutEndDocument(void *state);
+extern void __attribute__((visibility("default"))) kwxGoDispatchPrintoutBeginPrinting(void *state);
+extern void __attribute__((visibility("default"))) kwxGoDispatchPrintoutEndPrinting(void *state);
+extern void __attribute__((visibility("default"))) kwxGoDispatchPrintoutPreparePrinting(void *state);
+extern int __attribute__((visibility("default"))) kwxGoDispatchPrintoutPrintPage(void *state, int page);
+extern int __attribute__((visibility("default"))) kwxGoDispatchPrintoutHasPage(void *state, int page);
+extern void __attribute__((visibility("default"))) kwxGoDispatchPrintoutPageInfo(void *state, int *minPage, int *maxPage, int *fromPage, int *toPage);
+#endif
+
+// Address of each dispatcher as the C function pointer kwxPrintout_Create() expects; Go
+// itself never forms a C function pointer.
+static void *kwxGoPrintoutBeginDocumentPointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutBeginDocument;
+}
+
+static void *kwxGoPrintoutEndDocumentPointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutEndDocument;
+}
+
+static void *kwxGoPrintoutBeginPrintingPointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutBeginPrinting;
+}
+
+static void *kwxGoPrintoutEndPrintingPointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutEndPrinting;
+}
+
+static void *kwxGoPrintoutPreparePrintingPointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutPreparePrinting;
+}
+
+static void *kwxGoPrintoutPrintPagePointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutPrintPage;
+}
+
+static void *kwxGoPrintoutHasPagePointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutHasPage;
+}
+
+static void *kwxGoPrintoutPageInfoPointer(void)
+{
+    return (void *) kwxGoDispatchPrintoutPageInfo;
+}
+*/
+import "C"
+import (
+	"sync"
+	"sync/atomic"
+	"unsafe"
+)
+
+)GO";
+
+// Emit the Go-callable printout: the callback types, the handle table, the constructor that
+// installs them through kwxPrintout_Create(), and the eight //export dispatchers that
+// forward each virtual to the Go function it recovered.
+static void EmitPrintoutHookRegistration(std::ostream& output, const std::string& go_class_name,
+                                         SurfaceRecorder* recorder)
+{
+    const std::string ctor_name = GoConstructorName(go_class_name, "Create");
+
+    output << "// PrintoutBeginDocument answers wxPrintout::OnBeginDocument. Returning false\n";
+    output << "// cancels the print job, and the base call that starts the document has\n";
+    output << "// already run by the time it is asked. A nil function keeps the wxWidgets\n";
+    output << "// answer, which only fails when the device context cannot start a document.\n";
+    output << "type PrintoutBeginDocument func(startPage, endPage int) bool\n\n";
+
+    output << "// PrintoutCommon is one of the parameterless wxPrintout callbacks:\n";
+    output << "// OnEndDocument, OnBeginPrinting, OnEndPrinting and OnPreparePrinting.\n";
+    output << "type PrintoutCommon func()\n\n";
+
+    output << "// PrintoutPrintPage draws one page onto the device context GetDC returns\n";
+    output << "// (a printer context when printing, a memory context when previewing).\n";
+    output << "// Returning false cancels the print job, and so does a nil function: a printout\n";
+    output << "// with no page renderer cannot produce a page.\n";
+    output << "type PrintoutPrintPage func(page int) bool\n\n";
+
+    output << "// PrintoutHasPage reports whether the document has the given page, which is\n";
+    output << "// how the framework finds the last page. A nil function keeps the wxWidgets\n";
+    output << "// answer: only page 1 exists.\n";
+    output << "type PrintoutHasPage func(page int) bool\n\n";
+
+    output << "// PrintoutPageInfo reports the page range the document offers. A nil function\n";
+    output << "// keeps the wxWidgets defaults (1 to 32000, printing page 1).\n";
+    output << "type PrintoutPageInfo func() (minPage, maxPage, fromPage, toPage int)\n\n";
+
+    output << "// printoutHookState is what a dispatcher recovers from the printout's opaque\n";
+    output << "// object pointer: the caller's Go callbacks.\n";
+    output << "type printoutHookState struct {\n";
+    output << "\tmu              sync.Mutex\n";
+    output << "\tbeginDocument   PrintoutBeginDocument\n";
+    output << "\tendDocument     PrintoutCommon\n";
+    output << "\tbeginPrinting   PrintoutCommon\n";
+    output << "\tendPrinting     PrintoutCommon\n";
+    output << "\tpreparePrinting PrintoutCommon\n";
+    output << "\tprintPage       PrintoutPrintPage\n";
+    output << "\thasPage         PrintoutHasPage\n";
+    output << "\tpageInfo        PrintoutPageInfo\n";
+    output << "}\n\n";
+
+    output << "// printoutHandles maps a printout's native pointer to the token its dispatchers\n";
+    output << "// receive, and printoutStates maps that token to the caller's callbacks. A token\n";
+    output << "// is a counter value rather than a cgo.Handle because a dispatcher may still be\n";
+    output << "// invoked after Delete released the printout: cgo.Handle.Value panics on a dead\n";
+    output << "// handle, while a missing map entry simply falls back to the wxPrintout default.\n";
+    output << "var (\n";
+    output << "\tprintoutHandles sync.Map // unsafe.Pointer -> uintptr token\n";
+    output << "\tprintoutStates  sync.Map // uintptr token -> *printoutHookState\n";
+    output << "\tprintoutTokens  atomic.Uintptr\n";
+    output << ")\n\n";
+
+    output << "// printoutStateFromHandle recovers the callbacks a dispatcher received, or nil\n";
+    output << "// when the token is unknown because Delete already released it.\n";
+    output << "func printoutStateFromHandle(state unsafe.Pointer) *printoutHookState {\n";
+    output << "\tif state == nil {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tvalue, ok := printoutStates.Load(uintptr(state))\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tregistration, ok := value.(*printoutHookState)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\treturn registration\n";
+    output << "}\n\n";
+
+    output << "// releasePrintoutHandles drops the token and the callback state a printout's\n";
+    output << "// Delete() releases. It is safe on a wrapper this package did not create.\n";
+    output << "func releasePrintoutHandles(ptr unsafe.Pointer) {\n";
+    output << "\tvalue, ok := printoutHandles.LoadAndDelete(ptr)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\ttoken, ok := value.(uintptr)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tprintoutStates.Delete(token)\n";
+    output << "}\n\n";
+
+    output << "// printoutWriteInt stores value through a C int* that wxWidgets owns and that is\n";
+    output << "// valid only for the duration of the call; a null pointer is ignored.\n";
+    output << "func printoutWriteInt(target *C.int, value int) {\n";
+    output << "\tif target == nil {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\t*target = C.int(value)\n";
+    output << "}\n\n";
+
+    output << "// PrintoutHandlers are the wxPrintout virtuals a print job calls. Every field\n";
+    output << "// may be nil, and a nil field keeps the wxWidgets default for that virtual, so\n";
+    output << "// only the callbacks a document actually needs have to be filled in.\n";
+    output << "type PrintoutHandlers struct {\n";
+    output << "\tOnBeginDocument   PrintoutBeginDocument\n";
+    output << "\tOnEndDocument     PrintoutCommon\n";
+    output << "\tOnBeginPrinting   PrintoutCommon\n";
+    output << "\tOnEndPrinting     PrintoutCommon\n";
+    output << "\tOnPreparePrinting PrintoutCommon\n";
+    output << "\tOnPrintPage       PrintoutPrintPage\n";
+    output << "\tHasPage           PrintoutHasPage\n";
+    output << "\tGetPageInfo       PrintoutPageInfo\n";
+    output << "}\n\n";
+
+    output << "// " << ctor_name << " creates the printout through the " << kPrintoutHookClass
+           << "\n";
+    output << "// subclass, the only object that carries the wxPrintout hook slots. Pass the\n";
+    output << "// result to Printer.Print or NewPrintPreviewFromData, one printout for the\n";
+    output << "// preview and a second one for printing. Delete releases the native object and\n";
+    output << "// this registration.\n";
+    output << "func " << ctor_name << "(title string, handlers PrintoutHandlers) *" << go_class_name
+           << " {\n";
+    output << "\tstate := &printoutHookState{beginDocument: handlers.OnBeginDocument, "
+              "endDocument: handlers.OnEndDocument, beginPrinting: handlers.OnBeginPrinting, "
+              "endPrinting: handlers.OnEndPrinting, preparePrinting: "
+              "handlers.OnPreparePrinting, printPage: handlers.OnPrintPage, hasPage: "
+              "handlers.HasPage, pageInfo: handlers.GetPageInfo}\n";
+    output << "\ttoken := printoutTokens.Add(1)\n";
+    output << "\twxTitle := NewWxString(title)\n";
+    output << "\tdefer wxTitle.Free()\n";
+    output << "\tptr := cgo_" << kPrintoutHookClass
+           << "_Create(wxTitle.Ptr(), unsafe.Pointer(token),\n";
+    output << "\t\tC.kwxGoPrintoutBeginDocumentPointer(), C.kwxGoPrintoutEndDocumentPointer(),\n";
+    output << "\t\tC.kwxGoPrintoutBeginPrintingPointer(), C.kwxGoPrintoutEndPrintingPointer(),\n";
+    output << "\t\tC.kwxGoPrintoutPreparePrintingPointer(), C.kwxGoPrintoutPrintPagePointer(),\n";
+    output << "\t\tC.kwxGoPrintoutHasPagePointer(), C.kwxGoPrintoutPageInfoPointer())\n";
+    output << "\tif ptr == nil {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tprintoutHandles.Store(ptr, token)\n";
+    output << "\tprintoutStates.Store(token, state)\n";
+    output << "\tobj := &" << go_class_name << "{}\n";
+    output << "\tobj.SetPtr(ptr)\n";
+    output << "\treturn obj\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchPrintoutBeginDocument\n";
+    output << "func kwxGoDispatchPrintoutBeginDocument(state unsafe.Pointer, startPage C.int, "
+              "endPage C.int) C.int {\n";
+    output << "\tregistration := printoutStateFromHandle(state)\n";
+    output << "\tif registration == nil {\n";
+    output << "\t\treturn 1\n";
+    output << "\t}\n";
+    output << "\tregistration.mu.Lock()\n";
+    output << "\tcallback := registration.beginDocument\n";
+    output << "\tregistration.mu.Unlock()\n";
+    output << "\tif callback == nil {\n";
+    output << "\t\treturn 1\n";
+    output << "\t}\n";
+    output << "\tif callback(int(startPage), int(endPage)) {\n";
+    output << "\t\treturn 1\n";
+    output << "\t}\n";
+    output << "\treturn 0\n";
+    output << "}\n\n";
+
+    for (const std::string_view field:
+         { "endDocument", "beginPrinting", "endPrinting", "preparePrinting" })
+    {
+        std::string dispatcher = "kwxGoDispatchPrintout";
+        dispatcher += static_cast<char>(std::toupper(static_cast<unsigned char>(field[0])));
+        dispatcher += field.substr(1);
+        output << "//export " << dispatcher << "\n";
+        output << "func " << dispatcher << "(state unsafe.Pointer) {\n";
+        output << "\tregistration := printoutStateFromHandle(state)\n";
+        output << "\tif registration == nil {\n";
+        output << "\t\treturn\n";
+        output << "\t}\n";
+        output << "\tregistration.mu.Lock()\n";
+        output << "\tcallback := registration." << field << "\n";
+        output << "\tregistration.mu.Unlock()\n";
+        output << "\tif callback == nil {\n";
+        output << "\t\treturn\n";
+        output << "\t}\n";
+        output << "\tcallback()\n";
+        output << "}\n\n";
+    }
+
+    output << "//export kwxGoDispatchPrintoutPrintPage\n";
+    output << "func kwxGoDispatchPrintoutPrintPage(state unsafe.Pointer, page C.int) C.int {\n";
+    output << "\tregistration := printoutStateFromHandle(state)\n";
+    output << "\tif registration == nil {\n";
+    output << "\t\treturn 0\n";
+    output << "\t}\n";
+    output << "\tregistration.mu.Lock()\n";
+    output << "\tcallback := registration.printPage\n";
+    output << "\tregistration.mu.Unlock()\n";
+    output << "\tif callback == nil {\n";
+    output << "\t\treturn 0\n";
+    output << "\t}\n";
+    output << "\tif callback(int(page)) {\n";
+    output << "\t\treturn 1\n";
+    output << "\t}\n";
+    output << "\treturn 0\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchPrintoutHasPage\n";
+    output << "func kwxGoDispatchPrintoutHasPage(state unsafe.Pointer, page C.int) C.int {\n";
+    output << "\tregistration := printoutStateFromHandle(state)\n";
+    output << "\tvar callback PrintoutHasPage\n";
+    output << "\tif registration != nil {\n";
+    output << "\t\tregistration.mu.Lock()\n";
+    output << "\t\tcallback = registration.hasPage\n";
+    output << "\t\tregistration.mu.Unlock()\n";
+    output << "\t}\n";
+    output << "\tif callback == nil {\n";
+    output << "\t\tif int(page) == 1 {\n";
+    output << "\t\t\treturn 1\n";
+    output << "\t\t}\n";
+    output << "\t\treturn 0\n";
+    output << "\t}\n";
+    output << "\tif callback(int(page)) {\n";
+    output << "\t\treturn 1\n";
+    output << "\t}\n";
+    output << "\treturn 0\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchPrintoutPageInfo\n";
+    output << "func kwxGoDispatchPrintoutPageInfo(state unsafe.Pointer, minPage *C.int, "
+              "maxPage *C.int, fromPage *C.int, toPage *C.int) {\n";
+    output << "\tregistration := printoutStateFromHandle(state)\n";
+    output << "\tvar callback PrintoutPageInfo\n";
+    output << "\tif registration != nil {\n";
+    output << "\t\tregistration.mu.Lock()\n";
+    output << "\t\tcallback = registration.pageInfo\n";
+    output << "\t\tregistration.mu.Unlock()\n";
+    output << "\t}\n";
+    output << "\tif callback == nil {\n";
+    output << "\t\tprintoutWriteInt(minPage, 1)\n";
+    output << "\t\tprintoutWriteInt(maxPage, 32000)\n";
+    output << "\t\tprintoutWriteInt(fromPage, 1)\n";
+    output << "\t\tprintoutWriteInt(toPage, 1)\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tminVal, maxVal, fromVal, toVal := callback()\n";
+    output << "\tprintoutWriteInt(minPage, minVal)\n";
+    output << "\tprintoutWriteInt(maxPage, maxVal)\n";
+    output << "\tprintoutWriteInt(fromPage, fromVal)\n";
+    output << "\tprintoutWriteInt(toPage, toVal)\n";
+    output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod ctor_record;
+        ctor_record.name = ctor_name;
+        ctor_record.kind = "function";
+        ctor_record.params = { "title string", "handlers PrintoutHandlers" };
+        ctor_record.ret = "*" + go_class_name;
+        ctor_record.anchor = "func " + ctor_name + "(";
+        ctor_record.owned = true;
+        recorder->AddCtor(go_class_name, std::move(ctor_record));
+    }
+}
+
+// -------------------------------------------------------------------------
+// wxThread entry-body trampoline
+// -------------------------------------------------------------------------
+// wxThread_Create(pObject, entryFunc, flags) takes the thread body as a C function pointer
+// of type kwxThreadEntryFunc (kwx_helper_thread.h: void* (*)(void*)), which cgo cannot form
+// from a Go closure.  This is the same //export dispatcher bridge as kwxListCtrl: the
+// opaque object pointer wxThread_Create() stores is a token the dispatcher resolves back to
+// the caller's body, and one dispatcher receives that body when the new OS thread starts.
+//
+// The token is a counter value rather than a cgo.Handle for the reason printoutStates gives:
+// the dispatcher and Delete() can race, and cgo.Handle.Value() panics on a handle that was
+// already deleted, while a missing map entry simply yields a nil body.
+//
+// This dispatcher is the only generated callback that runs on a thread the Go runtime did
+// not create, which is by design: a thread body is the point of the class.  The body must
+// not touch the Go wrapper of the thread that created it without its own synchronization.
+constexpr std::string_view kThreadHookClass = "wxThread";
+
+// True for the raw `wxThread_Create(pObject, entryFunc, flags)` constructor, whose second
+// parameter is a C function pointer.
+[[nodiscard]] static bool IsThreadHookConstructor(const FunctionDecl& func)
+{
+    return func.class_name == kThreadHookClass && func.is_constructor && !func.has_self;
+}
+
+// cgo preamble + imports for the class file that carries the dispatcher.
+constexpr std::string_view kThreadHookPreamble = R"GO(/*
+// Forward-declare the Go-exported entry dispatcher with the matching export attributes so
+// CGo's generated redeclaration in _cgo_export.h is identical and harmless.  The callback
+// shape is kwxThreadEntryFunc (kwx_helper_thread.h): void* (*)(void*), where the argument
+// is the opaque object pointer wxThread_Create() stored and the result is the exit code.
+#if defined(_WIN32) || defined(__CYGWIN__)
+extern __declspec(dllexport) void *kwxGoDispatchThreadEntry(void *state);
+#else
+extern void __attribute__((visibility("default"))) kwxGoDispatchThreadEntry(void *state);
+#endif
+
+// Address of the dispatcher as the C function pointer wxThread_Create() expects; Go itself
+// never forms a C function pointer.
+static void *kwxGoThreadEntryPointer(void)
+{
+    return (void *) kwxGoDispatchThreadEntry;
+}
+*/
+import "C"
+import (
+	"sync"
+	"sync/atomic"
+	"unsafe"
+)
+
+)GO";
+
+// Emit the body type, the token table, the closure-based constructor and the //export
+// dispatcher that runs the caller's body on the new thread.
+static void EmitThreadHookRegistration(std::ostream& output, const std::string& go_class_name,
+                                       SurfaceRecorder* recorder)
+{
+    const std::string ctor_name = GoConstructorName(go_class_name, "Create");
+
+    output << "// ThreadEntry is the body of a thread built by " << ctor_name
+           << ". It runs on the new\n";
+    output << "// operating-system thread, not the one that created it, and its result is the\n";
+    output << "// thread exit code: nil is the usual answer, and a joinable thread returns the\n";
+    output << "// value Wait() reports. The thread it is handed is a borrowed wrapper: do not\n";
+    output << "// Delete() it, and do not use the wrapper the creating thread kept after a\n";
+    output << "// detached thread's Run().\n";
+    output << "type ThreadEntry func(thread *" << go_class_name << ") unsafe.Pointer\n\n";
+
+    output << "// threadEntryState is what the entry dispatcher resolves its token to: the\n";
+    output << "// caller's body and the native pointer of the thread it runs on.\n";
+    output << "type threadEntryState struct {\n";
+    output << "\tentry ThreadEntry\n";
+    output << "\tptr   unsafe.Pointer\n";
+    output << "}\n\n";
+
+    output << "// threadEntryHandles maps a thread's native pointer to its token, and\n";
+    output << "// threadEntryStates maps that token to the body, so a thread that never ran\n";
+    output << "// still releases both in Delete(). A token (not a cgo.Handle) is used because\n";
+    output << "// the dispatcher and Delete() race: cgo.Handle.Value panics on a dead handle,\n";
+    output << "// while a missing map entry is simply a nil body.\n";
+    output << "var (\n";
+    output << "\tthreadEntryHandles sync.Map    // unsafe.Pointer -> uintptr token\n";
+    output << "\tthreadEntryStates  sync.Map    // uintptr token -> *threadEntryState\n";
+    output << "\tthreadEntryTokens  atomic.Uintptr\n";
+    output << ")\n\n";
+
+    output << "// threadEntryStateFromToken resolves the token a dispatcher received, or nil\n";
+    output << "// when Delete() already released it.\n";
+    output << "func threadEntryStateFromToken(token unsafe.Pointer) *threadEntryState {\n";
+    output << "\tif token == nil {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tvalue, ok := threadEntryStates.Load(uintptr(token))\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tstate, ok := value.(*threadEntryState)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\treturn state\n";
+    output << "}\n\n";
+
+    output << "// releaseThreadEntry drops the token and the body a thread no longer needs. It\n";
+    output << "// is safe on a wrapper this package did not create and on a detached thread\n";
+    output << "// whose body already released them, because each step is a single-owner map\n";
+    output << "// removal.\n";
+    output << "func releaseThreadEntry(ptr unsafe.Pointer) {\n";
+    output << "\tvalue, ok := threadEntryHandles.LoadAndDelete(ptr)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\ttoken, ok := value.(uintptr)\n";
+    output << "\tif !ok {\n";
+    output << "\t\treturn\n";
+    output << "\t}\n";
+    output << "\tthreadEntryStates.Delete(token)\n";
+    output << "}\n\n";
+
+    output << "// " << ctor_name
+           << " creates a thread whose body is entry, and does not start it:\n";
+    output << "// flags is wxTHREAD_DETACHED (0) or wxTHREAD_JOINABLE (1). A detached thread\n";
+    output << "// deletes itself as soon as the body returns, so the wrapper must not be used\n";
+    output << "// after Run(); a joinable thread stays owned by the wrapper, which Wait() and\n";
+    output << "// Delete() then operate on. Call Run() to start it.\n";
+    output << "func " << ctor_name << "(entry ThreadEntry, flags int) *" << go_class_name << " {\n";
+    output << "\tstate := &threadEntryState{entry: entry}\n";
+    output << "\ttoken := threadEntryTokens.Add(1)\n";
+    output << "\tptr := cgo_" << kThreadHookClass
+           << "_Create(unsafe.Pointer(token), C.kwxGoThreadEntryPointer(), flags)\n";
+    output << "\tif ptr == nil {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\tstate.ptr = ptr\n";
+    output << "\tthreadEntryHandles.Store(ptr, token)\n";
+    output << "\tthreadEntryStates.Store(token, state)\n";
+    output << "\tobj := &" << go_class_name << "{}\n";
+    output << "\tobj.SetPtr(ptr)\n";
+    output << "\treturn obj\n";
+    output << "}\n\n";
+
+    output << "//export kwxGoDispatchThreadEntry\n";
+    output << "func kwxGoDispatchThreadEntry(state unsafe.Pointer) unsafe.Pointer {\n";
+    output << "\tregistration := threadEntryStateFromToken(state)\n";
+    output << "\tif registration == nil {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\t// A body runs once, so the registration is released here: a detached thread\n";
+    output << "\t// deletes itself when the body returns and never reaches Delete().\n";
+    output << "\treleaseThreadEntry(registration.ptr)\n";
+    output << "\tentry := registration.entry\n";
+    output << "\tif entry == nil {\n";
+    output << "\t\treturn nil\n";
+    output << "\t}\n";
+    output << "\treturn entry(" << go_class_name << "FromPtr(registration.ptr))\n";
+    output << "}\n\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceMethod ctor_record;
+        ctor_record.name = ctor_name;
+        ctor_record.kind = "function";
+        ctor_record.params = { "entry ThreadEntry", "flags int" };
+        ctor_record.ret = "*" + go_class_name;
+        ctor_record.anchor = "func " + ctor_name + "(";
+        ctor_record.owned = true;
+        recorder->AddCtor(go_class_name, std::move(ctor_record));
+    }
+}
+
 void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                               const ParsedFFI& parsed_ffi,
                               const std::unordered_set<std::string>& wrapped_classes,
@@ -6941,6 +7493,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
             has_server_reply_hook = true;
         }
     }
+
+    // kwxPrintout carries the eight wxPrintout-virtual //export dispatchers, so it needs a
+    // cgo preamble, and its constructor is replaced by the closure-based one below.
+    const bool has_printout_hook = class_info.name == kPrintoutHookClass;
 
     // The wxFileDialogCustomizeHook class file carries the three customize-hook //export
     // dispatchers, so it needs a cgo preamble as well.
@@ -7001,6 +7557,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         }
     }
 
+    // kwxThread carries the entry-body //export dispatcher, and its constructor is
+    // replaced by the closure-based one below.
+    const bool has_thread_hook = class_info.name == kThreadHookClass;
+
     // kwxTextCompleterSimple carries the GetCompletions //export dispatcher, and its
     // constructor has to seed the helper's opaque object pointer.
     bool has_text_completer_hook = false;
@@ -7046,7 +7606,11 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         }
     }
 
-    if (has_server_reply_hook)
+    if (has_printout_hook)
+    {
+        output << kPrintoutHookPreamble;
+    }
+    else if (has_server_reply_hook)
     {
         output << kServerReplyHookPreamble;
     }
@@ -7077,6 +7641,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
     else if (has_text_completer_hook)
     {
         output << kTextCompleterHookPreamble;
+    }
+    else if (has_thread_hook)
+    {
+        output << kThreadHookPreamble;
     }
     else if (has_list_ctrl_item_hook)
     {
@@ -7129,6 +7697,13 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
             continue;
         }
 
+        // The raw `kwxPrintout_Create(title, self, eight function pointers)` constructor is not
+        // callable from Go; EmitPrintoutHookRegistration writes the closure-based replacement.
+        if (IsPrintoutHookConstructor(func))
+        {
+            continue;
+        }
+
         // The raw `SetOnOnServerReply(void* pFunction)` setter is not callable from Go;
         // EmitServerReplyHookRegistration writes the closure-based replacement instead.
         if (IsServerReplyHookSetter(func))
@@ -7167,6 +7742,14 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         // function pointer; EmitListCtrlHookRegistration writes the closure-based
         // replacements instead.
         if (IsListCtrlItemHookSetter(func))
+        {
+            continue;
+        }
+
+        // The raw `wxThread_Create(pObject, entryFunc, flags)` constructor takes a C function
+        // pointer as the thread body; EmitThreadHookRegistration writes the closure-based
+        // replacement instead.
+        if (IsThreadHookConstructor(func))
         {
             continue;
         }
@@ -7286,7 +7869,8 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
             {
                 recorder->AddRaw(go_class_name, CFuncName(func));
             }
-            EmitFreeFunction(output, func, member_name, wrapped_classes);
+            EmitFreeFunction(output, func, member_name, wrapped_classes, recorder,
+                             GoFileName(class_info.name));
             continue;
         }
 
@@ -7336,6 +7920,12 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                     // path, and the native object is destroyed at the end of this method, so
                     // the handles are released here -- after that point no event can fire.
                     output << "\treleaseEventBindings(" << recv << ".Ptr())\n";
+                }
+                if (has_printout_hook)
+                {
+                    // The printout callbacks are keyed by the native pointer and are only
+                    // reachable through it, so Delete is where they are released.
+                    output << "\treleasePrintoutHandles(" << recv << ".Ptr())\n";
                 }
                 if (has_server_reply_hook)
                 {
@@ -7421,6 +8011,14 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
                     output << "\t\tvalue.(cgo.Handle).Delete()\n";
                     output << "\t}\n";
                 }
+                if (has_thread_hook)
+                {
+                    // The body registration is normally released by the dispatcher once the
+                    // body runs. A thread created but never started still holds its token,
+                    // so Delete is the other release point; the removal is single-owner, so
+                    // racing a running body is safe.
+                    output << "\treleaseThreadEntry(" << recv << ".Ptr())\n";
+                }
                 if (has_extra_control_creator)
                 {
                     // The extra-control creator is keyed by the dialog's native pointer and
@@ -7483,6 +8081,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
         }
     }
 
+    if (has_printout_hook)
+    {
+        EmitPrintoutHookRegistration(output, go_class_name, recorder);
+    }
     if (has_server_reply_hook)
     {
         EmitServerReplyHookRegistration(output, go_class_name, recorder);
@@ -7518,6 +8120,10 @@ void GoEmitter::EmitClassFile(std::ostream& output, const ClassInfo& class_info,
     if (has_text_completer_hook)
     {
         EmitTextCompleterHookRegistration(output, go_class_name, recorder);
+    }
+    if (has_thread_hook)
+    {
+        EmitThreadHookRegistration(output, go_class_name, recorder);
     }
 
     if (recorder != nullptr)

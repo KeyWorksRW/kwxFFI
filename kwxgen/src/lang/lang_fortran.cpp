@@ -3128,14 +3128,37 @@ static void BuildFortranWrapperProcedure(FortranClassModuleState& state, const F
         {
             // The type key is trimmed to match the type tree; see TrimFortranTypeName().
             const std::string class_name = TrimFortranTypeName(param.macro_arg);
+            const std::map<std::string, std::string>::const_iterator type_iter =
+                type_names.find(class_name);
+
+            // TClassOut(tp) is NOT a handle slot: the C parameter is the object pointer itself,
+            // and the callee mutates the caller's object.  The actual argument is therefore
+            // `obj%ptr`, with no local slot and no adoption afterwards.  Emitting c_loc() here
+            // would hand the callee a wxString** (the wxSecretStore_Load shape: it returns TBool
+            // and fills the caller's `username` in place, so it is never a void-export slot).
+            if (param.is_class_out && !IsFortranObjectHandleSlot(param))
+            {
+                if (type_iter != type_names.end())
+                {
+                    dummy_declarations.push_back("class(" + type_iter->second +
+                                                 "_t), intent(inout) :: " + base_name);
+                    call_arguments.push_back(base_name + "%ptr");
+                    state.used_types.insert(class_name);
+                    continue;
+                }
+                // A class with no derived type cannot be spelled as an object argument; hand the
+                // caller's handle across by value so the callee still receives the real pointer.
+                dummy_declarations.push_back("type(c_ptr), value, intent(in) :: " + base_name);
+                call_arguments.push_back(base_name);
+                continue;
+            }
+
             // A pointer-to-object slot is only an out-parameter on a void export. A
             // value-returning export reuses the same spelling for a borrowed operand (the
             // sizer IsShown queries), where the callee reads the pointer rather than
             // replacing it, so there the parameter must stay an input.
             const bool fills_handle =
                 func.return_type == "void" && IsFortranObjectHandleSlot(param);
-            const std::map<std::string, std::string>::const_iterator type_iter =
-                type_names.find(class_name);
             if (type_iter != type_names.end())
             {
                 if (fills_handle)

@@ -17,6 +17,12 @@ struct Param
     std::string macro_name;  // "TClass", "TSelf", "TPoint", "" for plain types
     std::string macro_arg;   // "wxWindow", "x, y", "" for plain types
     std::string param_name;  // "parent", "id", "x" (may be empty for expanded macros)
+    // True when the declaration spelled the parameter `TClassOut(tp)`: the callee writes
+    // through a caller-allocated, caller-owned object. macro_name is normalized to "TClass"
+    // so every handle path keeps working; this flag suppresses the input conversion (a
+    // temporary built from a host value would be written to and then discarded) and the
+    // generated free (the object belongs to the caller).
+    bool is_class_out = false;
 };
 
 struct FunctionDecl

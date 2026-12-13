@@ -2,7 +2,7 @@
 // Generated EXPORT bodies for the class declarations.
 //
 // Regenerate with the command documented in kwxgen/README.md (`surface-gen`).
-// Input digest: 492eed9db69d7ed5
+// Input digest: 3c7c3e47826cff59
 // Classes: 129 from the --classes file
 
 #include "kwx_wrapper.h"
@@ -410,7 +410,7 @@ extern "C"
     EXPORT int wxBackstage_AddButton(wxBackstage* pObject, int id, wxString* label,
         wxBitmapBundle* icon)
     {
-        return pObject->AddButton(id, *label, *icon) ? 1 : 0;
+        return pObject->AddButton(id, *label, (icon ? *icon : wxBitmapBundle())) ? 1 : 0;
     }
     EXPORT void wxBackstage_AddSeparator(wxBackstage* pObject)
     {
@@ -500,7 +500,7 @@ extern "C"
     EXPORT wxBackstageButton* wxBackstageButton_Create(wxWindow* parent, int id, wxString* label,
         wxBitmapBundle* icon, int style, wxString* description)
     {
-        return new wxBackstageButton(parent, id, *label, *icon, static_cast<wxBackstageButtonStyle>(style), *description);
+        return new wxBackstageButton(parent, id, *label, (icon ? *icon : wxBitmapBundle()), static_cast<wxBackstageButtonStyle>(style), (description ? *description : wxString()));
     }
     EXPORT wxBackstageButton* wxBackstageButton_CreateDefault()
     {
@@ -509,7 +509,7 @@ extern "C"
     EXPORT int wxBackstageButton_CreateOnExisting(wxBackstageButton* pObject, wxWindow* parent,
         int id, wxString* label, wxBitmapBundle* icon, int style, wxString* description)
     {
-        return pObject->Create(parent, id, *label, *icon, static_cast<wxBackstageButtonStyle>(style), *description) ? 1 : 0;
+        return pObject->Create(parent, id, *label, (icon ? *icon : wxBitmapBundle()), static_cast<wxBackstageButtonStyle>(style), (description ? *description : wxString())) ? 1 : 0;
     }
     EXPORT void wxBackstageButton_SetDescription(wxBackstageButton* pObject, wxString* description)
     {
@@ -549,7 +549,7 @@ extern "C"
     EXPORT wxBackstageCallout* wxBackstageCallout_Create(wxWindow* parent, int id, wxString* title,
         wxString* message)
     {
-        return new wxBackstageCallout(parent, id, *title, *message);
+        return new wxBackstageCallout(parent, id, *title, (message ? *message : wxString()));
     }
     EXPORT wxBackstageCallout* wxBackstageCallout_CreateDefault()
     {
@@ -558,7 +558,7 @@ extern "C"
     EXPORT int wxBackstageCallout_CreateOnExisting(wxBackstageCallout* pObject, wxWindow* parent,
         int id, wxString* title, wxString* message)
     {
-        return pObject->Create(parent, id, *title, *message) ? 1 : 0;
+        return pObject->Create(parent, id, *title, (message ? *message : wxString())) ? 1 : 0;
     }
     EXPORT void wxBackstageCallout_SetTile(wxBackstageCallout* pObject, wxBackstageButton* tile)
     {
@@ -604,7 +604,7 @@ extern "C"
     EXPORT size_t wxBackstageItemList_AddItem(wxBackstageItemList* pObject, wxString* title,
         wxString* subtitle, wxString* rightText, wxBitmapBundle* icon, wxString* userString)
     {
-        return pObject->AddItem(*title, *subtitle, *rightText, *icon, *userString);
+        return pObject->AddItem(*title, (subtitle ? *subtitle : wxString()), (rightText ? *rightText : wxString()), (icon ? *icon : wxBitmapBundle()), (userString ? *userString : wxString()));
     }
     EXPORT void wxBackstageItemList_Clear(wxBackstageItemList* pObject)
     {
@@ -3160,7 +3160,7 @@ extern "C"
     EXPORT int wxNotificationMessageBase_AddAction(wxNotificationMessageBase* pObject,
         int actionid, wxString* label)
     {
-        return pObject->AddAction(actionid, *label) ? 1 : 0;
+        return pObject->AddAction(actionid, (label ? *label : wxString())) ? 1 : 0;
     }
     EXPORT int wxNotificationMessageBase_Show(wxNotificationMessageBase* pObject, int timeout)
     {
@@ -3246,7 +3246,7 @@ extern "C"
 
     EXPORT wxPenInfo* wxPenInfo_CreateDefault(wxColour* colour, int width, int style)
     {
-        return new wxPenInfo(*colour, width, static_cast<wxPenStyle>(style));
+        return new wxPenInfo((colour ? *colour : wxColour()), width, static_cast<wxPenStyle>(style));
     }
     EXPORT wxPenInfo* wxPenInfo_Width(wxPenInfo* pObject, int width)
     {
@@ -3450,7 +3450,7 @@ extern "C"
     EXPORT wxPowerResourceBlocker* wxPowerResourceBlocker_Create(int kind, wxString* reason,
         int blockKind)
     {
-        return new wxPowerResourceBlocker(static_cast<wxPowerResourceKind>(kind), *reason, static_cast<wxPowerBlockKind>(blockKind));
+        return new wxPowerResourceBlocker(static_cast<wxPowerResourceKind>(kind), (reason ? *reason : wxString()), static_cast<wxPowerBlockKind>(blockKind));
     }
     EXPORT int wxPowerResourceBlocker_IsInEffect(wxPowerResourceBlocker* pObject)
     {
@@ -4227,7 +4227,7 @@ extern "C"
     EXPORT wxSVGAccessibleGroup* wxSVGAccessibleGroup_Create(wxSVGFileDC* dc,
         wxSVGAttributes* attributes, wxString* title, wxString* desc)
     {
-        return new wxSVGAccessibleGroup(*dc, *attributes, *title, *desc);
+        return new wxSVGAccessibleGroup(*dc, *attributes, (title ? *title : wxString()), (desc ? *desc : wxString()));
     }
     EXPORT void wxSVGAccessibleGroup_Delete(wxSVGAccessibleGroup* pObject)
     {
@@ -5056,13 +5056,13 @@ extern "C"
     EXPORT wxThumbBarButton* wxThumbBarButton_Create(int id, wxIcon* icon, wxString* tooltip,
         int enable, int dismissOnClick, int hasBackground, int shown, int interactive)
     {
-        return new wxThumbBarButton(id, *icon, *tooltip, enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0);
+        return new wxThumbBarButton(id, *icon, (tooltip ? *tooltip : wxString()), enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0);
     }
     EXPORT int wxThumbBarButton_CreateOnExisting(wxThumbBarButton* pObject, int id, wxIcon* icon,
         wxString* tooltip, int enable, int dismissOnClick, int hasBackground, int shown,
         int interactive)
     {
-        return pObject->Create(id, *icon, *tooltip, enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0) ? 1 : 0;
+        return pObject->Create(id, *icon, (tooltip ? *tooltip : wxString()), enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0) ? 1 : 0;
     }
     EXPORT int wxThumbBarButton_GetID(wxThumbBarButton* pObject)
     {
@@ -5650,7 +5650,7 @@ extern "C"
 
     EXPORT wxWebCredentials* wxWebCredentials_CreateDefault(wxString* user, wxSecretValue* password)
     {
-        return new wxWebCredentials(*user, *password);
+        return new wxWebCredentials((user ? *user : wxString()), (password ? *password : wxSecretValue()));
     }
     EXPORT int wxWebCredentials_IsOk(wxWebCredentials* pObject)
     {
@@ -5759,7 +5759,7 @@ extern "C"
     }
     EXPORT wxWebSession* wxWebSession_New(wxString* backend)
     {
-        return new wxWebSession(wxWebSession::New(*backend));
+        return new wxWebSession(wxWebSession::New((backend ? *backend : wxString())));
     }
     EXPORT wxWebRequest* wxWebSession_CreateRequest(wxWebSession* pObject, wxEvtHandler* handler,
         wxString* url, int id)

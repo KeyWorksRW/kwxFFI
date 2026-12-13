@@ -62,6 +62,7 @@
 #include <wx/string.h>
 #include <wx/textcompleter.h>
 #include <wx/timer.h>
+#include <wx/treelist.h>
 #include <wx/validate.h>
 #include <wx/variant.h>
 #include <wx/vscroll.h>
@@ -3273,6 +3274,45 @@ protected:
     bool OnGetItemIsChecked(long item) const override;
     int OnGetItemColumnImage(long item, long column) const override;
     wxItemAttr* OnGetItemAttr(long item) const override;
+};
+
+// ---------------------------------------------------------------------------
+// wxTreeListItemComparator ordering callback
+// ---------------------------------------------------------------------------
+//
+// wxTreeListItemComparator::Compare() is pure virtual, so a foreign language cannot
+// supply an ordering for wxTreeListCtrl::SetItemComparator() without a helper.  This one
+// forwards Compare() to a single callback with the uniform first-argument-is-the-object
+// shape; treelist/first/second are pointers that are valid only for the duration of the
+// call (first and second name the by-value parameters, so they are the callee's copies).
+// A value-returning hook publishes its answer with SetCompareResult() before it returns.
+typedef int (*kwxTreeListItemComparatorFunc)(void* pObject, void* treelist, unsigned column,
+                                             void* first, void* second);
+
+class kwxTreeListItemComparator : public wxTreeListItemComparator
+{
+private:
+    void* m_object;
+    kwxTreeListItemComparatorFunc m_compare_func;
+    // Scratch slot the SetCompareResult publisher fills; see kwxAppConsole.
+    kwxHookResult m_hook_result;
+
+public:
+    explicit kwxTreeListItemComparator(void* pObject);
+
+    void SetOnCompare(void* pFunction)
+    {
+        m_compare_func = std::bit_cast<kwxTreeListItemComparatorFunc>(pFunction);
+    }
+
+    void SetCompareResult(int result)
+    {
+        m_hook_result.value = result;
+        m_hook_result.publish = true;
+    }
+
+    int Compare(wxTreeListCtrl* treelist, unsigned column, wxTreeListItem first,
+                wxTreeListItem second) override;
 };
 
 #if defined(_MSC_VER)

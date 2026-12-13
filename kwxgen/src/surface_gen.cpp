@@ -1221,12 +1221,41 @@ namespace
                base.starts_with("kwx");
     }
 
+    // True when a parameter's header default is a default construction of its own type
+    // (`const wxBitmapBundle& icon = wxBitmapBundle{}`, `const wxString& text = wxString()`).
+    // Such a parameter is genuinely omittable, so NULL can stand for "use the default": the
+    // body substitutes the same default construction instead of dereferencing the pointer.
+    // A default that is anything else (`= "name"`, `= wxID_ANY`, `= wxDefaultPosition`) is
+    // NOT covered -- substituting `T()` there would silently pick a different value than the
+    // header's default, which is worse than requiring the caller to pass it.
+    [[nodiscard]] bool IsDefaultConstructedDefault(const CppParam& param, const std::string& base)
+    {
+        if (!param.has_default || base.empty())
+        {
+            return false;
+        }
+        std::string value;
+        for (const char character: param.default_value)
+        {
+            if (std::isspace(static_cast<unsigned char>(character)) == 0)
+            {
+                value.push_back(character);
+            }
+        }
+        return value == base + "{}" || value == base + "()";
+    }
+
     [[nodiscard]] MappedParameter MapParameter(const TypeInfo& info, const std::string& name,
-                                               ParameterContext& context)
+                                               ParameterContext& context,
+                                               bool default_constructed = false)
     {
         MappedParameter mapped;
         const std::string param_name = name.empty() ? "value" : name;
         const std::string unique_name = UniqueName(param_name, context.used_names);
+        // A header default of `T()` makes the argument omittable, which for a class value
+        // means "NULL selects the default" -- the same treatment a `nullable` annotation asks
+        // for, so the two are folded together here.
+        const bool nullable_parameter = context.nullable || default_constructed;
 
         // void* -- an opaque handle the caller owns.
         if (info.base == "void")
@@ -1270,7 +1299,7 @@ namespace
             }
             mapped.ffi_decl = std::format("TClass(wxString) {}", unique_name);
             mapped.cpp_decl = std::format("wxString* {}", unique_name);
-            if (context.nullable && !info.is_pointer)
+            if (nullable_parameter && !info.is_pointer)
             {
                 mapped.call_arg = std::format("({0} ? *{0} : wxString())", unique_name);
                 mapped.review = "nullable-string-parameter";
@@ -1435,7 +1464,7 @@ namespace
             mapped.ok = true;
             mapped.ffi_decl = std::format("TClass({}) {}", info.base, unique_name);
             mapped.cpp_decl = std::format("{}* {}", info.base, unique_name);
-            if (context.nullable)
+            if (nullable_parameter)
             {
                 mapped.call_arg = info.is_pointer ?
                                       unique_name :
@@ -2063,7 +2092,8 @@ namespace
         for (const CppParam& param: function.params)
         {
             const TypeInfo info = AnalyzeType(param.type);
-            MappedParameter mapped = MapParameter(info, param.name, parameter_context);
+            MappedParameter mapped = MapParameter(info, param.name, parameter_context,
+                                                  IsDefaultConstructedDefault(param, info.base));
             if (!mapped.ok)
             {
                 build.skip_reason = std::format("unrepresentable-parameter:{}", info.text);

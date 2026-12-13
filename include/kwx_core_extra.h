@@ -94,7 +94,10 @@ TClassDef(wxSecretValue) TClass(wxSecretValue)
 size_t wxSecretValue_CopyData(TSelf(wxSecretValue) pObject, TBytesOut data);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 size_t wxSecretValue_GetSize(TSelf(wxSecretValue) pObject);
-void wxSecretValue_WipeString(TClass(wxString) str);
+// Wipes the caller's wxString buffer in place.  The parameter is TClassOut: the callee
+// writes through the pointer the caller owns.  A binding that converted a host string into a
+// temporary and freed it would wipe the temporary and leave the caller's buffer untouched.
+void wxSecretValue_WipeString(TClassOut(wxString) str);
 TClass(wxSecretValue) wxSecretValue_CreateDefault();
 void wxSecretValue_Delete(TSelf(wxSecretValue) pObject);
 TBool wxSecretValue_IsOk(TSelf(wxSecretValue) pObject);
@@ -109,11 +112,15 @@ TBool wxSecretValue_IsEqual(TSelf(wxSecretValue) pObject, TClass(wxSecretValue) 
 TClassDef(wxSecretStore) TClassOwned(wxSecretStore) wxSecretStore_GetDefault();
 void wxSecretStore_Delete(TSelf(wxSecretStore) pObject);
 TBool wxSecretStore_IsOk(TSelf(wxSecretStore) pObject);
-TBool wxSecretStore_IsOkWithError(TSelf(wxSecretStore) pObject, TClass(wxString) error_message);
+// Both out-parameters are TClassOut: the callee fills the caller-allocated wxString, which the
+// caller reads back and deletes.  A TClass input spelling would discard the written text.
+TBool wxSecretStore_IsOkWithError(TSelf(wxSecretStore) pObject, TClassOut(wxString) error_message);
 TBool wxSecretStore_Save(TSelf(wxSecretStore) pObject, TClass(wxString) service,
                          TClass(wxString) username, TClass(wxSecretValue) password);
+// `service` is an input; `username` is written back by the callee, so it is TClassOut and the
+// caller passes a wxString it allocated and still owns after the call.
 TBool wxSecretStore_Load(TSelf(wxSecretStore) pObject, TClass(wxString) service,
-                         TClass(wxString) username, TClass(wxSecretValue) password);
+                         TClassOut(wxString) username, TClassOut(wxSecretValue) password);
 TBool wxSecretStore_DeleteSecret(TSelf(wxSecretStore) pObject, TClass(wxString) service);
 
 // ---------------------------------------------------------------------------
