@@ -209,3 +209,23 @@ if(kwxfi_shared_target)
     )
     set_tests_properties(symbol_resolve PROPERTIES LABELS library)
 endif()
+
+# A header default of `T{}`/`T()` makes a class parameter omittable, so the generated body
+# must null-test it. Regression guard for the kwxLua `wxBackstage:AddButton` report: the
+# generated source is read directly (no library needed), and when a shared library exists
+# the runtime leg proves NULL selects the default instead of dereferencing address 0.
+set(backstage_default_args_library_args "")
+if(kwxfi_shared_target)
+    set(backstage_default_args_library_args
+        "--library" "$<TARGET_FILE:${kwxfi_shared_target}>")
+endif()
+add_test(NAME backstage_default_args
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_LIST_DIR}/issue_tests/verify_backstage_defaults/repro.py"
+        --root "${KWXFFI_ROOT}"
+        ${backstage_default_args_library_args}
+)
+set_tests_properties(backstage_default_args PROPERTIES
+    LABELS cheap
+    SKIP_RETURN_CODE 77
+)

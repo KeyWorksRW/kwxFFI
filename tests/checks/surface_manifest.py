@@ -106,13 +106,23 @@ OWNED_PAIR = ("wxVersionString", "wxGetOsDescription")
 BORROWED_GETTER = "wxGetOsName"
 MIN_OWNED_FREE = 50
 
+# Go binds a class static as a package-level function inside `<class>_gen.go`, so these are
+# first-class `free` items with a per-item `file` — not `raw` C symbols. The manifest used to
+# record them only as `raw`, which made `key_wx_surface` answer "no wrapped replacement exists"
+# for a function the runtime actually calls.
+GO_STATIC_FREE = {
+    "SecretStore_GetDefault": "secretstore_gen.go",
+    "SecretValue_Wipe": "secretvalue_gen.go",
+    "SecretValue_WipeString": "secretvalue_gen.go",
+}
+
 TOP_LEVEL_KEYS = frozenset(
     "schema lang profile lib kwxgen digest errors warnings counts files appFiles "
     "classes constants events keys free helpers app skipped".split()
 )
 ITEM_KEYS = frozenset(
     "name cpp kind params ret line static from owned dispose failure notes summary "
-    "usage form type value".split()
+    "usage form type value file".split()
 )
 
 MEGABYTE = 1024 * 1024
@@ -625,6 +635,43 @@ def check_app_files(
             )
 
 
+def check_static_free_functions(manifests: Dict[str, dict], findings: List[str], notes: List[str]) -> None:
+    """Rule 8: a class static bound at package scope is a `free` item, never only `raw`."""
+    go = manifests.get("go")
+    if go is None:
+        return
+    free = {item.get("name"): item for item in items_of(go, "free")}
+    raw_owner = {}
+    for record in go.get("classes", []):
+        for raw_symbol in record.get("raw", []) or []:
+            raw_owner[raw_symbol] = record.get("name")
+
+    for name, expected_file in GO_STATIC_FREE.items():
+        item = free.get(name)
+        if item is None:
+            findings.append(
+                f"static-free-functions: go: {name} is not a free item (it resolves as raw or missing)"
+            )
+            continue
+        if item.get("file") != expected_file:
+            findings.append(
+                f"static-free-functions: go: {name}.file is {item.get('file')!r}, "
+                f"expected {expected_file!r}"
+            )
+        line = item.get("line")
+        if not isinstance(line, int) or isinstance(line, bool) or line <= 0:
+            findings.append(f"static-free-functions: go: {name} has line {line!r}")
+        # The C symbol stays in the owning class's `raw` list by design (it records the
+        # unexported symbol the wrapper calls), so its presence there is expected, not a bug:
+        # resolution reaches the `free` item first because exact items are searched before raw.
+        owner = raw_owner.get(name) or raw_owner.get(f"wx{name}")
+        if owner is not None:
+            notes.append(f"static-free-functions: go: {name} also kept in {owner}.raw by design")
+    notes.append(
+        f"static-free-functions: checked {len(GO_STATIC_FREE)} Go class static(s)"
+    )
+
+
 def check_schema_additive(manifests: Dict[str, dict], findings: List[str]) -> None:
     """Rule 8: the extension is additive and stays inside the allow-lists."""
     for lang in LANGUAGES:
@@ -771,6 +818,7 @@ def main(argv: List[str] | None = None) -> int:
             check_line_provenance(manifests, root, findings, notes, app_trees)
         check_app_files(manifests, root, findings, notes)
         check_schema_additive(manifests, findings)
+        check_static_free_functions(manifests, findings, notes)
         if all(path.is_file() for path in manifest_paths.values()):
             notes.append(check_size(manifest_paths, findings))
 

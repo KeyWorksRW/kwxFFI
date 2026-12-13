@@ -135,6 +135,17 @@ def main(argv: list[str] | None = None) -> int:
 
     kwxgen = discover_kwxgen(root, options.kwxgen)
 
+    # The backstage-default reproducer reads the generated source (no kwxgen run) and,
+    # when a shared library exists, boots one to prove a NULL argument selects the
+    # header default. It exits 77 when neither is available, so it runs in every mode.
+    status = run_check(
+        "backstage_default_args",
+        SCRIPT_DIR / "issue_tests" / "verify_backstage_defaults" / "repro.py",
+        ["--root", str(root)],
+        root,
+    )
+    results.append(("backstage_default_args", status))
+
     if options.static:
         print("--- binding_coverage: not run (--static)")
         print("--- export_snapshot: not run (--static)")

@@ -99,6 +99,12 @@ build-Release.ninja`.
   (exit 77) when no `kwxgen` binary is available, like `binding_coverage`.
 - `parser_tests` — assert-based tests for the kwxgen parsers and the export
   symbol collector.
+- `backstage_default_args` — the kwxLua `wxBackstage:AddButton` regression. It reads
+  `src/gen/kwx_gen_classes.cpp` and asserts every body whose header default is `T{}`/`T()`
+  null-tests the parameter (and that a `*wxBLACK`/`wxDefaultPosition` default stays
+  strict), then — when a shared library exists — boots a GUI application and calls those
+  members with NULL to prove the default is substituted instead of address 0 being
+  dereferenced. Skips (exit 77) when neither the generated source nor a library is found.
 
 ## Behaviour probes (Phase 7)
 
