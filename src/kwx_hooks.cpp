@@ -74,20 +74,34 @@ kwxAppConsole::kwxAppConsole(void* pObject) : wxAppConsole()
 
 bool kwxAppConsole::OnInit()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_init_func)
     {
         return wxAppConsole::OnInit();
     }
-    return m_on_init_func(m_object) != 0;
+    const int callback_result = m_on_init_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxAppConsole::OnCmdLineParsed(wxCmdLineParser& parser)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_cmd_line_parsed_func)
     {
         return wxAppConsole::OnCmdLineParsed(parser);
     }
-    return m_on_cmd_line_parsed_func(m_object, &parser) != 0;
+    const int callback_result = m_on_cmd_line_parsed_func(m_object, &parser);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxAppConsole::OnInitCmdLine(wxCmdLineParser& parser)
@@ -102,20 +116,34 @@ void kwxAppConsole::OnInitCmdLine(wxCmdLineParser& parser)
 
 int kwxAppConsole::OnExit()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_exit_func)
     {
         return wxAppConsole::OnExit();
     }
-    return m_on_exit_func(m_object);
+    const int callback_result = m_on_exit_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 int kwxAppConsole::OnRun()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_run_func)
     {
         return wxAppConsole::OnRun();
     }
-    return m_on_run_func(m_object);
+    const int callback_result = m_on_run_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 void kwxAppConsole::OnAssertFailure(const wxChar* file, int line, const wxChar* func,
@@ -174,20 +202,34 @@ void kwxAppConsole::OnUnhandledException()
 
 bool kwxAppConsole::OnExceptionInMainLoop()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_exception_in_main_loop_func)
     {
         return wxAppConsole::OnExceptionInMainLoop();
     }
-    return m_on_exception_in_main_loop_func(m_object) != 0;
+    const int callback_result = m_on_exception_in_main_loop_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxAppConsole::StoreCurrentException()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_store_current_exception_func)
     {
         return wxAppConsole::StoreCurrentException();
     }
-    return m_store_current_exception_func(m_object) != 0;
+    const int callback_result = m_store_current_exception_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxAppConsole::RethrowStoredException()
@@ -202,11 +244,20 @@ void kwxAppConsole::RethrowStoredException()
 
 wxAppTraits* kwxAppConsole::CreateTraits()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_create_traits_func)
     {
         return wxAppConsole::CreateTraits();
     }
-    return static_cast<wxAppTraits*>(m_create_traits_func(m_object));
+    // The original typed-callback contract returned the callback's own pointer, so a runtime
+    // that can return a value keeps working; a void-only runtime publishes it instead.
+    wxAppTraits* const callback_result = static_cast<wxAppTraits*>(m_create_traits_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result != nullptr ? callback_result : wxAppConsole::CreateTraits();
+    }
+    return reinterpret_cast<wxAppTraits*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 // ---------------------------------------------------------------------------
@@ -236,29 +287,50 @@ kwxApp::kwxApp(void* pObject) : wxApp()
 
 bool kwxApp::OnInit()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_init_func)
     {
         return wxApp::OnInit();
     }
-    return m_on_init_func(m_object) != 0;
+    const int callback_result = m_on_init_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 int kwxApp::OnRun()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_run_func)
     {
         return wxApp::OnRun();
     }
-    return m_on_run_func(m_object);
+    const int callback_result = m_on_run_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 bool kwxApp::OnCmdLineParsed(wxCmdLineParser& parser)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_cmd_line_parsed_func)
     {
         return wxApp::OnCmdLineParsed(parser);
     }
-    return m_on_cmd_line_parsed_func(m_object, &parser) != 0;
+    const int callback_result = m_on_cmd_line_parsed_func(m_object, &parser);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxApp::OnInitCmdLine(wxCmdLineParser& parser)
@@ -273,29 +345,50 @@ void kwxApp::OnInitCmdLine(wxCmdLineParser& parser)
 
 int kwxApp::OnExit()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_exit_func)
     {
         return wxApp::OnExit();
     }
-    return m_on_exit_func(m_object);
+    const int callback_result = m_on_exit_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 int kwxApp::FilterEvent(wxEvent& event)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_filter_event_func)
     {
         return wxApp::FilterEvent(event);
     }
-    return m_filter_event_func(m_object, &event);
+    const int callback_result = m_filter_event_func(m_object, &event);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 wxClassInfo* kwxApp::GetClassInfo() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_get_class_info_func)
     {
         return wxApp::GetClassInfo();
     }
-    return static_cast<wxClassInfo*>(m_get_class_info_func(m_object));
+    wxClassInfo* const callback_result = static_cast<wxClassInfo*>(m_get_class_info_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result != nullptr ? callback_result : wxApp::GetClassInfo();
+    }
+    return reinterpret_cast<wxClassInfo*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 void kwxApp::OnAssertFailure(const wxChar* file, int line, const wxChar* func, const wxChar* cond,
@@ -318,11 +411,18 @@ void kwxApp::OnAssertFailure(const wxChar* file, int line, const wxChar* func, c
 
 wxAppTraits* kwxApp::CreateTraits()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_create_traits_func)
     {
         return wxApp::CreateTraits();
     }
-    return static_cast<wxAppTraits*>(m_create_traits_func(m_object));
+    wxAppTraits* const callback_result = static_cast<wxAppTraits*>(m_create_traits_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result != nullptr ? callback_result : wxApp::CreateTraits();
+    }
+    return reinterpret_cast<wxAppTraits*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 // wxApp owns the same five exception hooks as wxAppConsole.  They exist on the
@@ -350,20 +450,34 @@ void kwxApp::OnUnhandledException()
 
 bool kwxApp::OnExceptionInMainLoop()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_exception_in_main_loop_func)
     {
         return wxApp::OnExceptionInMainLoop();
     }
-    return m_on_exception_in_main_loop_func(m_object) != 0;
+    const int callback_result = m_on_exception_in_main_loop_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxApp::StoreCurrentException()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_store_current_exception_func)
     {
         return wxApp::StoreCurrentException();
     }
-    return m_store_current_exception_func(m_object) != 0;
+    const int callback_result = m_store_current_exception_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxApp::RethrowStoredException()
@@ -390,11 +504,18 @@ kwxObject::kwxObject(void* pObject) : wxObject()
 
 wxClassInfo* kwxObject::GetClassInfo() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_get_class_info_func)
     {
         return wxObject::GetClassInfo();
     }
-    return static_cast<wxClassInfo*>(m_get_class_info_func(m_object));
+    wxClassInfo* const callback_result = static_cast<wxClassInfo*>(m_get_class_info_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result != nullptr ? callback_result : wxObject::GetClassInfo();
+    }
+    return reinterpret_cast<wxClassInfo*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 // ---------------------------------------------------------------------------
@@ -441,11 +562,18 @@ kwxEvtHandler::kwxEvtHandler(void* pObject) : wxEvtHandler()
 
 bool kwxEvtHandler::ProcessEvent(wxEvent& event)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_process_event_func)
     {
         return wxEvtHandler::ProcessEvent(event);
     }
-    return m_process_event_func(m_object, &event) != 0;
+    const int callback_result = m_process_event_func(m_object, &event);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -491,20 +619,34 @@ kwxPanel::kwxPanel(void* pObject, wxWindow* parent, wxWindowID id, const wxPoint
 
 bool kwxPanel::TransferDataFromWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_transfer_data_from_window_func)
     {
         return wxPanel::TransferDataFromWindow();
     }
-    return m_transfer_data_from_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_from_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxPanel::TransferDataToWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_transfer_data_to_window_func)
     {
         return wxPanel::TransferDataToWindow();
     }
-    return m_transfer_data_to_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_to_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 wxSize kwxPanel::DoGetBestClientSize() const
@@ -584,11 +726,18 @@ wxSize kwxScrolledWindow::GetSizeAvailableForScrollTarget(const wxSize& size)
 
 bool kwxScrolledWindow::ShouldScrollToChildOnFocus(wxWindow* child)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_should_scroll_to_child_func)
     {
         return wxScrolledWindow::ShouldScrollToChildOnFocus(child);
     }
-    return m_should_scroll_to_child_func(m_object, (void*) child) != 0;
+    const int callback_result = m_should_scroll_to_child_func(m_object, (void*) child);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxScrolledWindow::ScrollWindow(int dx, int dy, const wxRect* rect)
@@ -629,20 +778,34 @@ kwxDialog::kwxDialog(void* pObject, wxWindow* parent, wxWindowID id, const wxStr
 
 bool kwxDialog::TransferDataFromWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_transfer_data_from_window_func)
     {
         return wxDialog::TransferDataFromWindow();
     }
-    return m_transfer_data_from_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_from_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxDialog::TransferDataToWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_transfer_data_to_window_func)
     {
         return wxDialog::TransferDataToWindow();
     }
-    return m_transfer_data_to_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_to_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,38 +1164,73 @@ kwxValidator::kwxValidator(void* pObject) : wxValidator()
 
 wxObject* kwxValidator::Clone() const
 {
+    m_clone_result.publish = false;
+    m_clone_result.value = 0;
     if (!m_clone_func)
     {
         return wxValidator::Clone();
     }
-    return static_cast<wxObject*>(m_clone_func(m_object));
+    // The original typed-callback contract returned the pointer the callback produced, so a
+    // runtime that can return a value keeps working; a void-only runtime publishes the same
+    // pointer through SetCloneResult instead.
+    wxObject* const callback_result = static_cast<wxObject*>(m_clone_func(m_object));
+    if (m_clone_result.publish)
+    {
+        return reinterpret_cast<wxObject*>(static_cast<std::intptr_t>(m_clone_result.value));
+    }
+    if (callback_result != nullptr)
+    {
+        return callback_result;
+    }
+    return wxValidator::Clone();
 }
 
 bool kwxValidator::Validate(wxWindow* parent)
 {
+    m_validate_result.publish = false;
+    m_validate_result.value = 0;
     if (!m_validate_func)
     {
         return wxValidator::Validate(parent);
     }
-    return m_validate_func(m_object, parent) != 0;
+    const int callback_result = m_validate_func(m_object, parent);
+    if (m_validate_result.publish)
+    {
+        return m_validate_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxValidator::TransferFromWindow()
 {
+    m_transfer_from_result.publish = false;
+    m_transfer_from_result.value = 0;
     if (!m_transfer_from_window_func)
     {
         return wxValidator::TransferFromWindow();
     }
-    return m_transfer_from_window_func(m_object) != 0;
+    const int callback_result = m_transfer_from_window_func(m_object);
+    if (m_transfer_from_result.publish)
+    {
+        return m_transfer_from_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxValidator::TransferToWindow()
 {
+    m_transfer_to_result.publish = false;
+    m_transfer_to_result.value = 0;
     if (!m_transfer_to_window_func)
     {
         return wxValidator::TransferToWindow();
     }
-    return m_transfer_to_window_func(m_object) != 0;
+    const int callback_result = m_transfer_to_window_func(m_object);
+    if (m_transfer_to_result.publish)
+    {
+        return m_transfer_to_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1133,12 +1331,20 @@ kwxHtmlListBox::kwxHtmlListBox(void* pObject, wxWindow* parent, wxWindowID id, c
 
 wxString kwxHtmlListBox::OnGetItem(size_t n) const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_get_item_func)
     {
         return wxString();
     }
 
     void* raw_item = m_on_get_item_func(m_object, n);
+    if (m_hook_result.publish)
+    {
+        const char* const published_item =
+            reinterpret_cast<const char*>(static_cast<std::intptr_t>(m_hook_result.value));
+        return published_item ? wxString(published_item) : wxString();
+    }
     if (!raw_item)
     {
         return wxString();
@@ -1149,6 +1355,8 @@ wxString kwxHtmlListBox::OnGetItem(size_t n) const
 
 wxColour kwxHtmlListBox::GetSelectedTextColour(const wxColour& colFg) const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_get_selected_text_colour_func)
     {
         return wxHtmlListBox::GetSelectedTextColour(colFg);
@@ -1156,6 +1364,21 @@ wxColour kwxHtmlListBox::GetSelectedTextColour(const wxColour& colFg) const
 
     wxColour* raw_colour =
         static_cast<wxColour*>(m_get_selected_text_colour_func(m_object, (void*) &colFg));
+    if (m_hook_result.publish)
+    {
+        // The published pointer is borrowed; the callback's own result keeps the
+        // class's existing ownership rule (this class deletes it).
+        const wxColour* const published_colour =
+            reinterpret_cast<const wxColour*>(static_cast<std::intptr_t>(m_hook_result.value));
+        if (raw_colour != nullptr && raw_colour != published_colour)
+        {
+            delete raw_colour;
+        }
+        if (published_colour != nullptr)
+        {
+            return *published_colour;
+        }
+    }
     if (!raw_colour)
     {
         return wxHtmlListBox::GetSelectedTextColour(colFg);
@@ -1209,6 +1432,8 @@ void kwxVListBox::OnDrawSeparator(wxDC& dc, wxRect& rect, size_t n) const
 
 wxCoord kwxVListBox::OnMeasureItem(size_t n) const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_on_measure_item_func)
     {
         // OnMeasureItem() is pure virtual, so there is no base implementation to
@@ -1218,6 +1443,10 @@ wxCoord kwxVListBox::OnMeasureItem(size_t n) const
     }
 
     const int item_height = m_on_measure_item_func(m_object, n);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
     if (item_height < 0)
     {
         return GetCharHeight();
@@ -1244,14 +1473,21 @@ int kwxRendererNative::DrawHeaderButton(wxWindow* win, wxDC& dc, const wxRect& r
                                         wxHeaderSortIconType sortArrow,
                                         wxHeaderButtonParams* params)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_draw_header_button_func)
     {
         return wxDelegateRendererNative::DrawHeaderButton(win, dc, rect, flags, sortArrow, params);
     }
 
     const wxRect mutable_rect = rect;
-    return m_draw_header_button_func(m_object, win, &dc, (void*) &mutable_rect, flags,
-                                     (int) sortArrow, params);
+    const int callback_result = m_draw_header_button_func(m_object, win, &dc, (void*) &mutable_rect,
+                                                          flags, (int) sortArrow, params);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 wxRendererVersion kwxRendererNative::GetVersion() const
@@ -1283,6 +1519,8 @@ kwxModalDialogHook::kwxModalDialogHook(void* pObject) : wxModalDialogHook()
 
 int kwxModalDialogHook::Enter(wxDialog* dialog)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_capture_enter_dialog)
     {
         // A void-capable binding cannot return an id, so its callback's return
@@ -1300,7 +1538,12 @@ int kwxModalDialogHook::Enter(wxDialog* dialog)
         // returns to let the dialog be shown (wx/modalhook.h:66-69).
         return wxID_NONE;
     }
-    return m_enter_func(m_object, dialog);
+    const int callback_result = m_enter_func(m_object, dialog);
+    if (m_hook_result.publish)
+    {
+        return static_cast<int>(m_hook_result.value);
+    }
+    return callback_result;
 }
 
 void kwxModalDialogHook::Exit(wxDialog* dialog)
@@ -1332,29 +1575,51 @@ kwxAddRemoveAdaptor::kwxAddRemoveAdaptor(void* pObject)
 
 wxWindow* kwxAddRemoveAdaptor::GetItemsCtrl() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_get_items_ctrl_func)
     {
         return m_items_ctrl;
     }
-    return static_cast<wxWindow*>(m_get_items_ctrl_func(m_object, nullptr, nullptr));
+    wxWindow* const callback_result =
+        static_cast<wxWindow*>(m_get_items_ctrl_func(m_object, nullptr, nullptr));
+    if (!m_hook_result.publish)
+    {
+        return callback_result != nullptr ? callback_result : m_items_ctrl;
+    }
+    return reinterpret_cast<wxWindow*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 bool kwxAddRemoveAdaptor::CanAdd() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_can_add_func)
     {
         return m_can_add;
     }
-    return m_can_add_func(m_object, nullptr, nullptr) != 0;
+    const int callback_result = m_can_add_func(m_object, nullptr, nullptr);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxAddRemoveAdaptor::CanRemove() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_can_remove_func)
     {
         return m_can_remove;
     }
-    return m_can_remove_func(m_object, nullptr, nullptr) != 0;
+    const int callback_result = m_can_remove_func(m_object, nullptr, nullptr);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxAddRemoveAdaptor::OnAdd()
@@ -1611,6 +1876,8 @@ kwxAppTraits::kwxAppTraits(void* pObject) : wxConsoleAppTraits()
 
 wxLog* kwxAppTraits::CreateLogTarget()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_log_target)
     {
         return m_log_target;
@@ -1619,16 +1886,29 @@ wxLog* kwxAppTraits::CreateLogTarget()
     {
         return wxConsoleAppTraits::CreateLogTarget();
     }
-    return (wxLog*) m_create_log_target_func(m_object);
+    wxLog* const callback_result = static_cast<wxLog*>(m_create_log_target_func(m_object));
+    if (m_hook_result.publish)
+    {
+        return reinterpret_cast<wxLog*>(static_cast<std::intptr_t>(m_hook_result.value));
+    }
+    return callback_result;
 }
 
 wxRendererNative* kwxAppTraits::CreateRenderer()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_create_renderer_func)
     {
         return wxConsoleAppTraits::CreateRenderer();
     }
-    return (wxRendererNative*) m_create_renderer_func(m_object);
+    wxRendererNative* const callback_result =
+        static_cast<wxRendererNative*>(m_create_renderer_func(m_object));
+    if (m_hook_result.publish)
+    {
+        return reinterpret_cast<wxRendererNative*>(static_cast<std::intptr_t>(m_hook_result.value));
+    }
+    return callback_result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1645,9 +1925,19 @@ kwxEvent::kwxEvent(void* pObject) : wxEvent()
 
 wxEvent* kwxEvent::Clone() const
 {
-    if (m_clone_func)
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
+    // The original typed-callback contract returned the cloned event, so a runtime that can
+    // return a value keeps working; a void-only runtime publishes it instead.
+    wxEvent* const callback_result =
+        m_clone_func ? static_cast<wxEvent*>(m_clone_func(m_object)) : nullptr;
+    if (m_hook_result.publish)
     {
-        return (wxEvent*) m_clone_func(m_object);
+        return reinterpret_cast<wxEvent*>(static_cast<std::intptr_t>(m_hook_result.value));
+    }
+    if (callback_result != nullptr)
+    {
+        return callback_result;
     }
 
     // Clone() is pure virtual, so there is no base implementation.  wxEvent is
@@ -1672,17 +1962,26 @@ kwxVariantData::kwxVariantData(void* pObject) : wxVariantData()
 
 bool kwxVariantData::Eq(wxVariantData& data) const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_eq_func)
     {
         // Eq() is pure virtual, so there is no base implementation.  Comparing
         // by address is the identity comparison a port gets by default.
         return &data == this;
     }
-    return m_eq_func(m_object, &data) != 0;
+    const int callback_result = m_eq_func(m_object, &data);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 wxString kwxVariantData::GetType() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_get_type_func)
     {
         // GetType() is also pure virtual; an empty name is the neutral answer.
@@ -1690,6 +1989,12 @@ wxString kwxVariantData::GetType() const
     }
 
     const char* const type_name = (const char*) m_get_type_func(m_object);
+    if (m_hook_result.publish)
+    {
+        const char* const published_name =
+            reinterpret_cast<const char*>(static_cast<std::intptr_t>(m_hook_result.value));
+        return published_name ? wxString::FromUTF8(published_name) : wxString();
+    }
     return type_name ? wxString::FromUTF8(type_name) : wxString();
 }
 
@@ -1712,6 +2017,8 @@ kwxWizardPage::kwxWizardPage(void* pObject) : wxWizardPage()
 
 wxWizardPage* kwxWizardPage::GetNext() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_get_next_out_func)
     {
         void* page = nullptr;
@@ -1725,11 +2032,18 @@ wxWizardPage* kwxWizardPage::GetNext() const
     {
         return nullptr;
     }
-    return (wxWizardPage*) m_get_next_func(m_object);
+    wxWizardPage* const callback_result = static_cast<wxWizardPage*>(m_get_next_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result;
+    }
+    return reinterpret_cast<wxWizardPage*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 wxWizardPage* kwxWizardPage::GetPrev() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_get_prev_out_func)
     {
         void* page = nullptr;
@@ -1741,11 +2055,18 @@ wxWizardPage* kwxWizardPage::GetPrev() const
     {
         return nullptr;
     }
-    return (wxWizardPage*) m_get_prev_func(m_object);
+    wxWizardPage* const callback_result = static_cast<wxWizardPage*>(m_get_prev_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result;
+    }
+    return reinterpret_cast<wxWizardPage*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 bool kwxWizardPage::TransferDataFromWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_transfer_data_from_window_out_func)
     {
         int result = 1;
@@ -1757,11 +2078,18 @@ bool kwxWizardPage::TransferDataFromWindow()
     {
         return wxWizardPage::TransferDataFromWindow();
     }
-    return m_transfer_data_from_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_from_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxWizardPage::TransferDataToWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_transfer_data_to_window_out_func)
     {
         int result = 1;
@@ -1773,7 +2101,12 @@ bool kwxWizardPage::TransferDataToWindow()
     {
         return wxWizardPage::TransferDataToWindow();
     }
-    return m_transfer_data_to_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_to_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1802,6 +2135,8 @@ kwxWizardPageSimple::kwxWizardPageSimple(void* pObject, wxWizard* parent, wxWiza
 
 wxWizardPage* kwxWizardPageSimple::GetNext() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_get_next_out_func)
     {
         void* page = nullptr;
@@ -1813,11 +2148,18 @@ wxWizardPage* kwxWizardPageSimple::GetNext() const
     {
         return wxWizardPageSimple::GetNext();
     }
-    return (wxWizardPage*) m_get_next_func(m_object);
+    wxWizardPage* const callback_result = static_cast<wxWizardPage*>(m_get_next_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result;
+    }
+    return reinterpret_cast<wxWizardPage*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 wxWizardPage* kwxWizardPageSimple::GetPrev() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_get_prev_out_func)
     {
         void* page = nullptr;
@@ -1829,11 +2171,18 @@ wxWizardPage* kwxWizardPageSimple::GetPrev() const
     {
         return wxWizardPageSimple::GetPrev();
     }
-    return (wxWizardPage*) m_get_prev_func(m_object);
+    wxWizardPage* const callback_result = static_cast<wxWizardPage*>(m_get_prev_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result;
+    }
+    return reinterpret_cast<wxWizardPage*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 bool kwxWizardPageSimple::TransferDataFromWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_transfer_data_from_window_out_func)
     {
         int result = 1;
@@ -1845,11 +2194,18 @@ bool kwxWizardPageSimple::TransferDataFromWindow()
     {
         return wxWizardPageSimple::TransferDataFromWindow();
     }
-    return m_transfer_data_from_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_from_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxWizardPageSimple::TransferDataToWindow()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (m_transfer_data_to_window_out_func)
     {
         int result = 1;
@@ -1861,7 +2217,12 @@ bool kwxWizardPageSimple::TransferDataToWindow()
     {
         return wxWizardPageSimple::TransferDataToWindow();
     }
-    return m_transfer_data_to_window_func(m_object) != 0;
+    const int callback_result = m_transfer_data_to_window_func(m_object);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1890,20 +2251,34 @@ void kwxPopupTransientWindow::Popup(wxWindow* focus)
 
 bool kwxPopupTransientWindow::Show(bool show)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_show_func)
     {
         return wxPopupTransientWindow::Show(show);
     }
-    return m_show_func(m_object, show ? 1 : 0) != 0;
+    const int callback_result = m_show_func(m_object, show ? 1 : 0);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 bool kwxPopupTransientWindow::ProcessLeftDown(wxMouseEvent& event)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_process_left_down_func)
     {
         return wxPopupTransientWindow::ProcessLeftDown(event);
     }
-    return m_process_left_down_func(m_object, &event) != 0;
+    const int callback_result = m_process_left_down_func(m_object, &event);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 void kwxPopupTransientWindow::OnDismiss()
@@ -2046,11 +2421,18 @@ bool kwxDocument::DoSaveDocument(const wxString& file)
 
 wxClassInfo* kwxDocument::GetClassInfo() const
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_get_class_info_func)
     {
         return wxDocument::GetClassInfo();
     }
-    return (wxClassInfo*) m_get_class_info_func(m_object);
+    wxClassInfo* const callback_result = static_cast<wxClassInfo*>(m_get_class_info_func(m_object));
+    if (!m_hook_result.publish)
+    {
+        return callback_result != nullptr ? callback_result : wxDocument::GetClassInfo();
+    }
+    return reinterpret_cast<wxClassInfo*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 bool kwxDocument::IsModified() const
@@ -2215,20 +2597,35 @@ kwxFileSystemHandler::kwxFileSystemHandler(void* pObject) : wxFileSystemHandler(
 
 bool kwxFileSystemHandler::CanOpen(const wxString& location)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_can_open_func)
     {
         return false;
     }
-    return m_can_open_func(m_object, (void*) &location) != 0;
+    const int callback_result = m_can_open_func(m_object, (void*) &location);
+    if (m_hook_result.publish)
+    {
+        return m_hook_result.value != 0;
+    }
+    return callback_result != 0;
 }
 
 wxFSFile* kwxFileSystemHandler::OpenFile(wxFileSystem& fs, const wxString& location)
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_open_file_func)
     {
         return nullptr;
     }
-    return (wxFSFile*) m_open_file_func(m_object, &fs, (void*) &location);
+    wxFSFile* const callback_result =
+        static_cast<wxFSFile*>(m_open_file_func(m_object, &fs, (void*) &location));
+    if (!m_hook_result.publish)
+    {
+        return callback_result;
+    }
+    return reinterpret_cast<wxFSFile*>(static_cast<std::intptr_t>(m_hook_result.value));
 }
 
 // ---------------------------------------------------------------------------
@@ -2247,6 +2644,8 @@ kwxHtmlTagHandler::kwxHtmlTagHandler(void* pObject) : wxHtmlTagHandler()
 
 wxString kwxHtmlTagHandler::GetSupportedTags()
 {
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
     if (!m_supported_tags.empty())
     {
         return m_supported_tags;
@@ -2259,6 +2658,12 @@ wxString kwxHtmlTagHandler::GetSupportedTags()
     }
 
     const char* const tags = (const char*) m_get_supported_tags_func(m_object);
+    if (m_hook_result.publish)
+    {
+        const char* const published_tags =
+            reinterpret_cast<const char*>(static_cast<std::intptr_t>(m_hook_result.value));
+        return published_tags ? wxString::FromUTF8(published_tags) : wxString();
+    }
     return tags ? wxString::FromUTF8(tags) : wxString();
 }
 
@@ -2827,6 +3232,32 @@ public:
 };
 
 // ---------------------------------------------------------------------------
+// wxTreeListItemComparator
+// ---------------------------------------------------------------------------
+
+kwxTreeListItemComparator::kwxTreeListItemComparator(void* pObject) : wxTreeListItemComparator()
+{
+    m_object = pObject;
+    m_compare_func = nullptr;
+}
+
+int kwxTreeListItemComparator::Compare(wxTreeListCtrl* treelist, unsigned column,
+                                       wxTreeListItem first, wxTreeListItem second)
+{
+    if (m_compare_func == nullptr)
+    {
+        // No callback: reproduce what wxWidgets does without a comparator -- compare the two
+        // items' text in the sorted column.
+        return treelist->GetItemText(first, column).Cmp(treelist->GetItemText(second, column));
+    }
+
+    m_hook_result.publish = false;
+    m_hook_result.value = 0;
+    const int callback_result = m_compare_func(m_object, treelist, column, &first, &second);
+    return m_hook_result.publish ? static_cast<int>(m_hook_result.value) : callback_result;
+}
+
+// ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
 
@@ -2902,6 +3333,11 @@ extern "C"
     EXPORT void kwxAppConsole_SetOnRethrowStoredException(kwxAppConsole* self, void* pFunction)
     {
         self->SetOnRethrowStoredException(pFunction);
+    }
+
+    EXPORT void kwxAppConsole_SetHookResult(kwxAppConsole* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     EXPORT void kwxAppConsole_SetOnCreateTraits(kwxAppConsole* self, void* pFunction)
@@ -3241,6 +3677,11 @@ extern "C"
         self->SetOnRethrowStoredException(pFunction);
     }
 
+    EXPORT void kwxApp_SetHookResult(kwxApp* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
 #else  // !KWX_HAVE_APP_HOOK
 
     // wxApp only exists in a GUI build, where kwxApp is a real class.  The
@@ -3362,6 +3803,11 @@ extern "C"
         self->SetOnGetClassInfo(pFunction);
     }
 
+    EXPORT void kwxObject_SetHookResult(kwxObject* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxObject_SetOnGetClassInfo(wxObject* self, void* pFunction)
     {
         static_cast<kwxObject*>(self)->SetOnGetClassInfo(pFunction);
@@ -3405,6 +3851,11 @@ extern "C"
     EXPORT void kwxEvtHandler_SetOnProcessEvent(kwxEvtHandler* self, void* pFunction)
     {
         self->SetOnProcessEvent(pFunction);
+    }
+
+    EXPORT void kwxEvtHandler_SetHookResult(kwxEvtHandler* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     // kwxWindow ---------------------------------------------------------------
@@ -3464,6 +3915,11 @@ extern "C"
     EXPORT void kwxPanel_SetOnScrollWindow(kwxPanel* self, void* pFunction)
     {
         self->SetOnScrollWindow(pFunction);
+    }
+
+    EXPORT void kwxPanel_SetHookResult(kwxPanel* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     // The <Base>_SetOn aliases the portability matrix also resolves ovh rows to.
@@ -3536,6 +3992,11 @@ extern "C"
         self->SetOnScrollWindow(pFunction);
     }
 
+    EXPORT void kwxScrolledWindow_SetHookResult(kwxScrolledWindow* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void kwxScrolledWindowScrollWindowBase(kwxScrolledWindow* self)
     {
         if (!self)
@@ -3562,6 +4023,11 @@ extern "C"
     EXPORT void kwxDialog_SetOnTransferDataToWindow(kwxDialog* self, void* pFunction)
     {
         self->SetOnTransferDataToWindow(pFunction);
+    }
+
+    EXPORT void kwxDialog_SetHookResult(kwxDialog* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     // Qualified calls: a plain virtual call would re-enter the hook.
@@ -4386,6 +4852,26 @@ extern "C"
         self->SetOnTransferToWindow(pFunction);
     }
 
+    EXPORT void kwxValidator_SetCloneResult(kwxValidator* self, void* object)
+    {
+        self->SetCloneResult(object);
+    }
+
+    EXPORT void kwxValidator_SetValidateResult(kwxValidator* self, int result)
+    {
+        self->SetValidateResult(result != 0);
+    }
+
+    EXPORT void kwxValidator_SetTransferFromWindowResult(kwxValidator* self, int result)
+    {
+        self->SetTransferFromWindowResult(result != 0);
+    }
+
+    EXPORT void kwxValidator_SetTransferToWindowResult(kwxValidator* self, int result)
+    {
+        self->SetTransferToWindowResult(result != 0);
+    }
+
     // kwxPreferencesPage ------------------------------------------------------
 
     EXPORT void* kwxPreferencesPage_Create(void* pObject)
@@ -4616,6 +5102,11 @@ extern "C"
         self->SetOnGetSelectedTextColour(pFunction);
     }
 
+    EXPORT void kwxHtmlListBox_SetHookResult(kwxHtmlListBox* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxHtmlListBox_SetOnOnGetItem(wxHtmlListBox* self, void* pFunction)
     {
         static_cast<kwxHtmlListBox*>(self)->SetOnOnGetItem(pFunction);
@@ -4655,6 +5146,11 @@ extern "C"
         self->SetOnOnMeasureItem(pFunction);
     }
 
+    EXPORT void kwxVListBox_SetHookResult(kwxVListBox* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxVListBox_SetOnOnDrawItem(wxVListBox* self, void* pFunction)
     {
         static_cast<kwxVListBox*>(self)->SetOnOnDrawItem(pFunction);
@@ -4692,6 +5188,11 @@ extern "C"
         self->SetOnGetVersion(pFunction);
     }
 
+    EXPORT void kwxRendererNative_SetHookResult(kwxRendererNative* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxRendererNative_SetOnDrawHeaderButton(wxRendererNative* self, void* pFunction)
     {
         static_cast<kwxRendererNative*>(self)->SetOnDrawHeaderButton(pFunction);
@@ -4717,6 +5218,16 @@ extern "C"
     {
         return self->DrawHeaderButton(win, *dc, wxRect(left, top, width, height), flags,
                                       static_cast<wxHeaderSortIconType>(sort_arrow), params);
+    }
+
+    EXPORT int wxRendererNative_DrawHeaderButtonContents(wxRendererNative* self, wxWindow* win,
+                                                         wxDC* dc, int left, int top, int width,
+                                                         int height, int flags, int sort_arrow,
+                                                         wxHeaderButtonParams* params)
+    {
+        return self->DrawHeaderButtonContents(win, *dc, wxRect(left, top, width, height), flags,
+                                              static_cast<wxHeaderSortIconType>(sort_arrow),
+                                              params);
     }
 
     EXPORT int wxRendererNative_GetHeaderButtonHeight(wxRendererNative* self, wxWindow* win)
@@ -4855,6 +5366,11 @@ extern "C"
         self->SetOnExit(pFunction);
     }
 
+    EXPORT void kwxModalDialogHook_SetHookResult(kwxModalDialogHook* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void kwxModalDialogHook_CaptureEnterDialog(kwxModalDialogHook* self, int capture)
     {
         self->SetCaptureEnterDialog(capture != 0);
@@ -4920,6 +5436,11 @@ extern "C"
     EXPORT void kwxAddRemoveAdaptor_SetOnRemove(kwxAddRemoveAdaptor* self, void* pFunction)
     {
         self->SetOnRemove(pFunction);
+    }
+
+    EXPORT void kwxAddRemoveAdaptor_SetHookResult(kwxAddRemoveAdaptor* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     EXPORT void kwxAddRemoveAdaptor_SetItemsCtrl(kwxAddRemoveAdaptor* self, wxWindow* ctrl)
@@ -5119,6 +5640,11 @@ extern "C"
         self->SetOnMSWNotify(pFunction);
     }
 
+    EXPORT void kwxNativeWindow_SetHookResult(kwxNativeWindow* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     // lParam is the NMHDR* wxWidgets handed to MSWOnNotify; off MSW there is no
     // notification, hence the unused-parameter marker and the inert result.
     EXPORT int kwxNativeWindow_GetNotifyCode(kwxNativeWindow* self, [[maybe_unused]] void* lParam)
@@ -5255,6 +5781,11 @@ extern "C"
     EXPORT void kwxDocument_SetOnGetClassInfo(kwxDocument* self, void* pFunction)
     {
         self->SetOnGetClassInfo(pFunction);
+    }
+
+    EXPORT void kwxDocument_SetHookResult(kwxDocument* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     EXPORT void kwxDocument_SetOnIsModified(kwxDocument* self, void* pFunction)
@@ -5675,6 +6206,11 @@ extern "C"
         self->SetOnOpenFile(pFunction);
     }
 
+    EXPORT void kwxFileSystemHandler_SetHookResult(kwxFileSystemHandler* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxFileSystemHandler_SetOnCanOpen(wxFileSystemHandler* self, void* pFunction)
     {
         static_cast<kwxFileSystemHandler*>(self)->SetOnCanOpen(pFunction);
@@ -5705,6 +6241,11 @@ extern "C"
     EXPORT void kwxHtmlTagHandler_SetOnHandleTag(kwxHtmlTagHandler* self, void* pFunction)
     {
         self->SetOnHandleTag(pFunction);
+    }
+
+    EXPORT void kwxHtmlTagHandler_SetHookResult(kwxHtmlTagHandler* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     // This file never includes kwx_hook_exports.h, so the TClass(wxString) parameter
@@ -5765,6 +6306,11 @@ extern "C"
         self->SetOnCreateRenderer(pFunction);
     }
 
+    EXPORT void kwxAppTraits_SetHookResult(kwxAppTraits* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     // The base-name setters are safe only for a kwxAppTraits helper.  A
     // platform traits object (wxApp::GetTraits()) has no callback slots, so
     // ignore the call instead of casting it to the wrong type.
@@ -5821,6 +6367,11 @@ extern "C"
         self->SetOnClone(pFunction);
     }
 
+    EXPORT void kwxEvent_SetHookResult(kwxEvent* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxEvent_SetOnClone(wxEvent* self, void* pFunction)
     {
         static_cast<kwxEvent*>(self)->SetOnClone(pFunction);
@@ -5846,6 +6397,11 @@ extern "C"
     EXPORT void kwxVariantData_SetOnGetType(kwxVariantData* self, void* pFunction)
     {
         self->SetOnGetType(pFunction);
+    }
+
+    EXPORT void kwxVariantData_SetHookResult(kwxVariantData* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     // The <Base>_SetOn aliases the portability matrix also resolves ovh rows to.
@@ -5947,6 +6503,11 @@ extern "C"
         self->SetOnTransferDataToWindowOut(pFunction);
     }
 
+    EXPORT void kwxWizardPage_SetHookResult(kwxWizardPage* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void wxWizardPage_SetOnGetNextOut(wxWizardPage* self, void* pFunction)
     {
         static_cast<kwxWizardPage*>(self)->SetOnGetNextOut(pFunction);
@@ -6029,6 +6590,11 @@ extern "C"
         self->SetOnTransferDataToWindowOut(pFunction);
     }
 
+    EXPORT void kwxWizardPageSimple_SetHookResult(kwxWizardPageSimple* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     // kwxPopupTransientWindow ------------------------------------------------
 
     EXPORT void* kwxPopupTransientWindow_Create(void* pObject, wxWindow* parent, int style)
@@ -6061,6 +6627,11 @@ extern "C"
                                                        void* pFunction)
     {
         self->SetOnOnDismiss(pFunction);
+    }
+
+    EXPORT void kwxPopupTransientWindow_SetHookResult(kwxPopupTransientWindow* self, void* result)
+    {
+        self->SetHookResult(result);
     }
 
     // Base implementations reachable from inside a callback.  CallBase* uses a
@@ -7843,5 +8414,29 @@ extern "C"
         const wxString label = title ? *title : wxString();
         return new wxDataViewColumn(label, renderer, modelColumn, width,
                                     static_cast<wxAlignment>(align), flags);
+    }
+
+    // wxTreeListItemComparator -------------------------------------------------
+
+    EXPORT kwxTreeListItemComparator* kwxTreeListItemComparator_Create(void* pObject)
+    {
+        return new kwxTreeListItemComparator(pObject);
+    }
+
+    EXPORT void kwxTreeListItemComparator_Delete(kwxTreeListItemComparator* self)
+    {
+        delete self;
+    }
+
+    EXPORT void kwxTreeListItemComparator_SetOnCompare(kwxTreeListItemComparator* self,
+                                                       void* pFunction)
+    {
+        self->SetOnCompare(pFunction);
+    }
+
+    EXPORT void kwxTreeListItemComparator_SetCompareResult(kwxTreeListItemComparator* self,
+                                                           int result)
+    {
+        self->SetCompareResult(result);
     }
 }

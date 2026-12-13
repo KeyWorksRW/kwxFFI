@@ -25,6 +25,29 @@ extern "C"
         return self->Append(*bitmap, id);
     }
 
+    // The label overload. wxRibbonGalleryItem is defined privately in
+    // src/ribbon/gallery.cpp, so the item is an opaque handle here and its label is only
+    // reachable through the gallery that owns it.
+    EXPORT wxRibbonGalleryItem* wxRibbonGallery_AppendWithLabel(wxRibbonGallery* self,
+                                                                wxBitmap* bitmap, int id,
+                                                                wxString* label)
+    {
+        return self->Append(*bitmap, id, *label);
+    }
+
+    EXPORT wxString* wxRibbonGallery_GetItemLabel(wxRibbonGallery* self, wxRibbonGalleryItem* item)
+    {
+        wxString* result = new wxString();
+        *result = self->GetItemLabel(item);
+        return result;
+    }
+
+    EXPORT void wxRibbonGallery_SetItemLabel(wxRibbonGallery* self, wxRibbonGalleryItem* item,
+                                             wxString* label)
+    {
+        self->SetItemLabel(item, *label);
+    }
+
     EXPORT wxRibbonGalleryItem* wxRibbonGallery_Append_WithClientData(wxRibbonGallery* self,
                                                                       wxBitmap* bitmap, int id,
                                                                       void* clientData)
@@ -175,6 +198,22 @@ extern "C"
     EXPORT int expwxRIBBON_GALLERY_BUTTON_DISABLED()
     {
         return wxRIBBON_GALLERY_BUTTON_DISABLED;
+    }
+
+    // wxRibbonGalleryEvent. wxRibbonGalleryEvent's constructor takes the event type, the
+    // window id and the gallery/item it names, so a port can raise the same event the
+    // control raises (wxEVT_RIBBONGALLERY_SELECTED after a simulated selection).
+    EXPORT wxRibbonGalleryEvent* wxRibbonGalleryEvent_Create(int command_type, int win_id,
+                                                             wxRibbonGallery* gallery,
+                                                             wxRibbonGalleryItem* item)
+    {
+        return new wxRibbonGalleryEvent(static_cast<wxEventType>(command_type), win_id, gallery,
+                                        item);
+    }
+
+    EXPORT void wxRibbonGalleryEvent_Delete(wxRibbonGalleryEvent* pObject)
+    {
+        delete pObject;
     }
 
     // wxRibbonGalleryEvent

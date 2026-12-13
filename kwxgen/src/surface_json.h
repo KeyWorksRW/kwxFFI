@@ -77,6 +77,10 @@ struct SurfaceFreeFunction
     std::vector<std::string> params;
     std::string ret;
     std::string anchor;
+    // The file this declaration was emitted into, when that is not the `free` group's own file.
+    // Go binds a class static (`wxSecretValue_Wipe`) as a package-level function inside
+    // `<class>_gen.go`, so its line belongs to that file and not to functions_gen.go.
+    std::string file;
     bool owned = false;   // true when the caller must release the result
     std::string dispose;  // exact call form this language writes to release it
     std::string failure;

@@ -11,6 +11,7 @@
 #include "exports_gen.h"
 #include "model.h"
 #include "profile.h"
+#include "wx_header_index.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -216,6 +217,64 @@ static void TestMixinMap(const std::filesystem::path& fixture_dir)
     CheckMixinMapTargets(result);
 }
 
+// The wx-header index must treat a `struct` body as starting public and a `class` body as
+// starting private. A struct's members declared before any access label are the whole surface
+// of wxHeaderButtonParams / wxRendererVersion / wxGridSizesInfo, so losing them makes those
+// classes unbuildable from a binding while the index still reports the type as present.
+static void TestHeaderIndexAccessSections(const std::filesystem::path& wx_headers_root)
+{
+    const WxHeaderIndex& index = GetWxHeaderIndex(wx_headers_root.generic_string());
+
+    const WxHeaderClass* const fixture_struct = FindWxHeaderClass(index, "wxFixtureStruct");
+    CHECK(fixture_struct != nullptr);
+    if (fixture_struct != nullptr)
+    {
+        const bool has_ctor = std::ranges::any_of(fixture_struct->members,
+                                                  [](const WxHeaderMember& member)
+                                                  {
+                                                      return member.kind == "ctor" &&
+                                                             member.name == "wxFixtureStruct";
+                                                  });
+        CHECK(has_ctor);
+
+        const bool has_field =
+            std::ranges::any_of(fixture_struct->members,
+                                [](const WxHeaderMember& member)
+                                {
+                                    return member.kind == "field" && member.name == "m_alignment";
+                                });
+        CHECK(has_field);
+
+        // The explicit `private:` tail must stay non-public even though the body began public.
+        const bool has_hidden = std::ranges::any_of(fixture_struct->members,
+                                                    [](const WxHeaderMember& member)
+                                                    {
+                                                        return member.name == "m_hidden";
+                                                    });
+        CHECK(!has_hidden);
+    }
+
+    const WxHeaderClass* const fixture_class = FindWxHeaderClass(index, "wxFixtureClass");
+    CHECK(fixture_class != nullptr);
+    if (fixture_class != nullptr)
+    {
+        // A class body starts private: only the members after `public:` are surface.
+        const bool has_public_field = std::ranges::any_of(fixture_class->members,
+                                                          [](const WxHeaderMember& member)
+                                                          {
+                                                              return member.name == "m_value";
+                                                          });
+        CHECK(has_public_field);
+
+        const bool has_private_field = std::ranges::any_of(fixture_class->members,
+                                                           [](const WxHeaderMember& member)
+                                                           {
+                                                               return member.name == "m_private";
+                                                           });
+        CHECK(!has_private_field);
+    }
+}
+
 static void TestProfileFilter()
 {
     ParsedFFI ffi_data;
@@ -376,6 +435,7 @@ int main(int argc, char** argv)
     TestConstantsParser(fixture_dir / "guard_constants.h");
     TestClassParser(fixture_dir / "guard_classes.h");
     TestMixinMap(fixture_dir);
+    TestHeaderIndexAccessSections(fixture_dir / "wx_headers");
     TestProfileFilter();
     TestDuplicateRemoval();
     TestExportSymbols();

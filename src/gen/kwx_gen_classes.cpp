@@ -2,7 +2,7 @@
 // Generated EXPORT bodies for the class declarations.
 //
 // Regenerate with the command documented in kwxgen/README.md (`surface-gen`).
-// Input digest: 33b520869130ee69
+// Input digest: 3c7c3e47826cff59
 // Classes: 129 from the --classes file
 
 #include "kwx_wrapper.h"
@@ -83,6 +83,11 @@
 
 extern "C"
 {
+    EXPORT wxAcceleratorKeyEvent* wxAcceleratorKeyEvent_Create(wxKeyEvent* event, int command,
+        wxMenuItem* menuItem)
+    {
+        return new wxAcceleratorKeyEvent(*event, command, menuItem);
+    }
     EXPORT int wxAcceleratorKeyEvent_GetCommand(wxAcceleratorKeyEvent* pObject)
     {
         return pObject->GetCommand();
@@ -390,14 +395,22 @@ extern "C"
         pObject->SetConvertVariantFlags(flags);
     }
 
-    EXPORT int wxBackstage_Create(wxBackstage* pObject, wxWindow* parent, int id)
+    EXPORT wxBackstage* wxBackstage_CreateDefault()
+    {
+        return new wxBackstage();
+    }
+    EXPORT wxBackstage* wxBackstage_Create(wxWindow* parent, int id)
+    {
+        return new wxBackstage(parent, id);
+    }
+    EXPORT int wxBackstage_CreateOnExisting(wxBackstage* pObject, wxWindow* parent, int id)
     {
         return pObject->Create(parent, id) ? 1 : 0;
     }
     EXPORT int wxBackstage_AddButton(wxBackstage* pObject, int id, wxString* label,
         wxBitmapBundle* icon)
     {
-        return pObject->AddButton(id, *label, *icon) ? 1 : 0;
+        return pObject->AddButton(id, *label, (icon ? *icon : wxBitmapBundle())) ? 1 : 0;
     }
     EXPORT void wxBackstage_AddSeparator(wxBackstage* pObject)
     {
@@ -484,10 +497,19 @@ extern "C"
         pObject->KeepWindowColours(window);
     }
 
-    EXPORT int wxBackstageButton_Create(wxBackstageButton* pObject, wxWindow* parent, int id,
-        wxString* label, wxBitmapBundle* icon, int style, wxString* description)
+    EXPORT wxBackstageButton* wxBackstageButton_Create(wxWindow* parent, int id, wxString* label,
+        wxBitmapBundle* icon, int style, wxString* description)
     {
-        return pObject->Create(parent, id, *label, *icon, static_cast<wxBackstageButtonStyle>(style), *description) ? 1 : 0;
+        return new wxBackstageButton(parent, id, *label, (icon ? *icon : wxBitmapBundle()), static_cast<wxBackstageButtonStyle>(style), (description ? *description : wxString()));
+    }
+    EXPORT wxBackstageButton* wxBackstageButton_CreateDefault()
+    {
+        return new wxBackstageButton();
+    }
+    EXPORT int wxBackstageButton_CreateOnExisting(wxBackstageButton* pObject, wxWindow* parent,
+        int id, wxString* label, wxBitmapBundle* icon, int style, wxString* description)
+    {
+        return pObject->Create(parent, id, *label, (icon ? *icon : wxBitmapBundle()), static_cast<wxBackstageButtonStyle>(style), (description ? *description : wxString())) ? 1 : 0;
     }
     EXPORT void wxBackstageButton_SetDescription(wxBackstageButton* pObject, wxString* description)
     {
@@ -527,7 +549,7 @@ extern "C"
     EXPORT wxBackstageCallout* wxBackstageCallout_Create(wxWindow* parent, int id, wxString* title,
         wxString* message)
     {
-        return new wxBackstageCallout(parent, id, *title, *message);
+        return new wxBackstageCallout(parent, id, *title, (message ? *message : wxString()));
     }
     EXPORT wxBackstageCallout* wxBackstageCallout_CreateDefault()
     {
@@ -536,7 +558,7 @@ extern "C"
     EXPORT int wxBackstageCallout_CreateOnExisting(wxBackstageCallout* pObject, wxWindow* parent,
         int id, wxString* title, wxString* message)
     {
-        return pObject->Create(parent, id, *title, *message) ? 1 : 0;
+        return pObject->Create(parent, id, *title, (message ? *message : wxString())) ? 1 : 0;
     }
     EXPORT void wxBackstageCallout_SetTile(wxBackstageCallout* pObject, wxBackstageButton* tile)
     {
@@ -547,8 +569,17 @@ extern "C"
         pObject->SetAction(action);
     }
 
-    EXPORT int wxBackstageHeading_Create(wxBackstageHeading* pObject, wxWindow* parent, int id,
-        wxString* label, int style)
+    EXPORT wxBackstageHeading* wxBackstageHeading_Create(wxWindow* parent, int id, wxString* label,
+        int style)
+    {
+        return new wxBackstageHeading(parent, id, *label, static_cast<wxBackstageHeadingStyle>(style));
+    }
+    EXPORT wxBackstageHeading* wxBackstageHeading_CreateDefault()
+    {
+        return new wxBackstageHeading();
+    }
+    EXPORT int wxBackstageHeading_CreateOnExisting(wxBackstageHeading* pObject, wxWindow* parent,
+        int id, wxString* label, int style)
     {
         return pObject->Create(parent, id, *label, static_cast<wxBackstageHeadingStyle>(style)) ? 1 : 0;
     }
@@ -573,7 +604,7 @@ extern "C"
     EXPORT size_t wxBackstageItemList_AddItem(wxBackstageItemList* pObject, wxString* title,
         wxString* subtitle, wxString* rightText, wxBitmapBundle* icon, wxString* userString)
     {
-        return pObject->AddItem(*title, *subtitle, *rightText, *icon, *userString);
+        return pObject->AddItem(*title, (subtitle ? *subtitle : wxString()), (rightText ? *rightText : wxString()), (icon ? *icon : wxBitmapBundle()), (userString ? *userString : wxString()));
     }
     EXPORT void wxBackstageItemList_Clear(wxBackstageItemList* pObject)
     {
@@ -648,8 +679,16 @@ extern "C"
         return result;
     }
 
+    EXPORT wxBackstagePage* wxBackstagePage_Create(wxWindow* parent)
+    {
+        return new wxBackstagePage(parent);
+    }
 
-
+    EXPORT wxBestHelpController* wxBestHelpController_CreateDefault(wxWindow* parentWindow,
+        int style)
+    {
+        return new wxBestHelpController(parentWindow, style);
+    }
     EXPORT int wxBestHelpController_Initialize(wxBestHelpController* pObject, wxString* file)
     {
         return pObject->Initialize(*file) ? 1 : 0;
@@ -728,6 +767,10 @@ extern "C"
         return new wxBitmap(pObject->GetBitmap(wxSize(width, height)));
     }
 
+    EXPORT wxCHMHelpController* wxCHMHelpController_CreateDefault(wxWindow* parentWindow)
+    {
+        return new wxCHMHelpController(parentWindow);
+    }
     EXPORT int wxCHMHelpController_Initialize(wxCHMHelpController* pObject, wxString* file)
     {
         return pObject->Initialize(*file) ? 1 : 0;
@@ -789,6 +832,10 @@ extern "C"
 
 
 
+    EXPORT wxChildFocusEvent* wxChildFocusEvent_CreateDefault(wxWindow* win)
+    {
+        return new wxChildFocusEvent(win);
+    }
     EXPORT wxWindow* wxChildFocusEvent_GetWindow(wxChildFocusEvent* pObject)
     {
         return pObject->GetWindow();
@@ -807,6 +854,14 @@ extern "C"
         delete pObject;
     }
 
+    EXPORT wxClipboardTextEvent* wxClipboardTextEvent_CreateDefault(int type, int winid)
+    {
+        return new wxClipboardTextEvent(static_cast<wxEventType>(type), winid);
+    }
+    EXPORT wxClipboardTextEvent* wxClipboardTextEvent_Create(wxClipboardTextEvent* event)
+    {
+        return new wxClipboardTextEvent(*event);
+    }
     EXPORT wxEvent* wxClipboardTextEvent_Clone(wxClipboardTextEvent* pObject)
     {
         return pObject->Clone();
@@ -814,9 +869,18 @@ extern "C"
 
 
 
-    EXPORT int wxColourPickerCtrl_Create(wxColourPickerCtrl* pObject, wxWindow* parent, int id,
-        wxColour* col, int x, int y, int width, int height, long style, wxValidator* validator,
-        wxString* name)
+    EXPORT wxColourPickerCtrl* wxColourPickerCtrl_CreateDefault()
+    {
+        return new wxColourPickerCtrl();
+    }
+    EXPORT wxColourPickerCtrl* wxColourPickerCtrl_Create(wxWindow* parent, int id, wxColour* col,
+        int x, int y, int width, int height, long style, wxValidator* validator, wxString* name)
+    {
+        return new wxColourPickerCtrl(parent, id, *col, wxPoint(x, y), wxSize(width, height), style, *validator, *name);
+    }
+    EXPORT int wxColourPickerCtrl_CreateOnExisting(wxColourPickerCtrl* pObject, wxWindow* parent,
+        int id, wxColour* col, int x, int y, int width, int height, long style,
+        wxValidator* validator, wxString* name)
     {
         return pObject->Create(parent, id, *col, wxPoint(x, y), wxSize(width, height), style, *validator, *name) ? 1 : 0;
     }
@@ -909,6 +973,10 @@ extern "C"
         return pObject->Destroy() ? 1 : 0;
     }
 
+    EXPORT wxDelegateRendererNative* wxDelegateRendererNative_CreateDefault()
+    {
+        return new wxDelegateRendererNative();
+    }
     EXPORT int wxDelegateRendererNative_DrawHeaderButton(wxDelegateRendererNative* pObject,
         wxWindow* win, wxDC* dc, int left, int top, int width, int height, int flags,
         int sortArrow, wxHeaderButtonParams* params)
@@ -1219,7 +1287,17 @@ extern "C"
         wxEventLoopBase::SetActive(loop);
     }
 
-    EXPORT int wxFileDialogBase_Create(wxFileDialogBase* pObject, wxWindow* parent,
+    EXPORT wxFileDialogBase* wxFileDialogBase_CreateDefault()
+    {
+        return new wxFileDialogBase();
+    }
+    EXPORT wxFileDialogBase* wxFileDialogBase_Create(wxWindow* parent, wxString* message,
+        wxString* defaultDir, wxString* defaultFile, wxString* wildCard, long style, int x, int y,
+        int width, int height, wxString* name)
+    {
+        return new wxFileDialogBase(parent, *message, *defaultDir, *defaultFile, *wildCard, style, wxPoint(x, y), wxSize(width, height), *name);
+    }
+    EXPORT int wxFileDialogBase_CreateOnExisting(wxFileDialogBase* pObject, wxWindow* parent,
         wxString* message, wxString* defaultDir, wxString* defaultFile, wxString* wildCard,
         long style, int x, int y, int width, int height, wxString* name)
     {
@@ -1403,6 +1481,16 @@ extern "C"
         return new wxFileDialogTextCtrl(impl);
     }
 
+    EXPORT wxFileSystemWatcherEvent* wxFileSystemWatcherEvent_CreateDefault(int changeType,
+        int watchid)
+    {
+        return new wxFileSystemWatcherEvent(changeType, watchid);
+    }
+    EXPORT wxFileSystemWatcherEvent* wxFileSystemWatcherEvent_Create2(int changeType,
+        wxFileName* path, wxFileName* newPath, int watchid)
+    {
+        return new wxFileSystemWatcherEvent(changeType, *path, *newPath, watchid);
+    }
     EXPORT wxFileName* wxFileSystemWatcherEvent_GetPath(wxFileSystemWatcherEvent* pObject)
     {
         return const_cast<wxFileName*>(&pObject->GetPath());
@@ -1542,6 +1630,10 @@ extern "C"
     {
         return pObject->GetIconIndex();
     }
+    EXPORT void wxFileTypeInfo_Delete(wxFileTypeInfo* pObject)
+    {
+        delete pObject;
+    }
 
     EXPORT wxGBPosition* wxGBPosition_CreateDefault()
     {
@@ -1566,6 +1658,10 @@ extern "C"
     EXPORT void wxGBPosition_SetCol(wxGBPosition* pObject, int col)
     {
         pObject->SetCol(col);
+    }
+    EXPORT void wxGBPosition_Delete(wxGBPosition* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT wxGBSpan* wxGBSpan_CreateDefault()
@@ -1595,6 +1691,10 @@ extern "C"
     EXPORT void wxGBSpan_SetColspan(wxGBSpan* pObject, int colspan)
     {
         pObject->SetColspan(colspan);
+    }
+    EXPORT void wxGBSpan_Delete(wxGBSpan* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT wxGLAttributes* wxGLAttributes_RGBA(wxGLAttributes* pObject)
@@ -1730,12 +1830,22 @@ extern "C"
 
 
 
+    EXPORT wxGenericAnimationCtrl* wxGenericAnimationCtrl_CreateDefault()
+    {
+        return new wxGenericAnimationCtrl();
+    }
+    EXPORT wxGenericAnimationCtrl* wxGenericAnimationCtrl_Create(wxWindow* parent, int id,
+        wxAnimation* anim, int x, int y, int width, int height, long style, wxString* name)
+    {
+        return new wxGenericAnimationCtrl(parent, id, *anim, wxPoint(x, y), wxSize(width, height), style, *name);
+    }
     EXPORT void wxGenericAnimationCtrl_Init(wxGenericAnimationCtrl* pObject)
     {
         pObject->Init();
     }
-    EXPORT int wxGenericAnimationCtrl_Create(wxGenericAnimationCtrl* pObject, wxWindow* parent,
-        int id, wxAnimation* anim, int x, int y, int width, int height, long style, wxString* name)
+    EXPORT int wxGenericAnimationCtrl_CreateOnExisting(wxGenericAnimationCtrl* pObject,
+        wxWindow* parent, int id, wxAnimation* anim, int x, int y, int width, int height,
+        long style, wxString* name)
     {
         return pObject->Create(parent, id, *anim, wxPoint(x, y), wxSize(width, height), style, *name) ? 1 : 0;
     }
@@ -1820,6 +1930,11 @@ extern "C"
 
 
 
+    EXPORT wxGenericPageSetupDialog* wxGenericPageSetupDialog_CreateDefault(wxWindow* parent,
+        wxPageSetupDialogData* data)
+    {
+        return new wxGenericPageSetupDialog(parent, data);
+    }
     EXPORT int wxGenericPageSetupDialog_TransferDataFromWindow(wxGenericPageSetupDialog* pObject)
     {
         return pObject->TransferDataFromWindow() ? 1 : 0;
@@ -1844,8 +1959,18 @@ extern "C"
         return pObject->CreatePaperTypeChoice(x, y);
     }
 
-    EXPORT int wxGenericTreeCtrl_Create(wxGenericTreeCtrl* pObject, wxWindow* parent, int id,
-        int x, int y, int width, int height, long style, wxValidator* validator, wxString* name)
+    EXPORT wxGenericTreeCtrl* wxGenericTreeCtrl_CreateDefault()
+    {
+        return new wxGenericTreeCtrl();
+    }
+    EXPORT wxGenericTreeCtrl* wxGenericTreeCtrl_Create(wxWindow* parent, int id, int x, int y,
+        int width, int height, long style, wxValidator* validator, wxString* name)
+    {
+        return new wxGenericTreeCtrl(parent, id, wxPoint(x, y), wxSize(width, height), style, *validator, *name);
+    }
+    EXPORT int wxGenericTreeCtrl_CreateOnExisting(wxGenericTreeCtrl* pObject, wxWindow* parent,
+        int id, int x, int y, int width, int height, long style, wxValidator* validator,
+        wxString* name)
     {
         return pObject->Create(parent, id, wxPoint(x, y), wxSize(width, height), style, *validator, *name) ? 1 : 0;
     }
@@ -2343,6 +2468,10 @@ extern "C"
     {
         return new wxGridBlockDiffResult(pObject->SymDifference(*other));
     }
+    EXPORT void wxGridBlockCoords_Delete(wxGridBlockCoords* pObject)
+    {
+        delete pObject;
+    }
 
 
 
@@ -2379,7 +2508,10 @@ extern "C"
         return pObject->IsFullySpecified() ? 1 : 0;
     }
 
-
+    EXPORT wxGridSizesInfo* wxGridSizesInfo_Create(int defSize, wxArrayInt* allSizes)
+    {
+        return new wxGridSizesInfo(defSize, *allSizes);
+    }
 
     EXPORT wxGridUpdateLocker* wxGridUpdateLocker_CreateDefault(wxGrid* grid)
     {
@@ -2394,12 +2526,23 @@ extern "C"
         delete pObject;
     }
 
-
+    EXPORT wxHeaderButtonParams* wxHeaderButtonParams_CreateDefault()
+    {
+        return new wxHeaderButtonParams();
+    }
+    EXPORT void wxHeaderButtonParams_Delete(wxHeaderButtonParams* pObject)
+    {
+        delete pObject;
+    }
 
     EXPORT wxHtmlModalHelp* wxHtmlModalHelp_Create(wxWindow* parent, wxString* helpFile,
         wxString* topic, int style)
     {
         return new wxHtmlModalHelp(parent, *helpFile, *topic, style);
+    }
+    EXPORT void wxHtmlModalHelp_Delete(wxHtmlModalHelp* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT wxString* wxHtmlProcessor_Process(wxHtmlProcessor* pObject, wxString* text)
@@ -2706,6 +2849,10 @@ extern "C"
     {
         pObject->SetDeviceLocalOrigin(x, y);
     }
+    EXPORT void wxInfoDC_Delete(wxInfoDC* pObject)
+    {
+        delete pObject;
+    }
 
     EXPORT int wxInitializer_IsOk(wxInitializer* pObject)
     {
@@ -2785,6 +2932,15 @@ extern "C"
         return pObject->asArray();
     }
 
+    EXPORT wxMessageDialogBase* wxMessageDialogBase_CreateDefault()
+    {
+        return new wxMessageDialogBase();
+    }
+    EXPORT wxMessageDialogBase* wxMessageDialogBase_Create(wxWindow* parent, wxString* message,
+        wxString* caption, long style)
+    {
+        return new wxMessageDialogBase(parent, *message, *caption, style);
+    }
     EXPORT wxString* wxMessageDialogBase_GetCaption(wxMessageDialogBase* pObject)
     {
         wxString* result = new wxString();
@@ -2869,11 +3025,27 @@ extern "C"
         return pObject->GetEffectiveIcon();
     }
 
+    EXPORT wxMouseCaptureLostEvent* wxMouseCaptureLostEvent_CreateDefault(int winid)
+    {
+        return new wxMouseCaptureLostEvent(winid);
+    }
+    EXPORT wxMouseCaptureLostEvent* wxMouseCaptureLostEvent_Create(wxMouseCaptureLostEvent* event)
+    {
+        return new wxMouseCaptureLostEvent(*event);
+    }
     EXPORT wxEvent* wxMouseCaptureLostEvent_Clone(wxMouseCaptureLostEvent* pObject)
     {
         return pObject->Clone();
     }
 
+    EXPORT wxMultiTouchEvent* wxMultiTouchEvent_CreateDefault(int winid, int type)
+    {
+        return new wxMultiTouchEvent(winid, static_cast<wxEventType>(type));
+    }
+    EXPORT wxMultiTouchEvent* wxMultiTouchEvent_Create(wxMultiTouchEvent* event)
+    {
+        return new wxMultiTouchEvent(*event);
+    }
     EXPORT wxPoint2DDouble* wxMultiTouchEvent_GetPosition(wxMultiTouchEvent* pObject)
     {
         return const_cast<wxPoint2DDouble*>(&pObject->GetPosition());
@@ -2988,7 +3160,7 @@ extern "C"
     EXPORT int wxNotificationMessageBase_AddAction(wxNotificationMessageBase* pObject,
         int actionid, wxString* label)
     {
-        return pObject->AddAction(actionid, *label) ? 1 : 0;
+        return pObject->AddAction(actionid, (label ? *label : wxString())) ? 1 : 0;
     }
     EXPORT int wxNotificationMessageBase_Show(wxNotificationMessageBase* pObject, int timeout)
     {
@@ -3067,10 +3239,14 @@ extern "C"
     {
         return pObject->GetSecondary();
     }
+    EXPORT void wxPGWindowList_Delete(wxPGWindowList* pObject)
+    {
+        delete pObject;
+    }
 
     EXPORT wxPenInfo* wxPenInfo_CreateDefault(wxColour* colour, int width, int style)
     {
-        return new wxPenInfo(*colour, width, static_cast<wxPenStyle>(style));
+        return new wxPenInfo((colour ? *colour : wxColour()), width, static_cast<wxPenStyle>(style));
     }
     EXPORT wxPenInfo* wxPenInfo_Width(wxPenInfo* pObject, int width)
     {
@@ -3231,7 +3407,15 @@ extern "C"
     {
         wxPlatform::ClearPlatforms();
     }
+    EXPORT void wxPlatform_Delete(wxPlatform* pObject)
+    {
+        delete pObject;
+    }
 
+    EXPORT wxPostScriptPrinter* wxPostScriptPrinter_CreateDefault(wxPrintDialogData* data)
+    {
+        return new wxPostScriptPrinter(data);
+    }
     EXPORT int wxPostScriptPrinter_Print(wxPostScriptPrinter* pObject, wxWindow* parent,
         wxPrintout* printout, int prompt)
     {
@@ -3246,6 +3430,10 @@ extern "C"
         return pObject->Setup(parent) ? 1 : 0;
     }
 
+    EXPORT wxPowerEvent* wxPowerEvent_Create(int evtType)
+    {
+        return new wxPowerEvent(static_cast<wxEventType>(evtType));
+    }
     EXPORT void wxPowerEvent_Veto(wxPowerEvent* pObject)
     {
         pObject->Veto();
@@ -3262,7 +3450,7 @@ extern "C"
     EXPORT wxPowerResourceBlocker* wxPowerResourceBlocker_Create(int kind, wxString* reason,
         int blockKind)
     {
-        return new wxPowerResourceBlocker(static_cast<wxPowerResourceKind>(kind), *reason, static_cast<wxPowerBlockKind>(blockKind));
+        return new wxPowerResourceBlocker(static_cast<wxPowerResourceKind>(kind), (reason ? *reason : wxString()), static_cast<wxPowerBlockKind>(blockKind));
     }
     EXPORT int wxPowerResourceBlocker_IsInEffect(wxPowerResourceBlocker* pObject)
     {
@@ -3288,6 +3476,10 @@ extern "C"
     EXPORT int wxPrintPageRange_GetNumberOfPages(wxPrintPageRange* pObject)
     {
         return pObject->GetNumberOfPages();
+    }
+    EXPORT void wxPrintPageRange_Delete(wxPrintPageRange* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT wxPrintPaperType* wxPrintPaperType_CreateDefault()
@@ -3573,8 +3765,23 @@ extern "C"
         pObject->ReserveMemoryForName(bytes);
     }
 
+    EXPORT wxRendererVersion* wxRendererVersion_Create(int version_, int age_)
+    {
+        return new wxRendererVersion(version_, age_);
+    }
+    EXPORT int wxRendererVersion_IsCompatible(wxRendererVersion* ver)
+    {
+        return wxRendererVersion::IsCompatible(*ver) ? 1 : 0;
+    }
+    EXPORT void wxRendererVersion_Delete(wxRendererVersion* pObject)
+    {
+        delete pObject;
+    }
 
-
+    EXPORT wxRibbonAUIArtProvider* wxRibbonAUIArtProvider_CreateDefault()
+    {
+        return new wxRibbonAUIArtProvider();
+    }
     EXPORT wxRibbonArtProvider* wxRibbonAUIArtProvider_Clone(wxRibbonAUIArtProvider* pObject)
     {
         return pObject->Clone();
@@ -3703,6 +3910,10 @@ extern "C"
         pObject->DrawTool(*dc, wnd, wxRect(left, top, width, height), *bitmap, static_cast<wxRibbonButtonKind>(kind), state);
     }
 
+    EXPORT wxRibbonMSWArtProvider* wxRibbonMSWArtProvider_CreateDefault(int set_colour_scheme)
+    {
+        return new wxRibbonMSWArtProvider(set_colour_scheme != 0);
+    }
     EXPORT wxRibbonArtProvider* wxRibbonMSWArtProvider_Clone(wxRibbonMSWArtProvider* pObject)
     {
         return pObject->Clone();
@@ -3927,6 +4138,10 @@ extern "C"
         return new wxRect(pObject->GetRibbonHelpButtonArea(wxRect(left, top, width, height)));
     }
 
+    EXPORT wxRibbonMSWFlatArtProvider* wxRibbonMSWFlatArtProvider_CreateDefault()
+    {
+        return new wxRibbonMSWFlatArtProvider();
+    }
     EXPORT wxRibbonArtProvider* wxRibbonMSWFlatArtProvider_Clone(
         wxRibbonMSWFlatArtProvider* pObject)
     {
@@ -4012,7 +4227,7 @@ extern "C"
     EXPORT wxSVGAccessibleGroup* wxSVGAccessibleGroup_Create(wxSVGFileDC* dc,
         wxSVGAttributes* attributes, wxString* title, wxString* desc)
     {
-        return new wxSVGAccessibleGroup(*dc, *attributes, *title, *desc);
+        return new wxSVGAccessibleGroup(*dc, *attributes, (title ? *title : wxString()), (desc ? *desc : wxString()));
     }
     EXPORT void wxSVGAccessibleGroup_Delete(wxSVGAccessibleGroup* pObject)
     {
@@ -4084,6 +4299,10 @@ extern "C"
     EXPORT unsigned wxSelectionStore_GetSelectedCount(wxSelectionStore* pObject)
     {
         return pObject->GetSelectedCount();
+    }
+    EXPORT void wxSelectionStore_Delete(wxSelectionStore* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT wxSortedArrayString* wxSortedArrayString_CreateDefault()
@@ -4288,8 +4507,13 @@ extern "C"
         return pObject->IsEllipsized() ? 1 : 0;
     }
 
-    EXPORT int wxStyledTextCtrlMiniMap_Create(wxStyledTextCtrlMiniMap* pObject, wxWindow* parent,
+    EXPORT wxStyledTextCtrlMiniMap* wxStyledTextCtrlMiniMap_Create(wxWindow* parent,
         wxStyledTextCtrl* edit)
+    {
+        return new wxStyledTextCtrlMiniMap(parent, edit);
+    }
+    EXPORT int wxStyledTextCtrlMiniMap_CreateOnExisting(wxStyledTextCtrlMiniMap* pObject,
+        wxWindow* parent, wxStyledTextCtrl* edit)
     {
         return pObject->Create(parent, edit) ? 1 : 0;
     }
@@ -4304,6 +4528,14 @@ extern "C"
         pObject->SetThumbColours(*colNormal, *colDragging);
     }
 
+    EXPORT wxStylusEvent* wxStylusEvent_CreateDefault(int winid, int type)
+    {
+        return new wxStylusEvent(winid, static_cast<wxEventType>(type));
+    }
+    EXPORT wxStylusEvent* wxStylusEvent_Create(wxStylusEvent* event)
+    {
+        return new wxStylusEvent(*event);
+    }
     EXPORT wxDouble* wxStylusEvent_GetPressure(wxStylusEvent* pObject)
     {
         return new wxDouble(pObject->GetPressure());
@@ -4555,6 +4787,10 @@ extern "C"
         wxTaskBarJumpListCategory* category)
     {
         pObject->SetCategory(category);
+    }
+    EXPORT void wxTaskBarJumpListItem_Delete(wxTaskBarJumpListItem* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT void wxTextEntryBase_Delete(wxTextEntryBase* pObject)
@@ -4820,13 +5056,13 @@ extern "C"
     EXPORT wxThumbBarButton* wxThumbBarButton_Create(int id, wxIcon* icon, wxString* tooltip,
         int enable, int dismissOnClick, int hasBackground, int shown, int interactive)
     {
-        return new wxThumbBarButton(id, *icon, *tooltip, enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0);
+        return new wxThumbBarButton(id, *icon, (tooltip ? *tooltip : wxString()), enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0);
     }
     EXPORT int wxThumbBarButton_CreateOnExisting(wxThumbBarButton* pObject, int id, wxIcon* icon,
         wxString* tooltip, int enable, int dismissOnClick, int hasBackground, int shown,
         int interactive)
     {
-        return pObject->Create(id, *icon, *tooltip, enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0) ? 1 : 0;
+        return pObject->Create(id, *icon, (tooltip ? *tooltip : wxString()), enable != 0, dismissOnClick != 0, hasBackground != 0, shown != 0, interactive != 0) ? 1 : 0;
     }
     EXPORT int wxThumbBarButton_GetID(wxThumbBarButton* pObject)
     {
@@ -5381,6 +5617,10 @@ extern "C"
     {
         return pObject->LowSurrogate();
     }
+    EXPORT void wxUniChar_Delete(wxUniChar* pObject)
+    {
+        delete pObject;
+    }
 
     EXPORT wxWebAuthChallenge* wxWebAuthChallenge_CreateDefault()
     {
@@ -5410,7 +5650,7 @@ extern "C"
 
     EXPORT wxWebCredentials* wxWebCredentials_CreateDefault(wxString* user, wxSecretValue* password)
     {
-        return new wxWebCredentials(*user, *password);
+        return new wxWebCredentials((user ? *user : wxString()), (password ? *password : wxSecretValue()));
     }
     EXPORT int wxWebCredentials_IsOk(wxWebCredentials* pObject)
     {
@@ -5425,6 +5665,10 @@ extern "C"
     EXPORT wxSecretValue* wxWebCredentials_GetPassword(wxWebCredentials* pObject)
     {
         return const_cast<wxSecretValue*>(&pObject->GetPassword());
+    }
+    EXPORT void wxWebCredentials_Delete(wxWebCredentials* pObject)
+    {
+        delete pObject;
     }
 
     EXPORT wxWebRequest* wxWebRequest_CreateDefault()
@@ -5515,7 +5759,7 @@ extern "C"
     }
     EXPORT wxWebSession* wxWebSession_New(wxString* backend)
     {
-        return new wxWebSession(wxWebSession::New(*backend));
+        return new wxWebSession(wxWebSession::New((backend ? *backend : wxString())));
     }
     EXPORT wxWebRequest* wxWebSession_CreateRequest(wxWebSession* pObject, wxEvtHandler* handler,
         wxString* url, int id)
@@ -5629,9 +5873,22 @@ extern "C"
         *result = pObject->GetTitle();
         return result;
     }
+    EXPORT void wxWebViewHistoryItem_Delete(wxWebViewHistoryItem* pObject)
+    {
+        delete pObject;
+    }
 
-    EXPORT int wxWebViewIE_Create(wxWebViewIE* pObject, wxWindow* parent, int id, wxString* url,
-        int x, int y, int width, int height, long style, wxString* name)
+    EXPORT wxWebViewIE* wxWebViewIE_CreateDefault()
+    {
+        return new wxWebViewIE();
+    }
+    EXPORT wxWebViewIE* wxWebViewIE_Create(wxWindow* parent, int id, wxString* url, int x, int y,
+        int width, int height, long style, wxString* name)
+    {
+        return new wxWebViewIE(parent, id, *url, wxPoint(x, y), wxSize(width, height), style, *name);
+    }
+    EXPORT int wxWebViewIE_CreateOnExisting(wxWebViewIE* pObject, wxWindow* parent, int id,
+        wxString* url, int x, int y, int width, int height, long style, wxString* name)
     {
         return pObject->Create(parent, id, *url, wxPoint(x, y), wxSize(width, height), style, *name) ? 1 : 0;
     }

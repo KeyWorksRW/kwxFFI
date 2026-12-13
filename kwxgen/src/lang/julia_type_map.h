@@ -1,9 +1,12 @@
+// CR: [12-04-2026]
+
 #pragma once
 
 // Julia type mapping: converts parsed FFI model types to Julia ccall type strings.
 
 #include "../model.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <sstream>
 #include <string>
@@ -35,7 +38,8 @@ inline std::string JuliaEscapeName(const std::string& name)
 }
 
 // Convert a return type to its Julia ccall type equivalent.
-inline std::string JuliaReturnType(const std::string& return_type, const std::string& return_macro)
+inline std::string JuliaReturnType(const std::string& return_type, const std::string& return_macro,
+                                   const std::string& context = {})
 {
     if (return_type == "void" || return_type.empty())
         return "Cvoid";
@@ -50,7 +54,8 @@ inline std::string JuliaReturnType(const std::string& return_type, const std::st
         return "Ptr{Cchar}";
     if (return_type == "TStringVoid")
         return "Ptr{Cvoid}";
-    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TByteStringLen")
+    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TStringLen" ||
+        return_type == "TByteStringLen")
         return "Cint";
     if (return_type == "TInt64" || return_type == "int64_t")
         return "Clonglong";
@@ -74,6 +79,33 @@ inline std::string JuliaReturnType(const std::string& return_type, const std::st
         return "Cchar";
     if (return_type == "TUInt8")
         return "Cuchar";
+    if (return_type == "TUInt16" || return_type == "unsigned short")
+        return "Cushort";
+    if (return_type == "TUInt32" || return_type == "TUInt")
+        return "Cuint";
+    if (return_type == "unsigned char")
+        return "Cuchar";
+    if (return_type == "char" || return_type == "signed char")
+        return "Cchar";
+    // Julia defines no Cint8/Cint16/Cint32 names, so the fixed-width aliases must use the C
+    // spellings that do exist (Cchar/Cshort/Cint are Int8/Int16/Int32).  Emitting an undeclared
+    // name here fails `using WxWidgets` for the whole package, not only the file it appears in.
+    if (return_type == "int8_t")
+        return "Cchar";
+    if (return_type == "int16_t")
+        return "Cshort";
+    if (return_type == "int32_t")
+        return "Cint";
+    if (return_type == "uint8_t")
+        return "Cuchar";
+    if (return_type == "uint16_t")
+        return "Cushort";
+    if (return_type == "uint32_t")
+        return "Cuint";
+    if (return_type == "uint64_t" || return_type == "TUInt64")
+        return "Culonglong";
+    if (return_type == "intptr_t" || return_type == "TIntPtr" || return_type == "ptrdiff_t")
+        return "Clonglong";
     if (return_type == "void*")
         return "Ptr{Cvoid}";
 
@@ -81,7 +113,7 @@ inline std::string JuliaReturnType(const std::string& return_type, const std::st
     if (return_type.find('*') != std::string::npos)
         return "Ptr{Cvoid}";
 
-    // Fallback
+    ReportUnmappedScalarType("julia", return_type, context);
     return "Cint";
 }
 
@@ -162,7 +194,7 @@ inline std::vector<std::string> JuliaSplitMacroArg(const std::string& arg)
 }
 
 // Expand a Param to one or more Julia-typed parameters.
-inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p)
+inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p, const std::string& context = {})
 {
     std::vector<JuliaParam> result;
 
@@ -242,6 +274,19 @@ inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p)
     {
         std::string name = p.param_name.empty() ? "arr" : p.param_name;
         result.push_back({ "Ptr{Cvoid}", name });
+        return result;
+    }
+
+    // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+    // caller-owned table of object pointers.
+    if (p.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = JuliaSplitMacroArg(p.macro_arg);
+        if (names.size() >= 3)
+        {
+            result.push_back({ "Cint", names[0] });
+            result.push_back({ "Ptr{Cvoid}", names[2] });
+        }
         return result;
     }
 
@@ -341,7 +386,8 @@ inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p)
     std::string name = p.param_name.empty() ? "arg" : p.param_name;
     std::string raw = p.raw_type;
 
-    if (raw.empty() || raw == "int")
+    if (raw.empty() || raw == "int" || raw == "TArrayLen" || raw == "TStringLen" ||
+        raw == "TByteStringLen")
         result.push_back({ "Cint", name });
     else if (raw == "TInt64" || raw == "int64_t")
         result.push_back({ "Clonglong", name });
@@ -361,10 +407,39 @@ inline std::vector<JuliaParam> ExpandParamToJulia(const Param& p)
         result.push_back({ "Cfloat", name });
     else if (raw == "size_t")
         result.push_back({ "Csize_t", name });
+    else if (raw == "TUInt16" || raw == "unsigned short")
+        result.push_back({ "Cushort", name });
+    else if (raw == "TUInt32" || raw == "TUInt")
+        result.push_back({ "Cuint", name });
+    else if (raw == "unsigned char")
+        result.push_back({ "Cuchar", name });
+    else if (raw == "char" || raw == "signed char")
+        result.push_back({ "Cchar", name });
+    // Cint8/Cint16/Cint32 are not Julia types; use the defined C spellings (see
+    // JuliaReturnType above for the same mapping on the return side).
+    else if (raw == "int8_t")
+        result.push_back({ "Cchar", name });
+    else if (raw == "int16_t")
+        result.push_back({ "Cshort", name });
+    else if (raw == "int32_t")
+        result.push_back({ "Cint", name });
+    else if (raw == "uint8_t")
+        result.push_back({ "Cuchar", name });
+    else if (raw == "uint16_t")
+        result.push_back({ "Cushort", name });
+    else if (raw == "uint32_t")
+        result.push_back({ "Cuint", name });
+    else if (raw == "uint64_t" || raw == "TUInt64")
+        result.push_back({ "Culonglong", name });
+    else if (raw == "intptr_t" || raw == "TIntPtr" || raw == "ptrdiff_t")
+        result.push_back({ "Clonglong", name });
     else if (raw.find('*') != std::string::npos)
         result.push_back({ "Ptr{Cvoid}", name });
     else
-        result.push_back({ "Cint", name });  // fallback
+    {
+        ReportUnmappedScalarType("julia", raw, context + " parameter '" + p.param_name + "'");
+        result.push_back({ "Cint", name });
+    }
 
     return result;
 }

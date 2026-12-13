@@ -4,11 +4,25 @@
 #include "kwx_wrapper.h"
 #include <wx/generic/statbmpg.h>
 
+#include <tuple>
+
 extern "C"
 {
-    EXPORT void* wxBitmap_Create(void* data, int width, int height, int depth)
+    // The generalised (data, wxBitmapType, width, height, depth) constructor. The parameter
+    // order is wxWidgets' own, so `type` must not be dropped: without it the first three
+    // arguments shift and the caller's bitmap type is read as a width.
+    EXPORT void* wxBitmap_Create(void* data, int type, int width, int height, int depth)
     {
-        return (void*) new wxBitmap((const char*) data, width, height, depth);
+#if defined(__WXMSW__) || defined(__WXOSX__) || defined(__WXX11__)
+        wxBitmap* bitmap = new wxBitmap();
+        bitmap->Create(data, static_cast<wxBitmapType>(type), width, height, depth);
+        return bitmap;
+#else
+        // wxGTK has no Create(data, type, ...); the packed-bit constructor is the closest it
+        // offers, so degrade to that rather than shift `type` into `width`.
+        std::ignore = type;
+        return (void*) new wxBitmap(static_cast<const char*>(data), width, height, depth);
+#endif
     }
 
     EXPORT void* wxBitmap_CreateFromXPM(void* data)

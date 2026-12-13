@@ -1216,6 +1216,10 @@ void wxSocketServer_Delete(TSelf(wxSocketServer) pObject);
 TBool wxSocketServer_WaitForAccept(TSelf(wxSocketServer) pObject, long seconds, long millisecond);
 
 TClassDef(wxSound) TClass(wxSound) wxSound_Create(TClass(wxString) fileName, TBool isResource);
+// The in-memory WAV construction path: it builds a playable sound from a WAV-format buffer.
+// The bytes are copied, so the caller keeps ownership of `data` and may release it as soon as
+// this returns. wxSound_Create covers only the file and Windows-resource forms.
+TClass(wxSound) wxSound_CreateFromData(size_t size, TBytesIn data);
 void wxSound_Delete(TSelf(wxSound) pObject);
 TBool wxSound_IsOk(TSelf(wxSound) pObject);
 TBool wxSound_Play(TSelf(wxSound) pObject, unsigned flag);

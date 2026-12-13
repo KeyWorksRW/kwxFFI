@@ -4,7 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ../LICENSE
 /////////////////////////////////////////////////////////////////////////////
-// CR: [11-27-2026]
+// CR: [12-04-2026]
 
 // Generated file structure:
 //   kwx_ffi_gen.ts          — dlopen with every C symbol (classes + free functions +
@@ -543,13 +543,10 @@ static std::set<std::string> s_inherited_return_types;
     {
         return "Pointer";
     }
-    if (func.return_type == "uintptr_t" || func.return_type == "wxUIntPtr" ||
-        func.return_type == "size_t" || func.return_type == "long" ||
-        func.return_type == "unsigned long" || func.return_type == "time_t")
-    {
-        return "bigint";
-    }
-    if (func.return_type == "TInt64" || func.return_type == "int64_t")
+    // Every scalar the FFI layer declares as a 64-bit or ABI-width integer
+    // (i64/u64/usize/c_long/c_ulong) must be annotated bigint, or the return statement
+    // (EmitWrapReturn) and the emitted symbol both disagree with the signature.
+    if (TsReturnTypeIsBigInt(func.return_type))
     {
         return "bigint";
     }
@@ -571,10 +568,8 @@ static void EmitWrapReturn(std::ostream& output, const FunctionDecl& func,
                          (func.return_macro == "TClass" || func.return_macro == "TSelf" ||
                           func.return_macro == "TClassRef");
     const bool is_bool = func.return_type == "TBool" || func.return_type == "TBoolInt";
-    const bool is_bigint = func.return_type == "uintptr_t" || func.return_type == "wxUIntPtr" ||
-                           func.return_type == "size_t" || func.return_type == "TInt64" ||
-                           func.return_type == "int64_t" || func.return_type == "long" ||
-                           func.return_type == "unsigned long" || func.return_type == "time_t";
+    // Same predicate WrapReturnType uses, so the assertion and the annotation cannot drift.
+    const bool is_bigint = TsReturnTypeIsBigInt(func.return_type);
 
     if (is_void)
     {
@@ -2252,13 +2247,13 @@ static std::string EmitInstanceMethod(std::ostream& output, const AncestorMember
 static void EmitSymbolDef(std::ostream& output, const FunctionDecl& func)
 {
     const std::string func_name = CFuncName(func);
-    const std::string result_str = TsFFIReturnType(func.return_type, func.return_macro);
+    const std::string result_str = TsFFIReturnType(func.return_type, func.return_macro, func_name);
 
     // Build the parameters array
     std::vector<TsFFIParam> params;
     for (const auto& param: func.params)
     {
-        const std::vector<TsFFIParam> expanded = ExpandParamToTsFFI(param);
+        const std::vector<TsFFIParam> expanded = ExpandParamToTsFFI(param, func_name);
         params.insert(params.end(), expanded.begin(), expanded.end());
     }
 
@@ -2299,6 +2294,7 @@ void TypeScriptEmitter::GenerateInto(const ParsedFFI& ffi, const fs::path& out_d
     GenerateConstants(ffi, out_dir, nullptr);
     GenerateConstantsTableC(ffi, out_dir);
     GenerateHelpers(ffi, out_dir, nullptr);
+    GenerateHookSignatures(ffi, out_dir, nullptr);
     GenerateFreeFunctions(ffi, out_dir, nullptr);
     GenerateClassRegistry(out_dir);
     GenerateClassFiles(ffi, out_dir, nullptr);
@@ -2323,6 +2319,7 @@ void TypeScriptEmitter::Generate(const ParsedFFI& ffi, const fs::path& out_dir)
     GenerateConstants(ffi, out_dir, surface_recorder());
     GenerateConstantsTableC(ffi, out_dir);
     GenerateHelpers(ffi, out_dir, surface_recorder());
+    GenerateHookSignatures(ffi, out_dir, surface_recorder());
     GenerateFreeFunctions(ffi, out_dir, surface_recorder());
     GenerateClassRegistry(out_dir);
     GenerateClassFiles(ffi, out_dir, surface_recorder());
@@ -3990,9 +3987,8 @@ void TypeScriptEmitter::GenerateFfi(const ParsedFFI& ffi, const fs::path& out_di
         {
             continue;  // duplicate C export name
         }
-        output << "  " << cnst.export_name
-               << ": { parameters: [], result: " << TsFFIReturnType(cnst.return_type, "")
-               << " },\n";
+        output << "  " << cnst.export_name << ": { parameters: [], result: "
+               << TsFFIReturnType(cnst.return_type, "", cnst.constant_name) << " },\n";
     }
 
     // Integer constant table accessors (always available — defined in the generated
@@ -4308,6 +4304,374 @@ export function readWxStringArray(ptr: Pointer): string[]
 }
 
 // -------------------------------------------------------------------------
+// kwx_hook_signatures_gen.ts / kwx_hook_shapes_gen.ts
+// -------------------------------------------------------------------------
+
+// One C spelling a hook parameter crosses the ABI with, mapped onto the runtime's NativeType
+// vocabulary (the quoted spelling a TypeScript declaration writes).  The mapping matches
+// typescript_type_map.h, so a hook's marshalling hint cannot disagree with the function that
+// installs it.  `known` is false for a spelling outside the crossing set; the caller then
+// marks the hook unsupported and names its typedef.
+struct HookNativeType
+{
+    std::string native;  // quoted NativeType: "\"pointer\"", "\"i64\"", ...
+    bool known = true;
+};
+
+[[nodiscard]] static HookNativeType ToHookNativeType(const std::string& c_type)
+{
+    if (c_type == "void*" || c_type == "void**" || c_type == "char*" || c_type == "char**" ||
+        c_type == "wxString*")
+    {
+        return HookNativeType { "\"pointer\"", true };
+    }
+    // A typed wx*/kwx* pointer crosses as an opaque handle.
+    if (c_type.ends_with('*'))
+    {
+        return HookNativeType { "\"pointer\"", true };
+    }
+    if (c_type == "int" || c_type == "bool")
+    {
+        return HookNativeType { "\"i32\"", true };
+    }
+    if (c_type == "unsigned")
+    {
+        return HookNativeType { "\"u32\"", true };
+    }
+    if (c_type == "long")
+    {
+        return HookNativeType { "\"c_long\"", true };
+    }
+    if (c_type == "int64_t" || c_type == "intptr_t")
+    {
+        return HookNativeType { "\"i64\"", true };
+    }
+    if (c_type == "uint64_t")
+    {
+        return HookNativeType { "\"u64\"", true };
+    }
+    if (c_type == "uintptr_t" || c_type == "size_t")
+    {
+        return HookNativeType { "\"usize\"", true };
+    }
+    if (c_type == "double")
+    {
+        return HookNativeType { "\"f64\"", true };
+    }
+    if (c_type == "float")
+    {
+        return HookNativeType { "\"f32\"", true };
+    }
+    return HookNativeType { "\"i32\"", false };
+}
+
+// A deterministic, readable slug for one C spelling: pointer stars become `ptr` and every other
+// non-identifier byte is dropped.  "void**" -> "voidptrptr", "int*" -> "intptr".
+[[nodiscard]] static std::string HookTypeSlug(const std::string& c_type)
+{
+    std::string slug;
+    for (const char character: c_type)
+    {
+        if (std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_')
+        {
+            slug += character;
+        }
+        else if (character == '*')
+        {
+            slug += "ptr";
+        }
+    }
+    return slug;
+}
+
+// The stable id of a (result, parameters) shape.  It is a slug of the real C spelling list, not
+// a letter code: `long` and `size_t` stay distinguishable, so two hooks can never be conflated
+// because a single-letter table collapsed their widths.
+[[nodiscard]] static std::string HookShapeId(const std::string& c_result,
+                                             const std::vector<std::string>& c_parameters)
+{
+    std::string id = "kwx_hook_" + HookTypeSlug(c_result) + "__";
+    if (c_parameters.empty())
+    {
+        id += "noargs";
+        return id;
+    }
+    for (std::size_t index = 0; index < c_parameters.size(); ++index)
+    {
+        if (index > 0)
+        {
+            id += "_";
+        }
+        id += HookTypeSlug(c_parameters[index]);
+    }
+    return id;
+}
+
+// The `wx`/`kwx` twin of an exported class name (kwxTimer <-> wxTimer).  A few hooks export their
+// result publisher only under the twin spelling even though the setter is on this one, so the
+// publisher lookup has to consider both.
+[[nodiscard]] static std::string TwinnedClassName(const std::string& class_name)
+{
+    if (class_name.starts_with("kwx"))
+    {
+        return "wx" + class_name.substr(3);
+    }
+    if (class_name.starts_with("wx"))
+    {
+        return "kwx" + class_name.substr(2);
+    }
+    return {};
+}
+
+// The result-publisher member that carries a hook's answer, or an empty string when the hook has
+// none.  `setter` is the exported `SetOn<Hook>`; the preferred publisher is `Set<Hook>Result`.
+// A family that funnels every hook's status through one member (wxAccessible and
+// wxFontEnumerator both spell it `SetHookResult`) is recognised through that fallback, because
+// those hooks genuinely do publish -- just not under a per-hook name.
+[[nodiscard]] static std::string
+    FindHookPublisher(const std::string& class_name, const std::string& setter,
+                      const std::unordered_set<std::string>& exported_symbols)
+{
+    if (!setter.starts_with("SetOn"))
+    {
+        return {};
+    }
+    const std::string publisher_member = "Set" + setter.substr(5) + "Result";
+    const std::string generic_member = "SetHookResult";
+    const std::string owners[] = { class_name, TwinnedClassName(class_name) };
+    for (const std::string& owner: owners)
+    {
+        if (owner.empty())
+        {
+            continue;
+        }
+        if (exported_symbols.contains(owner + "_" + publisher_member))
+        {
+            return publisher_member;
+        }
+    }
+    for (const std::string& owner: owners)
+    {
+        if (owner.empty())
+        {
+            continue;
+        }
+        if (exported_symbols.contains(owner + "_" + generic_member))
+        {
+            return generic_member;
+        }
+    }
+    return {};
+}
+
+void TypeScriptEmitter::GenerateHookSignatures(const ParsedFFI& ffi, const fs::path& out_dir,
+                                               SurfaceRecorder* recorder)
+{
+    // A result publisher can live on any exported method, so the whole emitted symbol surface is
+    // the reference the publisher lookup resolves against.
+    std::unordered_set<std::string> exported_symbols;
+    for (const ClassInfo& cls: ffi.classes)
+    {
+        for (const FunctionDecl& method: cls.methods)
+        {
+            if (IsValidFunction(method))
+            {
+                exported_symbols.insert(CFuncName(method));
+            }
+        }
+    }
+    for (const FunctionDecl& free_function: ffi.free_functions)
+    {
+        if (IsValidFunction(free_function))
+        {
+            exported_symbols.insert(CFuncName(free_function));
+        }
+    }
+
+    // Distinct shapes, keyed by id so the table is emitted in a stable order.  The id is a slug
+    // of the C spelling list, so a collision means two different shapes spelled the same way,
+    // which cannot happen; keep the first record and never rewrite it.
+    std::map<std::string, std::pair<std::string, std::vector<std::string>>> shapes;
+    // Hooks grouped by class, each list sorted by setter for a deterministic file.
+    std::map<std::string, std::vector<const HookSignature*>> hooks_by_class;
+    for (const HookSignature& signature: ffi.hook_signatures)
+    {
+        shapes.try_emplace(HookShapeId(signature.c_result, signature.c_params),
+                           std::pair<std::string, std::vector<std::string>>(signature.c_result,
+                                                                            signature.c_params));
+        hooks_by_class[signature.class_name].push_back(&signature);
+    }
+
+    std::size_t unsupported_count = 0;
+
+    // --- kwx_hook_signatures_gen.ts --------------------------------------
+    const fs::path signatures_path = out_dir / "kwx_hook_signatures_gen.ts";
+    ConditionalFileWriter signatures_output(signatures_path);
+    if (!signatures_output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + signatures_path.string());
+        return;
+    }
+    WriteGeneratedHeader(signatures_output, "//");
+    signatures_output
+        << "// One declaration object per exported SetOn* hook.  `key` names a record in\n";
+    signatures_output
+        << "// kwxHookShapes (kwx_hook_shapes_gen.ts), whose real C spellings are what a thunk\n";
+    signatures_output << "// is declared with; `parameters` is the runtime's marshalling "
+                         "vocabulary for the same\n";
+    signatures_output
+        << "// list.  `result` is \"void\" because every thunk returns void: a hook that must\n";
+    signatures_output
+        << "// produce a value names its publisher in `publishes`.  A hook whose C typedef\n";
+    signatures_output
+        << "// returns a value the FFI implementation discards is also \"void\" -- nothing reads\n";
+    signatures_output
+        << "// it, so installing a void thunk cannot change behaviour.  A hook the runtime\n";
+    signatures_output << "// cannot express is \"unsupported\" and must be rejected, never "
+                         "silently installed.\n\n";
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwx_hook_signatures_gen.ts");
+    }
+
+    for (auto& [class_name, class_hooks]: hooks_by_class)
+    {
+        std::ranges::sort(class_hooks,
+                          [](const HookSignature* left, const HookSignature* right)
+                          {
+                              return left->setter < right->setter;
+                          });
+
+        signatures_output << "export const " << class_name << "_Hooks = {\n";
+        for (const HookSignature* signature: class_hooks)
+        {
+            const std::string publisher =
+                FindHookPublisher(class_name, signature->setter, exported_symbols);
+            // A non-void C result is only a problem when the implementation actually reads it.
+            // The FFI helpers that discard it (an exception hook called as
+            // `m_on_fatal_exception_func(m_object);`) behave exactly like a void hook, so the
+            // declaration stays installable and no `Set<Hook>Result` publisher is required.  A
+            // result the implementation *does* read still needs one.
+            const bool needs_value = signature->c_result != "void" && signature->result_used;
+            std::string result_field = "void";
+            if (!signature->supported)
+            {
+                result_field = "unsupported";
+                ReportDiagnostic(DiagnosticSeverity::warning,
+                                 "kwx_hook_signatures_gen.ts: " + signature->typedef_name + " (" +
+                                     class_name + "_" + signature->setter +
+                                     "): a parameter crosses outside the marshalling set; the "
+                                     "hook is emitted unsupported");
+            }
+            else if (needs_value && publisher.empty())
+            {
+                result_field = "unsupported";
+                ReportDiagnostic(DiagnosticSeverity::warning,
+                                 "kwx_hook_signatures_gen.ts: " + signature->typedef_name + " (" +
+                                     class_name + "_" + signature->setter + "): result '" +
+                                     signature->c_result +
+                                     "' has no Set<Hook>Result publisher; the hook is emitted "
+                                     "unsupported");
+            }
+            if (result_field == "unsupported")
+            {
+                ++unsupported_count;
+            }
+
+            signatures_output << "  " << signature->setter << ": { key: \""
+                              << HookShapeId(signature->c_result, signature->c_params)
+                              << "\", parameters: [";
+            for (std::size_t index = 0; index < signature->c_params.size(); ++index)
+            {
+                if (index > 0)
+                {
+                    signatures_output << ", ";
+                }
+                signatures_output << ToHookNativeType(signature->c_params[index]).native;
+            }
+            signatures_output << "], result: \"" << result_field << "\", publishes: \"" << publisher
+                              << "\" },\n";
+        }
+        signatures_output << "} as const;\n\n";
+
+        if (recorder != nullptr)
+        {
+            SurfaceItem item;
+            item.name = class_name + "_Hooks";
+            item.usage = item.name;
+            item.form = "const";
+            item.type = "readonly hook declaration table";
+            item.anchor = "export const " + item.name + " =";
+            item.notes = { "generated in wx/kwx_hook_signatures_gen.ts" };
+            recorder->AddConstant(std::move(item));
+        }
+    }
+
+    if (recorder != nullptr)
+    {
+        recorder->EndFile(signatures_output.str());
+    }
+
+    // --- kwx_hook_shapes_gen.ts ------------------------------------------
+    const fs::path shapes_path = out_dir / "kwx_hook_shapes_gen.ts";
+    ConditionalFileWriter shapes_output(shapes_path);
+    if (!shapes_output.is_open())
+    {
+        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + shapes_path.string());
+        return;
+    }
+    WriteGeneratedHeader(shapes_output, "//");
+    shapes_output
+        << "// One record per distinct (result, parameters) pair a SetOn* hook declares.  The C\n";
+    shapes_output
+        << "// spellings are authoritative: a thunk is declared with them, so `long` (32-bit on\n";
+    shapes_output
+        << "// Win64, 64-bit on Linux) and `size_t` (64-bit) keep their real width.  The key is\n";
+    shapes_output << "// a deterministic slug of that list, never a one-letter code.\n\n";
+
+    if (recorder != nullptr)
+    {
+        recorder->BeginFile("kwx_hook_shapes_gen.ts");
+    }
+
+    shapes_output << "export const kwxHookShapes = {\n";
+    for (const auto& [shape_id, shape]: shapes)
+    {
+        shapes_output << "  \"" << shape_id << "\": { cResult: \"" << shape.first
+                      << "\", cParameters: [";
+        for (std::size_t index = 0; index < shape.second.size(); ++index)
+        {
+            if (index > 0)
+            {
+                shapes_output << ", ";
+            }
+            shapes_output << "\"" << shape.second[index] << "\"";
+        }
+        shapes_output << "] },\n";
+    }
+    shapes_output << "} as const;\n";
+
+    if (recorder != nullptr)
+    {
+        SurfaceItem item;
+        item.name = "kwxHookShapes";
+        item.usage = item.name;
+        item.form = "const";
+        item.type = "readonly hook shape table";
+        item.anchor = "export const kwxHookShapes =";
+        item.notes = { "generated in wx/kwx_hook_shapes_gen.ts" };
+        recorder->AddConstant(std::move(item));
+        recorder->EndFile(shapes_output.str());
+    }
+
+    std::println(stderr,
+                 "  kwx_hook_signatures_gen.ts: {:L} hooks in {:L} classes ({:L} unsupported)",
+                 ffi.hook_signatures.size(), hooks_by_class.size(), unsupported_count);
+    std::println(stderr, "  kwx_hook_shapes_gen.ts:  {:L} shapes", shapes.size());
+}
+
+// -------------------------------------------------------------------------
 // kwx_constants_gen.ts — table-backed constants, events, and keys
 // -------------------------------------------------------------------------
 
@@ -4490,7 +4854,32 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
                 body << "export const " << TsEscapeName(cnst.constant_name) << ": number = _ints["
                      << std::to_string(int_index_by_name.at(cnst.constant_name)) << "];\n";
             }
-            // else: unsupported return type — reported by BuildIntConstantTable, skipped here
+            // Else: unsupported return type — reported by BuildIntConstantTable, skipped here
+        }
+    }
+
+    // Enumeration values the C surface accepts as a plain integer and exports no accessor for.
+    // They are written as literals so the generated int table (compiled into kwxFFI) is
+    // unchanged by this addition.
+    const std::vector<EnumConstant> enum_constants = CollectEnumConstants(ffi);
+    if (!enum_constants.empty())
+    {
+        body << "\n// Enumeration values accepted as plain integers by the C surface.\n";
+        for (const EnumConstant& enum_constant: enum_constants)
+        {
+            const std::string enum_name(enum_constant.name);
+            body << "export const " << enum_name << ": number = " << enum_constant.value << ";\n";
+            if (recorder != nullptr)
+            {
+                SurfaceItem item;
+                item.name = enum_name;
+                item.usage = enum_name;
+                item.form = "const";
+                item.type = "number";
+                item.value = enum_constant.value;
+                item.anchor = "export const " + enum_name + ":";
+                recorder->AddConstant(std::move(item));
+            }
         }
     }
 
@@ -4525,7 +4914,8 @@ void TypeScriptEmitter::GenerateConstants(const ParsedFFI& ffi, const fs::path& 
     std::println(stderr,
                  "  kwx_constants_gen.ts:    {} events, {} keys, {} constants, "
                  "{} in int table",
-                 ffi.events.size(), ffi.keys.size(), ffi.constants.size(), table.size());
+                 ffi.events.size(), ffi.keys.size(), ffi.constants.size() + enum_constants.size(),
+                 table.size());
 }
 
 // -------------------------------------------------------------------------
@@ -5383,6 +5773,15 @@ void TypeScriptEmitter::GenerateIndex(const ParsedFFI& ffi, const fs::path& out_
     if (HasWxStringHelpers(ffi))
     {
         output << "export * from \"./kwx_helpers_gen.ts\";\n";
+    }
+
+    // Hook declarations and their shape table are always emitted, so the barrel always names
+    // them: the runtime installs a thunk from a declaration object, and it must exist even when
+    // a class has no wxString helper.
+    if (!ffi.hook_signatures.empty())
+    {
+        output << "export * from \"./kwx_hook_signatures_gen.ts\";\n";
+        output << "export * from \"./kwx_hook_shapes_gen.ts\";\n";
     }
 
     // Sort class names for deterministic output

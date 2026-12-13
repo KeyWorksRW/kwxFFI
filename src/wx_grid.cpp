@@ -581,12 +581,11 @@ extern "C"
         return self->XToEdgeOfCol(x);
     }
 
-    EXPORT wxRect* wxGrid_CellToRect(wxGrid* self, int top, int left, int bottom, int right)
+    // CellToRect() (wx/generic/grid.h:1846) is a different query from
+    // BlockToDeviceRect() below: it maps one cell, not a block.
+    EXPORT wxRect* wxGrid_CellToRect(wxGrid* self, int row, int col)
     {
-        wxRect* rct = new wxRect();
-        *rct =
-            self->BlockToDeviceRect(wxGridCellCoords(top, left), wxGridCellCoords(bottom, right));
-        return rct;
+        return new wxRect(self->CellToRect(row, col));
     }
 
     EXPORT int wxGrid_GetGridCursorRow(wxGrid* self)
@@ -1272,6 +1271,11 @@ extern "C"
 
     // Phase 6: the seven typed-value override hooks added to kwxGridTable.
 
+    EXPORT void kwxGridTable_SetHookResult(kwxGridTable* self, void* result)
+    {
+        self->SetHookResult(result);
+    }
+
     EXPORT void kwxGridTable_SetOnGetTypeName(kwxGridTable* self, void* pFunction)
     {
         self->SetOnGetTypeName(pFunction);
@@ -1450,6 +1454,11 @@ extern "C"
     EXPORT void kwxGridTableBase_SetOnSetValueAsBool(wxGridTableBase* self, void* pFunction)
     {
         static_cast<kwxGridTable*>(self)->SetOnSetValueAsBool(pFunction);
+    }
+
+    EXPORT void kwxGridTableBase_SetHookResult(wxGridTableBase* self, void* result)
+    {
+        static_cast<kwxGridTable*>(self)->SetHookResult(result);
     }
 
     EXPORT int wxGridEvent_GetRow(wxGridEvent* self)

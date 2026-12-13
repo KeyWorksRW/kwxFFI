@@ -14,9 +14,13 @@
 
 #include "kwx_wrapper.h"
 
+// std::to_underlying (C++23) for the backstage enum-class constants below.
+#include <utility>
+
 // wxRibbonXmlHandler is declared in the xrc ribbon handler header, which kwx_wrapper.h does not
 // pull in; the class is available in this build (wx_rc.cpp already exports its factory).
 #include <wx/ribbon/backstage.h>
+#include <wx/ribbon/backstagecontrols.h>
 #include <wx/xrc/xh_ribbon.h>
 
 static char* KwxDup(const wxString& text)
@@ -501,5 +505,47 @@ extern "C"
     EXPORT void wxRibbonXmlHandler_AddWindowStyles(wxRibbonXmlHandler* self)
     {
         self->AddWindowStyles();
+    }
+
+    // ---- Backstage enum classes ------------------------------------------------
+    // wxBackstageButtonStyle, wxBackstageHeadingStyle and wxBackstageHighlightStyle are
+    // `enum class`, so surface-gen's enumerator corpus does not describe them and their
+    // values are not part of the generated constant table. They cross as int; these are
+    // the same values the generated wxBackstageButton_Create and
+    // wxBackstage_SetHighlightStyle bodies static_cast from.
+
+    EXPORT int expwxBACKSTAGE_BUTTON_TILE()
+    {
+        return std::to_underlying(wxBackstageButtonStyle::Tile);
+    }
+
+    EXPORT int expwxBACKSTAGE_BUTTON_WIDE()
+    {
+        return std::to_underlying(wxBackstageButtonStyle::Wide);
+    }
+
+    EXPORT int expwxBACKSTAGE_BUTTON_CARD()
+    {
+        return std::to_underlying(wxBackstageButtonStyle::Card);
+    }
+
+    EXPORT int expwxBACKSTAGE_HEADING_TITLE()
+    {
+        return std::to_underlying(wxBackstageHeadingStyle::Title);
+    }
+
+    EXPORT int expwxBACKSTAGE_HEADING_SECTION()
+    {
+        return std::to_underlying(wxBackstageHeadingStyle::Section);
+    }
+
+    EXPORT int expwxBACKSTAGE_HIGHLIGHT_FLAT()
+    {
+        return std::to_underlying(wxBackstageHighlightStyle::Flat);
+    }
+
+    EXPORT int expwxBACKSTAGE_HIGHLIGHT_GLOSSY()
+    {
+        return std::to_underlying(wxBackstageHighlightStyle::Glossy);
     }
 }

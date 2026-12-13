@@ -4902,6 +4902,8 @@ wxGDIObject	FreeResource	internal	virtual bool FreeResource(bool force = false) 
 wxGDIObject	IsFree	internal	virtual bool IsFree() const (wx/gdiobj.h:65); reports whether that native resource is released, which is not a port concept.
 wxGDIObject	RealizeResource	internal	virtual bool RealizeResource() (wx/gdiobj.h:60); creates the native resource, internal lifetime plumbing.
 wxAcceleratorTable	GetHACCEL	internal	WXHACCEL GetHACCEL() const (wx/msw/accel.h:34); the native accelerator-table handle. Use wxAcceleratorTable_Ok.
+wxAcceleratorTable	Add	platform-absent	Declared only in the generic implementation (wx/generic/accel.h:27), which wxUniversal and wxGTK use; the MSW class (wx/msw/accel.h:19-48) owns an HACCEL built from a constructor array and has no Add. Build the whole table in one call with wxAcceleratorTable_Create(count, entries), which copies every entry.
+wxAcceleratorTable	Remove	platform-absent	Declared only in the generic implementation (wx/generic/accel.h:28), which wxUniversal and wxGTK use; the MSW class has no Remove. Rebuild the table with wxAcceleratorTable_Create.
 wxBitmap	ConvertToDIB	non-portable	MSW-only DIB conversion bool ConvertToDIB() (wx/msw/bitmap.h:140); the portable alternative is wxBitmap_ConvertToImage plus the wxImage pixel accessors.
 wxBitmap	Create	language-native	bool Create(int width, int height, int depth) (wx/msw/bitmap.h:143) is the wxBitmap(width, height, depth) constructor; call the exported factory wxBitmap_CreateEmpty. A member whose name starts with Create is classified as a constructor by kwxgen, so this row cannot pair with an export.
 wxBitmap	CreateScaled	language-native	bool CreateScaled(int w, int h, int d, double logicalScale) (wx/msw/bitmap.h:189) is the old synonym of CreateWithDIPSize(wxSize(w, h), logicalScale, d); call wxBitmap_CreateScaled. The Create prefix makes the member a constructor to kwxgen, so it cannot pair.
@@ -5107,7 +5109,7 @@ wxWebSession	GetNativeHandle	internal	Native backend session handle (wx/webreque
 wxWebView	GetNativeBackend	internal	Native web-view backend pointer (wx/webview.h:364, pure virtual); the backend object is platform-private.
 wxWebViewConfiguration	GetImpl	internal	Private configuration implementation pointer (wx/webview.h:179); the impl is owned by the configuration.
 wxWebViewConfiguration	GetNativeConfiguration	internal	Native backend configuration pointer (wx/webview.h); a raw backend pointer.
-wxSecretValue	GetData	internal	Raw secret bytes without a size (wx/secretstore.h); use wxSecretValue_GetSize and wxSecretValue_GetAsString.
+wxSecretValue	GetData	internal	Raw secret bytes with no size (wx/secretstore.h); use wxSecretValue_CopyData for the byte-exact read, wxSecretValue_GetSize plus wxSecretValue_GetAsString for the text form.
 wxAuiNotebook	DoGetBestSize	internal	Best-size implementation override (wx/aui/auibook.h:597); use the inherited wxWindow best-size exports.
 wxGenericDirCtrl	DoResize	internal	Resize implementation override (wx/generic/dirctrlg.h); the layout is driven by the control's own size event.
 wxTreeListCtrl	DoSetToolTipText	internal	Tooltip implementation override (wx/treelist.h); use wxWindow_SetToolTip.
@@ -5287,6 +5289,73 @@ wxPoint2DDouble	m_y	internal	Public data field of wxPoint2DDouble (wx/geometry.h
 wxPrintPageRange	fromPage	language-native	Public data field of wxPrintPageRange (wx/cmndata.h:184); a port constructs the range with wxPrintPageRange_Create(from, to) and reads it back with wxPrintPageRange_GetFromPage.
 wxPrintPageRange	toPage	language-native	Public data field of wxPrintPageRange (wx/cmndata.h:185); a port constructs the range with wxPrintPageRange_Create(from, to) and reads it back with wxPrintPageRange_GetToPage.
 wxTreeItemId	m_pItem	internal	The stored opaque id of the wxItemId<void*> handle (wx/itemid.h:20-50); read it with wxTreeItemId_GetID and reset it with wxTreeItemId_Unset.
+
+# ---------------------------------------------------------------------------
+# Struct-visible members exposed when wx_header_index learned that a `struct` body starts in
+# the public section. Everything below was previously invisible (the parser treated a struct's
+# whole body as private), so these rows record what a port uses in place of each member.
+# ---------------------------------------------------------------------------
+wxAuiDockLayoutInfo	dock_direction	internal	Public data field of the wxAuiPaneLayoutInfo base (wx/aui/serializer.h:32); read and written through wxAuiPaneLayoutInfo_GetDockDirection / SetDockDirection, which is the type a port actually hands to kwxAuiSerializer.
+wxAuiDockLayoutInfo	dock_layer	internal	Public data field (wx/aui/serializer.h:33); use wxAuiPaneLayoutInfo_GetDockLayer / SetDockLayer on the concrete layout-info object.
+wxAuiDockLayoutInfo	dock_pos	internal	Public data field (wx/aui/serializer.h:35); use wxAuiPaneLayoutInfo_GetDockPos / SetDockPos.
+wxAuiDockLayoutInfo	dock_proportion	internal	Public data field (wx/aui/serializer.h:36); use wxAuiPaneLayoutInfo_GetDockProportion / SetDockProportion.
+wxAuiDockLayoutInfo	dock_row	internal	Public data field (wx/aui/serializer.h:34); use wxAuiPaneLayoutInfo_GetDockRow / SetDockRow.
+wxAuiDockLayoutInfo	dock_size	internal	Public data field (wx/aui/serializer.h:43); use wxAuiPaneLayoutInfo_GetDockSize / SetDockSize.
+wxAuiPaneLayoutInfo	dock_direction	internal	Inherited public data field (wx/aui/serializer.h:32); use wxAuiPaneLayoutInfo_GetDockDirection / SetDockDirection.
+wxAuiPaneLayoutInfo	dock_layer	internal	Inherited public data field (wx/aui/serializer.h:33); use wxAuiPaneLayoutInfo_GetDockLayer / SetDockLayer.
+wxAuiPaneLayoutInfo	dock_pos	internal	Inherited public data field (wx/aui/serializer.h:35); use wxAuiPaneLayoutInfo_GetDockPos / SetDockPos.
+wxAuiPaneLayoutInfo	dock_proportion	internal	Inherited public data field (wx/aui/serializer.h:36); use wxAuiPaneLayoutInfo_GetDockProportion / SetDockProportion.
+wxAuiPaneLayoutInfo	dock_row	internal	Inherited public data field (wx/aui/serializer.h:34); use wxAuiPaneLayoutInfo_GetDockRow / SetDockRow.
+wxAuiPaneLayoutInfo	dock_size	internal	Inherited public data field (wx/aui/serializer.h:43); use wxAuiPaneLayoutInfo_GetDockSize / SetDockSize.
+wxAuiPaneLayoutInfo	floating_client_size	internal	Public data field wxSize (wx/aui/serializer.h:57); use wxAuiPaneLayoutInfo_GetFloatingClientSize / SetFloatingClientSize, which cross as a scalar size.
+wxAuiPaneLayoutInfo	floating_pos	internal	Public data field wxPoint (wx/aui/serializer.h:53); use wxAuiPaneLayoutInfo_GetFloatingPos / SetFloatingPos.
+wxAuiPaneLayoutInfo	floating_size	internal	Public data field wxSize (wx/aui/serializer.h:55); use wxAuiPaneLayoutInfo_GetFloatingSize / SetFloatingSize.
+wxAuiPaneLayoutInfo	is_hidden	internal	Public data field bool (wx/aui/serializer.h:60); use wxAuiPaneLayoutInfo_IsHidden / SetHidden.
+wxAuiPaneLayoutInfo	is_maximized	internal	Public data field bool (wx/aui/serializer.h:59); use wxAuiPaneLayoutInfo_IsMaximized / SetMaximized.
+wxAuiPaneLayoutInfo	name	internal	Public data field wxString (wx/aui/serializer.h:51); use wxAuiPaneLayoutInfo_GetName, which returns the caller-owned copy.
+wxAuiTabLayoutInfo	active	internal	Public data field int (wx/aui/serializer.h:69); use wxAuiTabLayoutInfo_GetActive / SetActive.
+wxAuiTabLayoutInfo	dock_direction	internal	Inherited public data field (wx/aui/serializer.h:32); use wxAuiTabLayoutInfo_GetDockDirection / SetDockDirection.
+wxAuiTabLayoutInfo	dock_layer	internal	Inherited public data field (wx/aui/serializer.h:33); use wxAuiTabLayoutInfo_GetDockLayer / SetDockLayer.
+wxAuiTabLayoutInfo	dock_pos	internal	Inherited public data field (wx/aui/serializer.h:35); use wxAuiTabLayoutInfo_GetDockPos / SetDockPos.
+wxAuiTabLayoutInfo	dock_proportion	internal	Inherited public data field (wx/aui/serializer.h:36); use wxAuiTabLayoutInfo_GetDockProportion / SetDockProportion.
+wxAuiTabLayoutInfo	dock_row	internal	Inherited public data field (wx/aui/serializer.h:34); use wxAuiTabLayoutInfo_GetDockRow / SetDockRow.
+wxAuiTabLayoutInfo	dock_size	internal	Inherited public data field (wx/aui/serializer.h:43); use wxAuiTabLayoutInfo_GetDockSize / SetDockSize.
+wxAuiTabLayoutInfo	pages	internal	Public data field std::vector<int> (wx/aui/serializer.h:66); use wxAuiTabLayoutInfo_GetPages / SetPages, a copy into a wrapped wxArrayInt.
+wxAuiTabLayoutInfo	pinned	internal	Public data field std::vector<int> (wx/aui/serializer.h:67); use wxAuiTabLayoutInfo_GetPinned / SetPinned, a copy into a wrapped wxArrayInt.
+wxCmdLineEntryDesc	description	internal	Public data field `const char* description` (wx/cmdline.h:93); the table is built with kwxCmdLineDesc_AddSwitch / AddOption / AddParam, which own that text.
+wxCmdLineEntryDesc	flags	internal	Public data field `int flags` (wx/cmdline.h:95); pass the wxCmdLineEntryFlags combination to kwxCmdLineDesc_AddSwitch / AddOption / AddParam.
+wxCmdLineEntryDesc	kind	internal	Public data field `wxCmdLineEntryType kind` (wx/cmdline.h:90); the entry kind is chosen by calling wxCmdLineDesc_AddSwitch, AddOption or AddParam.
+wxCmdLineEntryDesc	longName	internal	Public data field `const char* longName` (wx/cmdline.h:92); use kwxCmdLineDesc_AddSwitch / AddOption, which copy the long name.
+wxCmdLineEntryDesc	shortName	internal	Public data field `const char* shortName` (wx/cmdline.h:91); use kwxCmdLineDesc_AddSwitch / AddOption, which copy the short name.
+wxCmdLineEntryDesc	type	internal	Public data field `wxCmdLineParamType type` (wx/cmdline.h:94); use kwxCmdLineDesc_AddOption / AddParam, which take the value type as an int.
+wxExecuteEnv	cwd	internal	Public data field wxString (wx/process.h); use wxExecuteEnv_SetCwd / GetCwd.
+wxExecuteEnv	env	internal	Public data field wxEnvVariableHashMap (wx/process.h); use wxExecuteEnv_AddEnv, which inserts one name/value pair into the map.
+wxGridSizesInfo	m_customSizes	internal	Public data field wxUnsignedToIntHashMap (wx/generic/grid.h:1548); the private size map of the value struct. A port reads a size with wxGridSizesInfo_GetSize and never needs the map itself.
+wxGridSizesInfo	m_sizeDefault	internal	Public data field int (wx/generic/grid.h:1549); read it with the hand-written wxGridSizesInfo_GetDefaultSize export.
+wxHeaderButtonParams	m_arrowColour	internal	Public data field wxColour (wx/renderer.h:125); use wxHeaderButtonParams_GetArrowColour / SetArrowColour.
+wxHeaderButtonParams	m_labelAlignment	internal	Public data field int (wx/renderer.h:131); use wxHeaderButtonParams_GetLabelAlignment / SetLabelAlignment (wxALIGN_LEFT / _CENTRE / _RIGHT).
+wxHeaderButtonParams	m_labelBitmap	internal	Public data field wxBitmap (wx/renderer.h:130); use wxHeaderButtonParams_GetLabelBitmap / SetLabelBitmap.
+wxHeaderButtonParams	m_labelColour	internal	Public data field wxColour (wx/renderer.h:129); use wxHeaderButtonParams_GetLabelColour / SetLabelColour.
+wxHeaderButtonParams	m_labelFont	internal	Public data field wxFont (wx/renderer.h:128); use wxHeaderButtonParams_GetLabelFont / SetLabelFont.
+wxHeaderButtonParams	m_labelText	internal	Public data field wxString (wx/renderer.h:127); use wxHeaderButtonParams_GetLabelText / SetLabelText. This is the label wxRendererNative_DrawHeaderButtonContents paints inside the button.
+wxHeaderButtonParams	m_selectionColour	internal	Public data field wxColour (wx/renderer.h:126); use wxHeaderButtonParams_GetSelectionColour / SetSelectionColour.
+wxLanguageInfo	CanonicalName	internal	Public data field wxString (wx/localedefs.h:183); use wxLanguageInfo_GetCanonicalName.
+wxLanguageInfo	CanonicalRef	internal	Public data field wxString (wx/localedefs.h:184); use wxLanguageInfo_GetCanonicalWithRegion, which returns CanonicalRef when it is set and CanonicalName otherwise.
+wxLanguageInfo	Description	internal	Public data field wxString (wx/localedefs.h:191); use wxLanguageInfo_GetDescription.
+wxLanguageInfo	DescriptionNative	internal	Public data field wxString (wx/localedefs.h:192); use wxLanguageInfo_GetDescriptionNative.
+wxLanguageInfo	Language	internal	Public data field int (wx/localedefs.h:181); use wxLanguageInfo_GetLanguage.
+wxLanguageInfo	LayoutDirection	internal	Public data field wxLayoutDirection (wx/localedefs.h:193); use wxLanguageInfo_GetLayoutDirection.
+wxLanguageInfo	LocaleTag	internal	Public data field wxString (wx/localedefs.h:182); use wxLanguageInfo_GetLocaleTag.
+wxLanguageInfo	WinSublang	internal	Public data field `wxUint32 WinLang, WinSublang` (wx/localedefs.h:188-189), declared only under __WINDOWS__; a port identifies a language by its wxLanguage id and reads the LCID with wxUILocale_GetLanguageInfo plus the locale API.
+wxLanguageInfo	GetCanonicalWithRegion	internal	Convenience reader for the two canonical-name fields (wx/localedefs.h:206); use wxLanguageInfo_GetCanonicalName, which the accessor block exports.
+wxLanguageInfo	GetLCID	internal	MSW-only helper returning the Win32 language identifier (wx/localedefs.h:197); wxWidgets calls it internally when a locale is created, which is wxUILocale_Create.
+wxLanguageInfo	TrySetLocale	internal	Calls setlocale() and reports the result (wx/localedefs.h:213); documented "mostly for internal use" because changing locale involves more than setlocale. A port creates a wxUILocale or wxLocale instead.
+wxMatrix2D	m_22	internal	Public data field `wxDouble m_11, m_12, m_21, m_22` (wx/geometry.h); use wxMatrix2D_GetM11 / GetM12 / GetM21 / GetM22 and the matching Set* exports.
+wxRendererVersion	age	internal	Public `const int age` data field (wx/renderer.h:170); use the hand-written wxRendererVersion_GetAge export. Compare it against expwxRendererVersion_Current_Age.
+wxRendererVersion	version	internal	Public `const int version` data field (wx/renderer.h:169); use the hand-written wxRendererVersion_GetVersion export. Compare it against expwxRendererVersion_Current_Version.
+wxVideoMode	bpp	internal	Public data field int (wx/classes_sync.h block; wx/gdicmn.h wxVideoMode); use wxVideoMode_GetDepth.
+wxVideoMode	h	internal	Public data field `int w, h` (wx/gdicmn.h); use wxVideoMode_GetHeight, and wxVideoMode_GetWidth for w.
+wxVideoMode	refresh	internal	Public data field int (wx/gdicmn.h); use wxVideoMode_GetRefresh.
 wxTouchSequenceId	m_pItem	internal	The stored opaque id of the wxItemId<void*> handle (wx/itemid.h:20-50); read it with wxTouchSequenceId_GetID and reset it with wxTouchSequenceId_Unset.
 wxRegKey	Create	non-portable	An instance method named Create; the C surface and every emitter treat every X_Create* export as a constructor (docs/non_goals.md, Create-named instance methods), so it is exported as wxRegKey_CreateOnExisting.
 wxRegKey	nStdKeys	internal	Static compile-time count of the StdKey enumeration (wx/msw/registry.h:44-70); it holds no runtime state, and the registry root is chosen with the StdKey ints the wxRegKey_Create* factories take.
@@ -5326,7 +5395,7 @@ wxMetafile	SetHeight	platform-absent	Declared only under wxUSE_WIN_METAFILES_ALW
 wxMetafile	SetWidth	platform-absent	Declared only under wxUSE_WIN_METAFILES_ALWAYS (wx/msw/metafile.h:62); this build sets it to 0, so wxMetafile is wxEnhMetaFile, whose size comes from the enhanced-metafile header and is read with wxMetafile_GetWidth.
 wxMetafile	GetWindowsMappingMode	platform-absent	Declared only under wxUSE_WIN_METAFILES_ALWAYS (wx/msw/metafile.h:68); this build sets it to 0, so wxMetafile is wxEnhMetaFile and the Win16 mapping-mode field does not exist.
 wxMetafile	SetWindowsMappingMode	platform-absent	Declared only under wxUSE_WIN_METAFILES_ALWAYS (wx/msw/metafile.h:69); this build sets it to 0, so wxMetafile is wxEnhMetaFile and the Win16 mapping-mode field does not exist.
-wxSound	Create	language-native	bool Create(const wxString&, bool isResource) is the file-construction path of the sound class and is exactly what the constructor export wxSound_Create(fileName, isResource) does; call that. A member whose name starts with Create is classified as a constructor by kwxgen, so this row cannot pair with an export.
+wxSound	Create	language-native	Both Create() overloads are instance methods whose names start with Create, so kwxgen classifies their exports as constructors and they live in the constructor namespace. Create from a file or Windows resource with wxSound_Create(fileName, isResource); create from an in-memory WAV buffer with wxSound_CreateFromData(size, data), which copies the bytes so the caller keeps ownership.
 wxAnimationCtrlBase	CreateAnimation	language-native	The export exists as wxAnimationCtrlBase_CreateAnimation (include/gen/kwx_gen_classes.h), but kwxgen classifies every X_Create* export as a constructor and puts it in the constructor namespace, so this declaration cannot pair with it; call the export directly.
 wxGenericAnimationCtrl	CreateAnimation	language-native	Inherited instance factory whose export wxAnimationCtrlBase_CreateAnimation lives in the constructor namespace (a member whose name starts with Create is classified as a constructor by kwxgen); call that export on the generic control.
 wxGenericAnimationCtrl	CreateCompatibleAnimation	language-native	The export exists as wxGenericAnimationCtrl_CreateCompatibleAnimation (include/gen/kwx_gen_classes.h) but is a constructor-named factory, so this declaration cannot pair with it; call the export directly.

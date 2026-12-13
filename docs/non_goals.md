@@ -280,6 +280,106 @@ which is 0 in the MSW build; its members carry `platform-absent`, and a port use
 on Windows.
 
 
+## A foreign thread body: `wxThread::Entry()`
+
+**The idiom.** Deriving from `wxThread` and answering `Entry()`, so the derived class's body runs
+on a secondary OS thread — the `thread` sample's three workers are exactly this.
+
+**Why it cannot cross.** `Entry()` is a protected pure virtual, so a foreign caller can neither
+override nor call it. The surface's answer is `kwxThread` (`include/kwx_helper_thread.h`), which
+stores a foreign object pointer plus an `kwxThreadEntryFunc` callback and answers `Entry()` from
+it; `wxThread_Create(pObject, entryFunc, flags)` builds one, and `SetOnTestDestroy` / `SetOnExit`
+install the two other virtual hooks. The C side is complete.
+
+**Why there is no `SetOnEntry` hook.** The entry body is a *constructor* argument, not a setter, and
+`wxThread_Hooks` lists only `SetOnExit` and `SetOnTestDestroy` for that reason. `SetOnEntry` is not
+a missing export; it is a second way to install the same `void*`.
+
+It is not *unsafe* to add one, and claiming that would overstate the case: a setter called before
+`Run()` would work under exactly the contract `SetOnTestDestroy` and `SetOnExit` already have, and a
+call after `Run()` would race `Entry()` on the same member (an unsynchronised read and write, so the
+body is skipped when `Entry()` wins) — the same class of hazard the two existing setters carry. The
+objection is not safety. It is that the setter adds no capability: the pointer it stores is the one
+the factory already takes, and neither is usable until a runtime can invoke it off the thread that
+owns its interpreter.
+
+There is one concrete reason not to emit it: a wrong publisher. `Entry()` returns the callback's
+`void*` directly as the exit code (`src/wx_thread_extra.cpp:60-67`) instead of reading
+`m_hook_result`; only `TestDestroy()` consults that slot (`:69-86`). But `wxThread_SetHookResult`
+*is* exported, so `FindHookPublisher` (`kwxgen/src/lang/lang_typescript.cpp:4426-4459`) would
+resolve the generic fallback and emit `publishes: "SetHookResult"` — telling a consumer to publish
+an exit code the C++ never reads. A joinable `Wait()` would still return `nullptr` whatever was
+published, and a generated declaration that is correct while its observable behaviour is wrong is
+worse than an honest `unsupported`.
+
+The constructor argument is also the shape a value-carrying backend already uses: the Go emitter's
+`NewThread(entry, flags)` fills that slot directly (`kwxgen/src/lang/lang_go.cpp:7421-7441`) rather
+than growing a setter. A consumer that finds no `SetOnEntry` in `wxThread_Hooks` passes its pointer
+to the factory instead — once its runtime can invoke it off the thread that owns its interpreter.
+
+**Two clarifications about the existing hooks.** `wxThread_Hooks` (`wx/kwx_hook_signatures_gen.ts:739-742`)
+emits `SetOnExit` with `result: "void"` and `SetOnTestDestroy` as `kwx_hook_int__voidptr` with
+`result: "void"`; both carry `publishes: "SetHookResult"`. The `int` in the `TestDestroy` typedef is
+never returned to C — `SetHookResult` publishes it — which is why `kwxThread::TestDestroy()`
+(`src/wx_thread_extra.cpp:69-86`) reads the slot after the callback runs. `Entry()` has no such slot
+and returns the callback result directly, so the same mechanism is not available to it.
+
+`SetOnExit`'s declared publisher is in fact unused: `kwxThread::OnExit()` (`:88-94`) ignores
+`m_hook_result` entirely, and the TypeScript emitter still emits `publishes` for it because
+`needs_value` only requires a publisher when the C result is non-void and read
+(`kwxgen/src/lang/lang_typescript.cpp:4551`). So `publishes` is informational, not a guarantee —
+worth knowing before reading it as one.
+
+**Where the limit actually is.** `Entry()` runs on the OS thread wxWidgets created, so a port can
+use `kwxThread` only if its runtime can execute a callback on a thread that does not own its
+interpreter. A single-interpreter runtime — one `JSContext`, one global state, callbacks that
+must run synchronously on the GUI thread — cannot: a thread body that calls into it is a data
+race on shared state, not a degraded-but-working path. That is a property of the runtime, not a
+missing export, and it holds for every consumer whose bindings are declared that way.
+
+**The Go trampoline.** The C callback is a function pointer, which cgo cannot form from a Go
+closure, so the Go backend emits the bridge instead of the consumer hand-writing one: the
+`wxThread` class file carries `//export kwxGoDispatchThreadEntry` plus the C pointer accessor
+`kwxGoThreadEntryPointer()`, exactly as the `kwxListCtrl` and `kwxTextCompleterSimple` families
+do. The generated constructor is `NewThread(entry ThreadEntry, flags int) *Thread`, where
+`ThreadEntry` is `func(thread *Thread) unsafe.Pointer` and its result is the exit code; the
+opaque object pointer `wxThread_Create()` stores is a token the dispatcher resolves back to the
+body (a `uintptr` token rather than a `cgo.Handle`, because the dispatcher and `Delete()` race and
+`cgo.Handle.Value()` panics on an already-deleted handle). Go is a runtime that *can* host this (a
+cgo callback may enter the Go scheduler from a foreign thread), so the `thread` sample is portable
+to it once the consumer port uses this constructor. `wxThread_SetName()` is exported for the same
+reason: it is protected in wxWidgets because it must run on the thread being named, and the export
+keeps that contract rather than bypassing it (`wxThread_SetNameForCurrent` remains the spelling for
+a body that has no `wxThread*`).
+
+**Portable replacement.** None for the thread body itself. `wxThread`
+(`Start` / `Run` / `Pause` / `Resume` / `Wait` / `Delete` / `SetPriority` / `GetPriority` /
+`TestDestroy`), `wxSemaphore`, `wxMutex`, `wxCriticalSection`, `wxCondition`, `wxThreadEvent`,
+`wxQueueEvent` and `wxMutexGui_Enter` / `_Leave` are all bound and all usable from a runtime that
+*does* support a worker: the sample's join, pause/resume, `wxThreadEvent` progress and
+`wxQueueEvent` hand-off have first-class ports. `wxThread::Create()` is a separate, deliberate
+omission with its own ledger row (`wxThread` / `Create` / `non-portable`), for the reason given
+under "Abstract bases and `Create`-named static factories": C has no overloads, so an instance
+factory named `Create` cannot be exported beside the `wxThread_Create` constructor. It does not
+block a port: `Run()` creates the thread itself when `Create()` was not called, and a priority
+set before `Run()` is applied when the thread is created (`wxThreadInternal::SetPriority` stores
+it while the handle is null, and `wxThreadInternal::Create` applies it), so
+`create → SetPriority → Run` reproduces `Create() → SetPriority() → Run()` exactly.
+The reverse order loses nothing at the OS level — `wxThreadInternal::SetPriority` also converts the value
+and calls `::SetThreadPriority` on the live handle (`:595-614`), so a later call still reaches the running
+thread — and the order matters only for what the entry body observes when it starts: the sample's first
+`GetPriority()` log line (`thread.cpp:938`) reports the default unless the priority was set before
+`Run()`. `SetName()` is protected and reachable through the exported `wxThread_SetName()`, which
+keeps wxWidgets's own `this == This()` check rather than bypassing it; `wxThread_SetNameForCurrent`
+remains the equivalent for a body that has no `wxThread*` (an `std::thread`, for instance).
+
+A sample whose **subject is** concurrency on a secondary thread is therefore out of scope for a
+single-interpreter port by construction. That does not make `thread` a language-independent
+non-goal the way the samples below are: a port whose runtime can execute a callback on a foreign
+thread can port it, and its `wxThread`, `wxSemaphore`, `wxQueueEvent` and `wxThreadEvent` calls
+are already bound. Record the decision in the consumer, not here — the C surface is complete and
+this page exists so that "no `Entry()` override exists" is not filed as a wrapper gap.
+
 ## Samples that are out of scope by construction
 
 - `except` — its subject is exception handling across the boundary.
@@ -452,7 +552,11 @@ surface, the model and all six emitters treat every `X_Create*` export as a cons
 Their exports therefore live in the constructor namespace (`wxFile_CreateOnDisk`,
 `wxTextFile_CreateOnDisk` / `_CreateOnDiskNamed`, `wxImage_CreateSized` / `_CreateFromData` /
 `_CreateFromByteString` / `_CreateFromXPMData`); call the `…OnDisk` spellings on an object from
-the real factory. `wxLocale::CreateLanguagesDB()` is a build-time helper that regenerates the
+the real factory. `wxSound` has the same shape and is exported the same way: the file and
+Windows-resource form is `wxSound_Create(fileName, isResource)` and the in-memory WAV form —
+the `Create(size, const void*)` overload a sample uses to play a compiled-in sound — is
+`wxSound_CreateFromData(size, data)`.
+`wxLocale::CreateLanguagesDB()` is a build-time helper that regenerates the
 compiled-in language database header for the wxWidgets source tree and has no runtime effect;
 `wxLocale_DestroyLanguagesDB()` releases that database and *is* exported.
 
@@ -552,6 +656,19 @@ worth naming here:
   A separator tool comes from `wxToolBar_AddSeparator` / `_InsertSeparator`, and an accelerator
   table from `wxAcceleratorEntry` values. `wxMenuBar::Create()` (the MSW HMENU helper) is
   `internal` for the same reason plus its native scope; `wxMenuBar_Create` is the constructor.
+- **`wxAcceleratorTable::Add` / `Remove`.** Both are declared only in the *generic* implementation
+  (wx/generic/accel.h:27-28), which wxUniversal and wxGTK use. The MSW class (wx/msw/accel.h:19-48)
+  owns an `HACCEL` built once from a constructor array and has no `Add`, so the two rows are
+  `platform-absent`, not unbound. A table is therefore built in one call from the entries:
+  `wxAcceleratorTable_Create(count, entries)` copies each `wxAcceleratorEntry` the pointer array
+  names, so a port constructs `count` entries, packs their pointers, and passes both. That manual
+  packing is the ABI's shape, not a missing convenience: the C++ constructor takes the entries by
+  value, and an array of C++ objects cannot cross without the wrapper's copy.
+  To *prove* such a table in a test, do not post `WM_KEYDOWN` messages — a message-level driver
+  cannot synthesize the Ctrl state that `wxAcceleratorEntry::MatchesEvent` compares. Drive the
+  key through `wxUIActionSimulator_KeyDown` / `_KeyUp` (or `_Char`) on a `wxUIActionSimulator`,
+  which synthesizes real input on MSW; `wxMOD_CONTROL` has the value of `wxACCEL_CTRL` (2), so the
+  same constant selects the modifier for both.
 - **`wxNavigationEnabled<W>`.** `SetFocusIgnoringChildren()` lives in that template base, which the
   model does not link, and only the four `wxCompositeBookCtrlBase` book controls inherit it; each
   of `wxChoicebook`, `wxListbook`, `wxTreebook` and `wxSimplebook` therefore has its own

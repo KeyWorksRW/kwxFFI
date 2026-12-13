@@ -98,27 +98,41 @@ extern "C"
         return result;
     }
 
-    EXPORT wxString* wxFileType_GetOpenCommand(wxFileType* self, void* params)
+    // wxFileType::MessageParameters is a nested value class with no C shape; it crosses in
+    // component form as the filename and MIME type, matching wxFileType_GetExpandedCommand.
+    EXPORT wxString* wxFileType_GetOpenCommand(wxFileType* self, wxString* filename,
+                                               wxString* mime_type)
     {
+        const wxFileType::MessageParameters params(filename ? *filename : wxString(),
+                                                   mime_type ? *mime_type : wxString());
         wxString* result = new wxString();
-        if (self->GetOpenCommand(result, *((wxFileType::MessageParameters*) params)) != true)
+        if (self->GetOpenCommand(result, params) != true)
+        {
             result->Clear();
+        }
         return result;
     }
 
-    EXPORT wxString* wxFileType_GetPrintCommand(wxFileType* self, void* params)
+    EXPORT wxString* wxFileType_GetPrintCommand(wxFileType* self, wxString* filename,
+                                                wxString* mime_type)
     {
+        const wxFileType::MessageParameters params(filename ? *filename : wxString(),
+                                                   mime_type ? *mime_type : wxString());
         wxString* result = new wxString();
-        if (self->GetPrintCommand(result, *((wxFileType::MessageParameters*) params)) != true)
+        if (self->GetPrintCommand(result, params) != true)
+        {
             result->Clear();
+        }
         return result;
     }
 
-    EXPORT wxString* wxFileType_ExpandCommand(wxFileType* self, void* command, void* params)
+    EXPORT wxString* wxFileType_ExpandCommand(wxFileType* self, void* command, wxString* filename,
+                                              wxString* mime_type)
     {
+        const wxFileType::MessageParameters params(filename ? *filename : wxString(),
+                                                   mime_type ? *mime_type : wxString());
         wxString* result = new wxString();
-        *result =
-            self->ExpandCommand((const char*) command, *((wxFileType::MessageParameters*) params));
+        *result = self->ExpandCommand(static_cast<const char*>(command), params);
         return result;
     }
 

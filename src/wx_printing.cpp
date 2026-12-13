@@ -884,7 +884,7 @@ extern "C"
         // SetResolution was removed in wxWidgets 2.9+
     }
 
-    EXPORT int wxPostScriptDC_GetResolution(wxPostScriptDC* self, int ppi)
+    EXPORT int wxPostScriptDC_GetResolution(wxPostScriptDC* self)
     {
 #if wxUSE_POSTSCRIPT
         return self->GetResolution();

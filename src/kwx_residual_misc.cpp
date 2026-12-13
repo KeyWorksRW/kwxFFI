@@ -336,6 +336,93 @@ extern "C"
         return new wxRendererVersion(self->GetVersion());
     }
 
+    // wxRendererVersion's two fields are const (wx/renderer.h:169-170), so only readers cross.
+    EXPORT int wxRendererVersion_GetVersion(wxRendererVersion* self)
+    {
+        return self->version;
+    }
+
+    EXPORT int wxRendererVersion_GetAge(wxRendererVersion* self)
+    {
+        return self->age;
+    }
+
+    // ---- wxHeaderButtonParams ---------------------------------------------------------
+    // The fields are public data members with no accessors of their own (wx/renderer.h:119-132),
+    // so each pair below reads or writes the field directly. The constructor and destructor are
+    // generated into src/gen/kwx_gen_classes.cpp by surface-gen.
+
+    EXPORT void wxHeaderButtonParams_SetLabelText(wxHeaderButtonParams* self, wxString* text)
+    {
+        self->m_labelText = *text;
+    }
+
+    EXPORT wxString* wxHeaderButtonParams_GetLabelText(wxHeaderButtonParams* self)
+    {
+        return new wxString(self->m_labelText);
+    }
+
+    EXPORT void wxHeaderButtonParams_SetLabelBitmap(wxHeaderButtonParams* self, wxBitmap* bitmap)
+    {
+        self->m_labelBitmap = *bitmap;
+    }
+
+    EXPORT wxBitmap* wxHeaderButtonParams_GetLabelBitmap(wxHeaderButtonParams* self)
+    {
+        return new wxBitmap(self->m_labelBitmap);
+    }
+
+    EXPORT void wxHeaderButtonParams_SetLabelAlignment(wxHeaderButtonParams* self, int alignment)
+    {
+        self->m_labelAlignment = alignment;
+    }
+
+    EXPORT int wxHeaderButtonParams_GetLabelAlignment(wxHeaderButtonParams* self)
+    {
+        return self->m_labelAlignment;
+    }
+
+    EXPORT void wxHeaderButtonParams_SetLabelFont(wxHeaderButtonParams* self, wxFont* font)
+    {
+        self->m_labelFont = *font;
+    }
+
+    EXPORT wxFont* wxHeaderButtonParams_GetLabelFont(wxHeaderButtonParams* self)
+    {
+        return new wxFont(self->m_labelFont);
+    }
+
+    EXPORT void wxHeaderButtonParams_SetLabelColour(wxHeaderButtonParams* self, wxColour* colour)
+    {
+        self->m_labelColour = *colour;
+    }
+
+    EXPORT wxColour* wxHeaderButtonParams_GetLabelColour(wxHeaderButtonParams* self)
+    {
+        return new wxColour(self->m_labelColour);
+    }
+
+    EXPORT void wxHeaderButtonParams_SetArrowColour(wxHeaderButtonParams* self, wxColour* colour)
+    {
+        self->m_arrowColour = *colour;
+    }
+
+    EXPORT wxColour* wxHeaderButtonParams_GetArrowColour(wxHeaderButtonParams* self)
+    {
+        return new wxColour(self->m_arrowColour);
+    }
+
+    EXPORT void wxHeaderButtonParams_SetSelectionColour(wxHeaderButtonParams* self,
+                                                        wxColour* colour)
+    {
+        self->m_selectionColour = *colour;
+    }
+
+    EXPORT wxColour* wxHeaderButtonParams_GetSelectionColour(wxHeaderButtonParams* self)
+    {
+        return new wxColour(self->m_selectionColour);
+    }
+
     // ---- wxDialUpEvent ---------------------------------------------------------------
     EXPORT wxDialUpEvent* wxDialUpEvent_Create(int isConnected, int isOwnEvent)
     {

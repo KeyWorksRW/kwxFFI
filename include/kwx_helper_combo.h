@@ -13,6 +13,10 @@
 // itself is the wxComboPopup, which keeps the handle valid for
 // wxComboCtrl_SetPopupControl().
 
+// kwxHookResult, the scratch slot the value-returning overrides below fill through
+// kwxComboCtrl_SetHookResult / kwxOwnerDrawnComboBox_SetHookResult.
+#include "kwx_helper_hooks.h"
+
 // Called when the drop-down button is clicked. pObject is the value passed to
 // kwxComboCtrl_CreateDefault() / kwxComboCtrl_CreateWith().
 typedef void (*ComboCtrlVoidFunc)(void* pObject);
@@ -60,11 +64,19 @@ private:
     ComboCtrlAnimateShowFunc m_animate_show_func;
     ComboCtrlSetPopupControlFunc m_set_popup_control_func;
     ComboCtrlDoShowPopupFunc m_do_show_popup_func;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxComboCtrl(void* pObject);
     kwxComboCtrl(void* pObject, wxWindow* parent, wxWindowID id, const wxString& value,
                  const wxPoint& pos, const wxSize& size, long style);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnButtonClick(void* pFunction) { m_button_click_func = (ComboCtrlVoidFunc) pFunction; }
     void SetOnAnimateShow(void* pFunction)
@@ -108,11 +120,19 @@ private:
     mutable int m_pending_flags;
     mutable int m_measure_item_result;
     mutable int m_measure_item_width_result;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxOwnerDrawnComboBox(void* pObject);
     kwxOwnerDrawnComboBox(void* pObject, wxWindow* parent, wxWindowID id, const wxString& value,
                           const wxPoint& pos, const wxSize& size, long style);
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnDrawItem(void* pFunction) { m_draw_item_func = (ComboDrawItemFunc) pFunction; }
     void SetOnDrawBackground(void* pFunction)

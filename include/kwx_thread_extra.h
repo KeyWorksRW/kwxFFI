@@ -22,11 +22,26 @@
 // after the thread terminates; a runtime that needs to wait for the result or to free the
 // object must create a joinable thread instead.
 //
-// Start() and Run() are synonyms: wxWidgets creates the operating-system thread on the first
-// Run() call, so Create() and Run() must not be separated. Both return a wxThreadError value.
+// Start() and Run() are synonyms: wxThread creates the operating-system thread on the first
+// Run() call if Create() was not called first (wx/msw/thread.cpp:1055-1072), so a port never
+// needs the Create() member, which is not exported because its name collides with this
+// constructor (docs/non_goals.md). Both return a wxThreadError value.
+//
+// SetPriority() before Run() is honoured: wxThreadInternal stores the priority while the OS
+// handle is still null and applies it when the thread is created
+// (wx/msw/thread.cpp:581-591, 654-657), so create -> SetPriority -> Run and
+// Create() -> SetPriority() -> Run are equivalent. A call made after Run() is not lost either —
+// wxThreadInternal::SetPriority converts and calls ::SetThreadPriority on the live handle
+// (:595-614), and POSIX maps to pthread_setschedparam on STATE_RUNNING/STATE_PAUSED — but the
+// entry body would already have read the default from GetPriority(), which is why the sample
+// sets it first (thread.cpp:551-556 before the Run() loop at :568-570).
+//
 // Wait() returns the value the entry callback returned, or (void*)-1 when called on a detached
 // thread. The TestDestroy and OnExit callbacks are set with the SetOn* functions; see
-// include/kwx_helper_thread.h.
+// include/kwx_helper_thread.h, which also documents why the entry callback cannot be supplied
+// by a runtime whose interpreter must stay on one thread, and which runtimes can supply it.
+// wxThread_SetName() names the running thread from its own body, and wxThread_SetNameForCurrent()
+// does the same without a wxThread pointer -- see the note above the declaration below.
 TClassDef(wxThread) TClass(wxThread) wxThread_Create(void* pObject, void* entryFunc, int flags);
 // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
 int wxThread_GetCPUCount();
@@ -48,6 +63,18 @@ void wxThread_SetPriority(TSelf(wxThread) pObject, int priority);
 int wxThread_GetPriority(TSelf(wxThread) pObject);
 void wxThread_SetOnTestDestroy(TSelf(wxThread) pObject, void* pFunction);
 void wxThread_SetOnExit(TSelf(wxThread) pObject, void* pFunction);
+// Result publisher for TestDestroy(); a runtime whose callback trampoline cannot return a
+// value publishes the answer here instead.
+void wxThread_SetHookResult(TSelf(wxThread) pObject, void* result);
+
+// Names the thread, so debuggers and crash dumps list it by name. wxThread::SetName() is
+// protected because it is meant to be called by the thread itself, from its own entry body;
+// this export keeps that contract -- wxWidgets asserts when the caller is not the named
+// thread (wx/msw/thread.cpp:1204-1210) -- instead of naming whichever thread happens to call
+// it. It must therefore be called from the entry callback, not from the thread that created
+// the worker. wxThread_SetNameForCurrent() is the equivalent call for a body that wants to
+// name itself without holding a wxThread pointer.
+TBool wxThread_SetName(TSelf(wxThread) pObject, TClass(wxString) name);
 
 // ---------------------------------------------------------------------------
 // wxSemaphore

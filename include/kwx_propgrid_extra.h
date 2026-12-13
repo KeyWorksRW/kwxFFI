@@ -482,8 +482,10 @@ void wxDateProperty_Delete(TSelf(wxDateProperty) pObject);
 void wxFileProperty_Delete(TSelf(wxFileProperty) pObject);
 void wxPropertyCategory_Delete(TSelf(wxPropertyCategory) pObject);
 
+// The initial value is a full 64-bit unsigned quantity: wxUIntProperty has a dedicated
+// wxULongLong constructor, so a value above ULONG_MAX must not be narrowed at the boundary.
 TClassDefExtend(wxUIntProperty, wxPGProperty) TClass(wxUIntProperty)
-    wxUIntProperty_Create(TClass(wxString) label, TClass(wxString) name, unsigned long value);
+    wxUIntProperty_Create(TClass(wxString) label, TClass(wxString) name, TUInt64 value);
 void wxUIntProperty_Delete(TSelf(wxUIntProperty) pObject);
 
 TClassDefExtend(wxLongStringProperty, wxEditorDialogProperty) TClass(wxLongStringProperty)
@@ -500,6 +502,8 @@ TClassDefExtend(wxArrayStringProperty, wxEditorDialogProperty) TClass(wxArrayStr
                                  TArrayString(count, values));
 void wxArrayStringProperty_Delete(TSelf(wxArrayStringProperty) pObject);
 
+// `value` is nullable: the C++ third argument defaults to a default-constructed wxFont, so
+// NULL selects that default instead of being dereferenced.
 TClassDefExtend(wxFontProperty, wxEditorDialogProperty) TClass(wxFontProperty)
     wxFontProperty_Create(TClass(wxString) label, TClass(wxString) name, TClass(wxFont) value);
 void wxFontProperty_Delete(TSelf(wxFontProperty) pObject);

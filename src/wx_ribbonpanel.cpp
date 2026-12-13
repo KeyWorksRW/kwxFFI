@@ -130,6 +130,19 @@ extern "C"
         return self->GetPanel();
     }
 
+    // wxRibbonPanelEvent -- constructible so a port can build and post the ext-button
+    // activation notification the panel raises.
+    EXPORT wxRibbonPanelEvent* wxRibbonPanelEvent_Create(int command_type, int win_id,
+                                                         wxRibbonPanel* panel)
+    {
+        return new wxRibbonPanelEvent(static_cast<wxEventType>(command_type), win_id, panel);
+    }
+
+    EXPORT void wxRibbonPanelEvent_Delete(wxRibbonPanelEvent* pObject)
+    {
+        delete pObject;
+    }
+
     EXPORT void wxRibbonPanelEvent_SetPanel(wxRibbonPanelEvent* self, wxRibbonPanel* panel)
     {
         self->SetPanel(panel);

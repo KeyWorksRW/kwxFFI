@@ -111,6 +111,15 @@ add_test(NAME guard_parity
 )
 set_tests_properties(guard_parity PROPERTIES LABELS cheap)
 
+# The generator emits the declared parameter list; extern "C" dispatches by
+# position into the definition. A disagreement is not a link error -- it faults
+# inside wxWidgets -- so nothing else catches it.
+add_test(NAME signature_parity
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/checks/signature_parity.py"
+        --root "${KWXFFI_ROOT}"
+)
+set_tests_properties(signature_parity PROPERTIES LABELS cheap)
+
 # Every sibling repository's kwxgen.config.json must declare app_out_path, which is
 # where bare `kwxgen generate-app` writes its app module. The checker exits 77
 # (CTest SKIP) when no sibling checkout is present.
@@ -200,3 +209,23 @@ if(kwxfi_shared_target)
     )
     set_tests_properties(symbol_resolve PROPERTIES LABELS library)
 endif()
+
+# A header default of `T{}`/`T()` makes a class parameter omittable, so the generated body
+# must null-test it. Regression guard for the kwxLua `wxBackstage:AddButton` report: the
+# generated source is read directly (no library needed), and when a shared library exists
+# the runtime leg proves NULL selects the default instead of dereferencing address 0.
+set(backstage_default_args_library_args "")
+if(kwxfi_shared_target)
+    set(backstage_default_args_library_args
+        "--library" "$<TARGET_FILE:${kwxfi_shared_target}>")
+endif()
+add_test(NAME backstage_default_args
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_LIST_DIR}/issue_tests/verify_backstage_defaults/repro.py"
+        --root "${KWXFFI_ROOT}"
+        ${backstage_default_args_library_args}
+)
+set_tests_properties(backstage_default_args PROPERTIES
+    LABELS cheap
+    SKIP_RETURN_CODE 77
+)

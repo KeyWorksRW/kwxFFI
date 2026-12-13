@@ -281,10 +281,46 @@ extern/kwxFFI/bin/Debug/kwxgen verify \
 
 ## Consumer regeneration
 
-`full` is the default profile, but pass `--profile full` explicitly in a script so a
-future default change cannot silently shrink a consumer's surface. From each consumer
-checkout (the sibling repositories `kwxFortran`, `kwxGO`, `kwxJulia`, `kwxLuaJIT`,
-`kwxRust`, `kwxTypeScript`):
+### One command: `.tts/regen-consumers.ps1`
+
+`.tts/regen-consumers.ps1` (in the kwxFFI repository) is the single command that
+regenerates and verifies all six consumer trees. Run `.tts/build-release.ps1` first —
+the driver uses `C:\rwCode\bin\kwxgen.exe`, the copy that script installs:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .tts/regen-consumers.ps1
+```
+
+For each of `kwxFortran`, `kwxGO`, `kwxJulia`, `kwxLuaJIT`, `kwxRust` and
+`kwxTypeScript`, in that order, it runs from that repository root:
+
+```sh
+kwxgen generate --profile full
+kwxgen verify --dir <config out_path> --profile full
+```
+
+`kwxgen` loads `kwxgen.config.json` from the current directory, so the language,
+`out_path`, `lib_name` and `exports` all come from that repository's own config — nothing
+is hard-coded. The driver reads the same file back to check the declared `lang` against
+its table (so a wrong repository is refused, not regenerated with the wrong profile) and
+to pass the config's own `out_path` to `--dir`.
+
+`kwxTypeScript` additionally passes `--deno-check --deno-config deno.jsonc` to `verify`.
+Both calls pass `--profile full` explicitly, and the driver never runs `kwxgen exports`
+(which rejects `--profile`). `verify` keeps its normal strictness; the driver only
+sequences it.
+
+The driver stops at the first failure and prints the failing repository, the command and
+its exit code. A second run immediately after a successful one is a no-op: `generate`
+writes through `ConditionalFileWriter`, so an unchanged file keeps its contents and mtime.
+
+### Manual regeneration, one repository at a time
+
+When you only need one consumer (or the driver is unavailable), run the steps below
+from that consumer's checkout. `full` is the default profile, but pass `--profile full`
+explicitly in a script so a future default change cannot silently shrink a consumer's
+surface. The sibling repositories are `kwxFortran`, `kwxGO`, `kwxJulia`, `kwxLuaJIT`,
+`kwxRust` and `kwxTypeScript`:
 
 ```sh
 # 1. Build kwxgen
@@ -311,12 +347,18 @@ extern/kwxFFI/bin/Release/kwxgen verify \
 
 | Language | `<lang>` | `<gen-dir>` | `<rebuild>` |
 |---|---|---|---|
-| Fortran | `fortran` | `src/gen/` | `cmake --build build` |
+| Fortran | `fortran` | `wx/` | `cmake --build build` |
 | Go | `go` | `wx/` | `go build ./...` |
-| Julia | `julia` | `src/gen/` | `julia --project -e 'using Pkg; Pkg.precompile()'` |
-| LuaJIT | `lua` | `lua/wx/` | `luajit -e "require('kwxffi_idiomatic_gen')"` |
-| Rust | `rust` | `crate/` | `cargo check --manifest-path crate/Cargo.toml` |
-| TypeScript | `typescript` | `gen/` | `deno check gen/kwx_gen.ts` |
+| Julia | `julia` | `wx/` | `julia --project -e 'using Pkg; Pkg.precompile()'` |
+| LuaJIT | `lua` | `wx/` | `luajit -e "require('kwxffi_idiomatic_gen')"` |
+| Rust | `rust` | `wx/` | `cargo check --manifest-path wx/Cargo.toml` |
+| TypeScript | `typescript` | `wx/` | `deno check wx/kwx_gen.ts` |
+
+The `<gen-dir>` column is the directory to pass when a checkout differs from its
+config file's `out_path`. The config file is authoritative: read `out_path` in that
+repository's `kwxgen.config.json` instead of assuming a value here, and note that every
+consumer currently declares `./wx` (Fortran and LuaJIT spell it `./wx/`); the earlier
+`src/gen/`, `lua/wx/` and `gen/` layouts are gone.
 
 The Rust backend emits a complete crate (`Cargo.toml` plus `src/`), so its `--out`
 points at the crate root. `verify` lists the stale files when the committed tree is not
@@ -325,6 +367,10 @@ current. Commit the regenerated tree together with the kwxFFI update.
 `lua` is the id for the LuaJIT backend (it is the backend's `LanguageEmitter::Name()`),
 so `--lang lua` is the form every other document uses. The descriptive `--lang luajit` is
 still accepted and is normalised to `lua` before dispatch, so existing scripts keep working.
+
+The per-repository commands above remain the contract for a single checkout. The six-tree
+case is `.tts/regen-consumers.ps1`, which runs the same `generate`/`verify` pair from each
+repository root in one pass and stops at the first failure.
 
 ---
 
@@ -361,6 +407,38 @@ cmake --build build --target kwxgen
 ```
 
 The binary is output to `bin/<config>/kwxgen` (e.g., `bin/Debug/kwxgen`).
+
+## Generator inputs
+
+Every command that builds the model (`parse`, `generate`, `verify`, `coverage`,
+`audit-samples`) reads the same inputs:
+
+- `include/` — the headers reached from `include/kwx_classes.h` (its quoted include
+  expansion), plus `include/kwx_events.h`, `include/kwx_keys.h` and
+  `include/kwx_constants.h`.
+- `src/kwx_defs.cpp` — the hand-written constant exports, plus its generated companion
+  `gen/<stem>_gen.cpp` beside it (see `surface-gen` below).
+- `src/kwx_hook_signatures.tsv` — the committed hook-signature corpus: one row per
+  `SetOn*` hook recording its class, setter, typedef, source file, C result, C
+  parameter list, and whether the FFI implementation reads that result
+  (`c_result_used`). It is produced once by `tools/gen_hook_signatures.py` and never edited
+  by hand; regenerate it after the typedef census changes:
+
+  ```sh
+  python tools/gen_hook_signatures.py
+  ```
+
+  `c_result_used` is `no` only when the implementation provably discards what a non-void
+  callback returns (`m_on_fatal_exception_func(m_object);` with nothing reading it). Such
+  a hook can be installed through a void thunk without changing behaviour, so a binding
+  does not report it unsupported merely because the typedef spells `int`. A result the
+  implementation *does* read still needs its `Set<Hook>Result` publisher. The tool
+  records `yes` when it cannot resolve a call site, so an unknown hook is never silently
+  accepted.
+
+  The parser opens it beside `--defs` (`src/kwx_hook_signatures.tsv`), the same way it
+  finds the `gen/<stem>_gen.cpp` companion, so it needs no extra command-line input. A
+  missing file is an error naming the expected path.
 
 ## Commands
 
@@ -679,7 +757,10 @@ non-mechanical decision. Columns are `class`, `member`, `directive`, `value`, `n
 `ownership` (`owned`/`borrowed`), `nullable`, `default-ctor`, `overload-suffix`, `hook`,
 `skip` (plan §3 reason vocabulary), `string-shape` (`TClass`/`TString`), `receiver`
 (`self`/`static`), `base-fallback`. Everything else follows conservative defaults:
-class-valued parameters are borrowed and non-null; a class-type return is borrowed unless
+class-valued parameters are borrowed and non-null **unless the header gives the parameter a
+default construction of its own type** (`const wxBitmapBundle& icon = wxBitmapBundle{}`),
+in which case the body tests the pointer and substitutes that same default, so a binding may
+pass NULL for an argument the C++ caller may omit; a class-type return is borrowed unless
 annotated `owned` (a by-value return must allocate, so it is emitted `TClassOwned` and the
 upgrade is reported); a `wxString*` return is a borrowed `wxString` the binding copies; a
 `char*` return is `TString`, a `::wxStrdup` copy freed with `wxCFree`.

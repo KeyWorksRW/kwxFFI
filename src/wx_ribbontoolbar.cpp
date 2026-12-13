@@ -20,9 +20,8 @@ extern "C"
 
     // Tool management - Add methods
     EXPORT wxRibbonToolBarToolBase* wxRibbonToolBar_AddTool(wxRibbonToolBar* self, int tool_id,
-                                                            wxBitmap* bitmap,
-                                                            wxBitmap* bitmap_disabled,
-                                                            wxString* help_string, int kind,
+                                                            wxBitmap* bitmap, wxString* help_string,
+                                                            int kind, wxBitmap* bitmap_disabled,
                                                             void* client_data)
     {
         wxBitmap bmpDisabled = bitmap_disabled ? *bitmap_disabled : wxNullBitmap;
@@ -59,8 +58,8 @@ extern "C"
     // Tool management - Insert methods
     EXPORT wxRibbonToolBarToolBase* wxRibbonToolBar_InsertTool(wxRibbonToolBar* self, size_t pos,
                                                                int tool_id, wxBitmap* bitmap,
-                                                               wxBitmap* bitmap_disabled,
                                                                wxString* help_string, int kind,
+                                                               wxBitmap* bitmap_disabled,
                                                                void* client_data)
     {
         wxBitmap bmpDisabled = bitmap_disabled ? *bitmap_disabled : wxNullBitmap;
@@ -250,6 +249,19 @@ extern "C"
     EXPORT int expEVT_RIBBONTOOLBAR_DROPDOWN_CLICKED()
     {
         return wxEVT_RIBBONTOOLBAR_DROPDOWN_CLICKED;
+    }
+
+    // wxRibbonToolBarEvent -- constructible so a port can build and post the click
+    // notification the tool bar raises.
+    EXPORT wxRibbonToolBarEvent* wxRibbonToolBarEvent_Create(int command_type, int win_id,
+                                                             wxRibbonToolBar* bar)
+    {
+        return new wxRibbonToolBarEvent(static_cast<wxEventType>(command_type), win_id, bar);
+    }
+
+    EXPORT void wxRibbonToolBarEvent_Delete(wxRibbonToolBarEvent* pObject)
+    {
+        delete pObject;
     }
 
     // wxRibbonToolBarEvent

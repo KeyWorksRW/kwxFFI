@@ -14,6 +14,7 @@ set(KWXGEN_SRC_FILES
     src/keys_parser.cpp        # Parses keyboard key code declarations
     src/defs_parser.cpp        # Parses constant/define declarations
     src/constants_parser.cpp   # Parses free function declarations
+    src/hook_signatures.cpp    # Loads the generated SetOn* hook-signature corpus
     src/dedupe.cpp             # Drops repeated C symbols before the emitters run
     src/deno_check.cpp         # Type-checks generated TypeScript with deno check
     src/exports_gen.cpp        # Generates platform-specific export files
@@ -28,6 +29,7 @@ set(KWXGEN_SRC_FILES
     src/lang/lang_go.cpp       # Generates Go FFI bindings
     src/lang/lang_julia.cpp    # Generates Julia FFI wrappers
     src/lang/lang_luajit.cpp   # Generates LuaJIT FFI declarations
+    src/lang/lang_lua_capi.cpp # Generates the portable Lua bindings (typed stubs, no ffi.cdef)
     # src/lang/lang_perl.cpp     # Generates Perl FFI bindings
     src/lang/lang_cpphost.cpp  # Generates the kwxApp_* application bridge (generate-app --lang cpp)
     src/lang/lang_rust.cpp     # Generates Rust FFI bindings
@@ -46,10 +48,13 @@ set(KWXGEN_SRC_FILES
     src/deno_check.h           # Declarations for the deno check integration
     src/emitter.h              # Base class for language-specific code emitters
     src/model.h                # Data structures representing parsed classes, events, keys, etc.
+    src/hook_signatures.h      # Declarations for the hook-signature corpus loader
     src/lang/lang_common.h     # Common definitions and utilities for language bindings
     src/lang/lang_cpphost.h    # Declarations for the C++ host bridge generator (generate-app --lang cpp)
+    src/lang/lang_lua_capi.h   # Declarations for the portable Lua binding generator
     src/lang/lang_rust.h       # Declarations for the Rust FFI generator
     src/lang/rust_type_map.h   # Rust type mapping for the FFI declarations
+    src/lang/scalar_types.h    # Canonical scalar-type table shared by every backend
     src/md_files_gen.h          # Header for agent-oriented markdown doc generation
     src/profile.h               # Declarations for the generation profile filter
     src/ui_descriptor.h        # Language-neutral UI descriptor, vocabularies and IR checker

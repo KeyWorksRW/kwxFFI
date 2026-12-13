@@ -7,6 +7,7 @@
 
 #include "../model.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <set>
 #include <sstream>
@@ -32,7 +33,8 @@ struct FortranReturnInfo
 
 // Convert a return type to its Fortran ISO_C_BINDING equivalent.
 inline FortranReturnInfo FortranReturnType(const std::string& return_type,
-                                           const std::string& return_macro)
+                                           const std::string& return_macro,
+                                           const std::string& context = {})
 {
     FortranReturnInfo info;
 
@@ -59,7 +61,8 @@ inline FortranReturnInfo FortranReturnType(const std::string& return_type,
         info.import_sym = "c_ptr";
         return info;
     }
-    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TByteStringLen")
+    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TStringLen" ||
+        return_type == "TByteStringLen")
     {
         info.fortran_type = "integer(c_int)";
         info.import_sym = "c_int";
@@ -85,7 +88,8 @@ inline FortranReturnInfo FortranReturnType(const std::string& return_type,
     }
     if (return_type == "unsigned" || return_type == "unsigned int")
     {
-        // Fortran has no unsigned; use c_int
+        // Fortran has no unsigned; use c_int. c_int and c_int32_t are the same kind, so a
+        // result declared here still matches the integer(c_int32_t) dummy a parameter uses.
         info.fortran_type = "integer(c_int)";
         info.import_sym = "c_int";
         return info;
@@ -132,6 +136,68 @@ inline FortranReturnInfo FortranReturnType(const std::string& return_type,
         info.import_sym = "c_int8_t";
         return info;
     }
+    // Fortran has no unsigned integer kind, so each unsigned width is declared as the signed
+    // kind of the same width; the signedness is documented here and at the declaration site.
+    if (return_type == "TUInt16" || return_type == "unsigned short")
+    {
+        info.fortran_type = "integer(c_int16_t)";
+        info.import_sym = "c_int16_t";
+        return info;
+    }
+    if (return_type == "TUInt32" || return_type == "TUInt")
+    {
+        info.fortran_type = "integer(c_int32_t)";
+        info.import_sym = "c_int32_t";
+        return info;
+    }
+    if (return_type == "unsigned char")
+    {
+        info.fortran_type = "integer(c_int8_t)";
+        info.import_sym = "c_int8_t";
+        return info;
+    }
+    if (return_type == "char")
+    {
+        info.fortran_type = "character(c_char)";
+        info.import_sym = "c_char";
+        return info;
+    }
+    if (return_type == "signed char" || return_type == "int8_t")
+    {
+        info.fortran_type = "integer(c_int8_t)";
+        info.import_sym = "c_int8_t";
+        return info;
+    }
+    if (return_type == "int16_t")
+    {
+        info.fortran_type = "integer(c_int16_t)";
+        info.import_sym = "c_int16_t";
+        return info;
+    }
+    if (return_type == "int32_t")
+    {
+        info.fortran_type = "integer(c_int32_t)";
+        info.import_sym = "c_int32_t";
+        return info;
+    }
+    if (return_type == "uint64_t" || return_type == "TUInt64")
+    {
+        info.fortran_type = "integer(c_int64_t)";
+        info.import_sym = "c_int64_t";
+        return info;
+    }
+    if (return_type == "intptr_t" || return_type == "TIntPtr")
+    {
+        info.fortran_type = "integer(c_intptr_t)";
+        info.import_sym = "c_intptr_t";
+        return info;
+    }
+    if (return_type == "ptrdiff_t")
+    {
+        info.fortran_type = "integer(c_ptrdiff_t)";
+        info.import_sym = "c_ptrdiff_t";
+        return info;
+    }
     if (return_type == "void*")
     {
         info.fortran_type = "type(c_ptr)";
@@ -147,7 +213,7 @@ inline FortranReturnInfo FortranReturnType(const std::string& return_type,
         return info;
     }
 
-    // Fallback
+    ReportUnmappedScalarType("fortran", return_type, context);
     info.fortran_type = "integer(c_int)";
     info.import_sym = "c_int";
     return info;
@@ -195,7 +261,8 @@ inline std::vector<std::string> FortranSplitMacroArg(const std::string& arg)
 }
 
 // Expand a Param to one or more Fortran-typed parameters.
-inline std::vector<FortranParam> ExpandParamToFortran(const Param& p)
+inline std::vector<FortranParam> ExpandParamToFortran(const Param& p,
+                                                      const std::string& context = {})
 {
     std::vector<FortranParam> result;
 
@@ -386,12 +453,13 @@ inline std::vector<FortranParam> ExpandParamToFortran(const Param& p)
     std::string name = FortranEscapeName(p.param_name.empty() ? "arg" : p.param_name);
     std::string raw = p.raw_type;
 
-    if (raw.empty() || raw == "int")
+    if (raw.empty() || raw == "int" || raw == "TArrayLen" || raw == "TStringLen" ||
+        raw == "TByteStringLen")
         result.push_back({ "integer(c_int)", "c_int", name });
     else if (raw == "long")
         result.push_back({ "integer(c_long)", "c_long", name });
     else if (raw == "unsigned" || raw == "unsigned int")
-        result.push_back({ "integer(c_int)", "c_int", name });
+        result.push_back({ "integer(c_int32_t)", "c_int32_t", name });
     else if (raw == "time_t")
         result.push_back({ "integer(c_int64_t)", "c_int64_t", name });
     else if (raw == "unsigned long")
@@ -414,10 +482,27 @@ inline std::vector<FortranParam> ExpandParamToFortran(const Param& p)
         result.push_back({ "character(c_char)", "c_char", name });
     else if (raw == "TUInt8" || raw == "unsigned char")
         result.push_back({ "integer(c_int8_t)", "c_int8_t", name });
+    else if (raw == "TUInt16")
+        result.push_back({ "integer(c_int16_t)", "c_int16_t", name });
+    else if (raw == "TUInt32" || raw == "TUInt")
+        result.push_back({ "integer(c_int32_t)", "c_int32_t", name });
+    else if (raw == "int8_t")
+        result.push_back({ "integer(c_int8_t)", "c_int8_t", name });
+    else if (raw == "int16_t")
+        result.push_back({ "integer(c_int16_t)", "c_int16_t", name });
+    else if (raw == "int32_t")
+        result.push_back({ "integer(c_int32_t)", "c_int32_t", name });
+    else if (raw == "uint64_t" || raw == "TUInt64")
+        result.push_back({ "integer(c_int64_t)", "c_int64_t", name });
+    else if (raw == "ptrdiff_t")
+        result.push_back({ "integer(c_ptrdiff_t)", "c_ptrdiff_t", name });
     else if (raw.find('*') != std::string::npos)
         result.push_back({ "type(c_ptr)", "c_ptr", name });
     else
-        result.push_back({ "integer(c_int)", "c_int", name });  // fallback
+    {
+        ReportUnmappedScalarType("fortran", raw, context + " parameter '" + p.param_name + "'");
+        result.push_back({ "integer(c_int)", "c_int", name });
+    }
 
     return result;
 }

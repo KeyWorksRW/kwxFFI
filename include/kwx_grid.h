@@ -2,6 +2,10 @@
 
 #include "wx/grid.h"
 
+// kwxHookResult, the scratch slot the value-returning overrides below fill through
+// kwxGridTable_SetHookResult.
+#include "kwx_helper_hooks.h"
+
 extern "C"
 {
     typedef int (*TGridGetInt)(void* pObject);
@@ -52,6 +56,8 @@ private:
     TGridGetValueAsBool m_fnGetValueAsBool;
     TGridSetValueAsLong m_fnSetValueAsLong;
     TGridSetValueAsBool m_fnSetValueAsBool;
+    // Scratch slot the SetHookResult publisher fills; see kwxAppConsole.
+    mutable kwxHookResult m_hook_result;
 
 public:
     kwxGridTable(void* pObject, void* fnGetNumberRows, void* fnGetNumberCols, void* fnGetValue,
@@ -89,6 +95,12 @@ public:
     // Phase 6: the seven typed-value virtuals (wx/generic/grid.h:1312-1322).
     // Each one is optional here: an unset callback keeps the wxGridTableBase
     // default, which is why these are setters rather than constructor arguments.
+
+    void SetHookResult(void* result)
+    {
+        m_hook_result.value = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(result));
+        m_hook_result.publish = true;
+    }
 
     void SetOnGetTypeName(void* pFunction) { m_fnGetTypeName = (TGridGetTypeName) pFunction; }
     void SetOnCanGetValueAs(void* pFunction)
@@ -136,11 +148,41 @@ public:
         m_fnSetColLabelValue = (TGridSetLabel) pFunction;
     }
 
-    int GetNumberRows() override { return m_fnGetNumberRows(kwxObject); };
-    int GetNumberCols() override { return m_fnGetNumberCols(kwxObject); };
+    int GetNumberRows() override
+    {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        const int callback_result = m_fnGetNumberRows(kwxObject);
+        if (m_hook_result.publish)
+        {
+            return static_cast<int>(m_hook_result.value);
+        }
+        return callback_result;
+    };
+    int GetNumberCols() override
+    {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        const int callback_result = m_fnGetNumberCols(kwxObject);
+        if (m_hook_result.publish)
+        {
+            return static_cast<int>(m_hook_result.value);
+        }
+        return callback_result;
+    };
     wxString GetValue(int row, int col) override
     {
-        return (const char*) m_fnGetValue(kwxObject, row, col);
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        const char* const callback_text =
+            static_cast<const char*>(m_fnGetValue(kwxObject, row, col));
+        if (m_hook_result.publish)
+        {
+            const char* const published_text =
+                reinterpret_cast<const char*>(static_cast<std::intptr_t>(m_hook_result.value));
+            return published_text ? wxString::FromUTF8(published_text) : wxString();
+        }
+        return callback_text;
     };
     void SetValue(int row, int col, const wxString& s) override
     {
@@ -148,7 +190,14 @@ public:
     };
     bool IsEmptyCell(int row, int col) override
     {
-        return m_fnIsEmptyCell(kwxObject, row, col) != 0;
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        const int callback_result = m_fnIsEmptyCell(kwxObject, row, col);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     };
 
     void Clear() override { m_fnClear(kwxObject); };
@@ -191,53 +240,99 @@ public:
     };
     wxString GetColLabelValue(int col) override
     {
-        return (const char*) m_fnGetColLabelValue(kwxObject, col);
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
+        const char* const callback_text =
+            static_cast<const char*>(m_fnGetColLabelValue(kwxObject, col));
+        if (m_hook_result.publish)
+        {
+            const char* const published_text =
+                reinterpret_cast<const char*>(static_cast<std::intptr_t>(m_hook_result.value));
+            return published_text ? wxString::FromUTF8(published_text) : wxString();
+        }
+        return callback_text;
     };
 
     wxString GetTypeName(int row, int col) override
     {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
         if (!m_fnGetTypeName)
         {
             return wxGridTableBase::GetTypeName(row, col);
         }
         const char* const type_name = (const char*) m_fnGetTypeName(kwxObject, row, col);
+        if (m_hook_result.publish)
+        {
+            const char* const published_name =
+                reinterpret_cast<const char*>(static_cast<std::intptr_t>(m_hook_result.value));
+            return published_name ? wxString::FromUTF8(published_name) : wxString();
+        }
         return type_name ? wxString::FromUTF8(type_name) : wxString();
     }
 
     bool CanGetValueAs(int row, int col, const wxString& type_name) override
     {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
         if (!m_fnCanGetValueAs)
         {
             return wxGridTableBase::CanGetValueAs(row, col, type_name);
         }
-        return m_fnCanGetValueAs(kwxObject, row, col, (void*) &type_name) != 0;
+        const int callback_result = m_fnCanGetValueAs(kwxObject, row, col, (void*) &type_name);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     }
 
     bool CanSetValueAs(int row, int col, const wxString& type_name) override
     {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
         if (!m_fnCanSetValueAs)
         {
             return wxGridTableBase::CanSetValueAs(row, col, type_name);
         }
-        return m_fnCanSetValueAs(kwxObject, row, col, (void*) &type_name) != 0;
+        const int callback_result = m_fnCanSetValueAs(kwxObject, row, col, (void*) &type_name);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     }
 
     long GetValueAsLong(int row, int col) override
     {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
         if (!m_fnGetValueAsLong)
         {
             return wxGridTableBase::GetValueAsLong(row, col);
         }
-        return m_fnGetValueAsLong(kwxObject, row, col);
+        const int callback_result = m_fnGetValueAsLong(kwxObject, row, col);
+        if (m_hook_result.publish)
+        {
+            return static_cast<long>(m_hook_result.value);
+        }
+        return callback_result;
     }
 
     bool GetValueAsBool(int row, int col) override
     {
+        m_hook_result.publish = false;
+        m_hook_result.value = 0;
         if (!m_fnGetValueAsBool)
         {
             return wxGridTableBase::GetValueAsBool(row, col);
         }
-        return m_fnGetValueAsBool(kwxObject, row, col) != 0;
+        const int callback_result = m_fnGetValueAsBool(kwxObject, row, col);
+        if (m_hook_result.publish)
+        {
+            return m_hook_result.value != 0;
+        }
+        return callback_result != 0;
     }
 
     void SetValueAsLong(int row, int col, long value) override

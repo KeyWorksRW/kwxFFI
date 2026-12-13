@@ -1,0 +1,10 @@
+{
+  "language": "fortran",
+  "toolchain": ["gfortran"],
+  "version_args": ["--version"],
+  "compiler": "gfortran",
+  "compile_flags": ["-c", "-std=f2008", "-ffree-line-length-none"],
+  "module_layout": "module wx_<class_snake> per class (wx_frame.f90); procedure wx_<class_snake>_<member_snake>; implicit `self` for instance members. Raw bind(C) interfaces live in kwxffi_<family>.f90, derived types in kwx_types_<family>.f90.",
+  "skip_return_code": 77,
+  "notes": "The gate first compiles the shared base modules (kwxffi_*, kwx_types_*, wx_string) and then only the class modules the reference uses. A demanded member without a wrapper procedure fails with `Symbol '<wx_class>_<member>' ... not found in module`."
+}

@@ -1021,10 +1021,15 @@ extern "C"
         return self->GetMask();
     }
 
-    EXPORT void wxListEvent_GetItem(wxListEvent* self, void* ref)
+    // `ref` is the caller's wxListItem handle (TClassRef in kwx_classes.h), so the copy is
+    // assigned into it. Writing a new pointer through `ref` as a void** corrupts that object
+    // (its vtable is the first word) and faults on the next call.
+    EXPORT void wxListEvent_GetItem(wxListEvent* self, wxListItem* ref)
     {
-        wxListItem* ret = new wxListItem(self->GetItem());
-        *((void**) ref) = (void*) ret;
+        // wxListItem::operator= overwrites m_attr without releasing it, so a caller that reuses
+        // one item across events would leak the previous attributes.
+        ref->ClearAttributes();
+        *ref = self->GetItem();
     }
 
     EXPORT void wxTreeEvent_GetItem(wxTreeEvent* self, wxTreeItemId* ref)

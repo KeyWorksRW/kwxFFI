@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Run the kwxFFI checks without requiring a CMake build.
 
-`--static` runs only the checks that read the source tree: the two guard
-checkers, the C-header includability check, their self-test and the sibling
+`--static` runs only the checks that read the source tree: the three
+source-tree checkers (the two guard checkers and their signature counterpart),
+the C-header includability check, their self-test, the sibling
 `app_config` check (which needs no kwxgen binary, only each consumer's
-`kwxgen.config.json`). Without it the cross-language coverage guard, the
+`kwxgen.config.json`) and the hook-signature drift gate (which reads only the
+generated corpus and the headers; it exits 77 instead of running when no kwxgen
+binary can be found). Without it the cross-language coverage guard, the
 export-surface digest and the `deno check` wrapper run too, using the newest
 kwxgen binary that can be found under `bin/` or `build/`. The digest check
 compares a count and a sha256 hash with `tests/expected/symbols.sha256`, so a
@@ -116,17 +119,32 @@ def main(argv: list[str] | None = None) -> int:
     # kwxgen.config.json and never invokes kwxgen, so gating it behind a kwxgen binary
     # would report a skip for a check that can always run. A checkout with no sibling
     # present exits 77 (SKIP), which is the same code CTest already honours.
+    # hook_signature_coverage likewise reads only the tree; it exits 77 (SKIP) on a
+    # machine with no kwxgen binary built, matching binding_coverage.
     for name in (
         "guard_lint",
         "guard_parity",
+        "signature_parity",
         "checker_self_test",
         "c_includability",
         "app_config",
+        "hook_signature_coverage",
     ):
         status = run_check(name, checks_dir / f"{name}.py", ["--root", str(root)], root)
         results.append((name, status))
 
     kwxgen = discover_kwxgen(root, options.kwxgen)
+
+    # The backstage-default reproducer reads the generated source (no kwxgen run) and,
+    # when a shared library exists, boots one to prove a NULL argument selects the
+    # header default. It exits 77 when neither is available, so it runs in every mode.
+    status = run_check(
+        "backstage_default_args",
+        SCRIPT_DIR / "issue_tests" / "verify_backstage_defaults" / "repro.py",
+        ["--root", str(root)],
+        root,
+    )
+    results.append(("backstage_default_args", status))
 
     if options.static:
         print("--- binding_coverage: not run (--static)")

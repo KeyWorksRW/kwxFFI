@@ -1687,9 +1687,11 @@ namespace
         {
             return "character(len=*), intent(in) :: " + name;
         }
-        if (param.macro_name == "TClass" && param.macro_arg == "wxString")
+        if (param.macro_name == "TClass" && param.macro_arg == "wxString" && !param.is_class_out)
         {
-            // The wrapper takes the text, not a wxString object.
+            // The wrapper takes the text, not a wxString object.  A TClassOut(wxString) is the
+            // opposite direction: the caller passes a wxString the callee fills, so it falls
+            // through to the class-typed branch below.
             return "character(len=*), intent(in) :: " + name;
         }
         if (param.macro_name == "TSize" || param.macro_name == "TPoint" ||

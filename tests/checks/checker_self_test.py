@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Self-test for the guard checkers.
+"""Self-test for the declaration/definition checkers.
 
-``guard_lint`` and ``guard_parity`` are the only thing standing between a
-platform-guarded declaration and a binding that fails to link, so they get their
-own test. ``tests/fixtures/lint_tree`` holds four guard shapes:
+``guard_lint``, ``guard_parity`` and ``signature_parity`` are the only thing
+standing between a bad declaration and a binding that either fails to link or
+faults at runtime, so they get their own test. ``tests/fixtures/lint_tree`` holds
+the guard shapes:
 
 1. a platform-guarded declaration with no definition,
 2. a multi-line unguarded declaration whose definition is guarded,
 3. a declaration/definition pair with matching guards,
-4. a ``wxUSE_GUI``-only feature guard.
+4. a ``wxUSE_GUI``-only feature guard,
 
-Every assertion runs both checkers against that tree and compares exit codes and
+plus four signature shapes that no guard checker can see:
+
+5. a matching pair, including a ``TRect`` multi-parameter macro,
+6. a declaration and definition that share no slot sequence,
+7. a declaration defined only under its overload's shape,
+8. a definition whose shape no declaration has.
+
+Every assertion runs the checkers against that tree and compares exit codes and
 severities. This is what pins the multi-line detector: without it, shape 2 is
 invisible and assertion 4 fails.
 
@@ -56,11 +64,15 @@ def expect(label: str, condition: bool) -> bool:
 def main() -> int:
     lint_code, lint_output = run_checker("guard_lint")
     parity_code, parity_output = run_checker("guard_parity")
+    signature_code, signature_output = run_checker("signature_parity")
 
     guarded_lint = finding_line(lint_output, "wxFixtureGuardedFn")
     gui_lint = finding_line(lint_output, "wxFixtureGuiFn")
     multiline_parity = finding_line(parity_output, "wxFixtureMultilineFn")
     guarded_parity = finding_line(parity_output, "wxFixtureGuardedFn")
+    disjoint_signature = finding_line(signature_output, "wxFixtureSignatureDisjoint")
+    extra_def_signature = finding_line(signature_output, "wxFixtureSignatureExtraDef")
+    overloaded_signature = finding_line(signature_output, "wxFixtureSignatureOverloaded")
 
     results = [
         expect("guard_lint exits 1 on the fixture tree", lint_code == 1),
@@ -76,6 +88,15 @@ def main() -> int:
             "header-unguarded/src-guarded" in multiline_parity
             and "no-definition-found" in guarded_parity
             and "wxFixtureMatchedFn" not in parity_output,
+        ),
+        expect("signature_parity exits 1 on the fixture tree", signature_code == 1),
+        expect(
+            "signature_parity reports the disjoint pair and the surplus definition as errors, "
+            "the overload as a note, and no finding for the matching pair",
+            "signature-mismatch" in disjoint_signature
+            and "definition-not-declared" in extra_def_signature
+            and "declaration-not-defined" in overloaded_signature
+            and "wxFixtureSignatureOk" not in signature_output,
         ),
     ]
     return 0 if all(results) else 1

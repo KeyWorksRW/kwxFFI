@@ -1,0 +1,9 @@
+{
+  "language": "rust",
+  "toolchain": ["cargo"],
+  "version_args": ["--version"],
+  "command": ["cargo", "check", "--quiet"],
+  "module_layout": "One module per class (src/<class_snake>.rs, `pub struct <Class>`), one raw extern block in src/sys.rs with the C symbol names verbatim, crate name kwxffi_sys.",
+  "skip_return_code": 77,
+  "notes": "The gate copies the generated crate, appends the reference as src/sample_gate_ref.rs and runs `cargo check`, so a demanded C export the sys block does not declare fails with `cannot find function ... in module crate::sys`."
+}

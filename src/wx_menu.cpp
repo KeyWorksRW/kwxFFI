@@ -97,11 +97,6 @@ extern "C"
         self->Remove(item);
     }
 
-    EXPORT void wxMenu_RemoveById(wxMenu* self, int id, void* item)
-    {
-        *((void**) item) = (void*) self->Remove(id);
-    }
-
     EXPORT void wxMenu_DeleteById(wxMenu* self, int id)
     {
         self->Delete(id);

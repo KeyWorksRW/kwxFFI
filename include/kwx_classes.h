@@ -147,7 +147,7 @@ TClassDefExtend(kwxConnection, wxConnection) int kwxConnection_Advise(TSelf(kwxC
                                                                       int format);
 void kwxConnection_Compress(TSelf(kwxConnection) pObject, int enable);
 TClass(kwxConnection) kwxConnection_Create(void* pObject, void* buffer, int size);
-TClass(kwxConnection) kwxConnection_CreateDefault(TSelf(kwxConnection) pObject);
+TClass(kwxConnection) kwxConnection_CreateDefault();
 void kwxConnection_Delete(TSelf(kwxConnection) pObject);
 TBool kwxConnection_Disconnect(TSelf(kwxConnection) pObject);
 TBool kwxConnection_Execute(TSelf(kwxConnection) pObject, TClass(wxString) data, int size,
@@ -163,6 +163,11 @@ void kwxConnection_SetOnPoke(TSelf(kwxConnection) pObject, void* pFunction);
 void kwxConnection_SetOnRequest(TSelf(kwxConnection) pObject, void* pFunction);
 void kwxConnection_SetOnStartAdvise(TSelf(kwxConnection) pObject, void* pFunction);
 void kwxConnection_SetOnStopAdvise(TSelf(kwxConnection) pObject, void* pFunction);
+// Result publisher for the value-returning callbacks (OnAdvise / OnDisconnect / OnExecute /
+// OnPoke / OnRequest / OnStartAdvise / OnStopAdvise); a runtime whose callback trampoline
+// cannot return a value publishes the answer here instead.  For OnRequest the published
+// pointer is borrowed and the callback's own return value keeps its ownership rule.
+void kwxConnection_SetHookResult(TSelf(kwxConnection) pObject, void* result);
 TBool kwxConnection_StartAdvise(TSelf(kwxConnection) pObject, TClass(wxString) item);
 TBool kwxConnection_StopAdvise(TSelf(kwxConnection) pObject, TClass(wxString) item);
 
@@ -243,6 +248,12 @@ void* kwxGridTable_SendTableMessage(TSelf(kwxGridTable) pObject, int id, int val
 // These extend the one existing kwxGridTable helper with the seven typed-value
 // virtuals of wxGridTableBase (wx/generic/grid.h:1312-1322) rather than adding a
 // second helper class for that base.
+//
+// Every value-returning override also honours a value published with
+// kwxGridTable_SetHookResult, which a runtime whose callback trampoline cannot return a
+// value uses instead; a publisher that is never called leaves the callback's own return
+// value (and the wxGridTableBase fallback) in charge, exactly as before.
+EXPORT void kwxGridTable_SetHookResult(TSelf(kwxGridTable) pObject, void* result);
 EXPORT void kwxGridTable_SetOnGetTypeName(TSelf(kwxGridTable) pObject, void* pFunction);
 EXPORT void kwxGridTable_SetOnCanGetValueAs(TSelf(kwxGridTable) pObject, void* pFunction);
 EXPORT void kwxGridTable_SetOnCanSetValueAs(TSelf(kwxGridTable) pObject, void* pFunction);
@@ -288,6 +299,9 @@ EXPORT void kwxGridTableBase_SetOnGetValueAsLong(TSelf(wxGridTableBase) pObject,
 EXPORT void kwxGridTableBase_SetOnGetValueAsBool(TSelf(wxGridTableBase) pObject, void* pFunction);
 EXPORT void kwxGridTableBase_SetOnSetValueAsLong(TSelf(wxGridTableBase) pObject, void* pFunction);
 EXPORT void kwxGridTableBase_SetOnSetValueAsBool(TSelf(wxGridTableBase) pObject, void* pFunction);
+// The base-name spelling of the same publisher, so a hook found through the
+// wxGridTableBase alias resolves its result the way the kwxGridTable one does.
+EXPORT void kwxGridTableBase_SetHookResult(TSelf(wxGridTableBase) pObject, void* result);
 
 TClassDefExtend(kwxLog, wxLog) void kwxLog_AddTraceMask(TSelf(kwxLog) pObject, TString str);
 TClass(kwxLog) kwxLog_Create(void* pObject, void* pFunction);
@@ -2966,14 +2980,25 @@ TClassDefExtend(wxFileInputStream, wxInputStream)
 EXPORT void wxFileSystemHandler_SetOnOpenFile(TSelf(wxFileSystemHandler) pObject, void* pFunction);
 
 TClassDef(wxFileType) void wxFileType_Delete(TSelf(wxFileType) pObject);
-TClass(wxString) wxFileType_ExpandCommand(TSelf(wxFileType) pObject, void* command, void* params);
+// wxFileType::MessageParameters crosses in component form (filename, MIME type) here too.
+TClassOwned(wxString)
+    wxFileType_ExpandCommand(TSelf(wxFileType) pObject, void* command, TClass(wxString) filename,
+                             TClass(wxString) mime_type);
 TClass(wxString) wxFileType_GetDescription(TSelf(wxFileType) pObject);
 int wxFileType_GetExtensions(TSelf(wxFileType) pObject, TClass(wxList) list);
 int wxFileType_GetIcon(TSelf(wxFileType) pObject, TClass(wxIcon) icon);
 TClass(wxString) wxFileType_GetMimeType(TSelf(wxFileType) pObject);
 int wxFileType_GetMimeTypes(TSelf(wxFileType) pObject, TClass(wxList) list);
-int wxFileType_GetOpenCommand(TSelf(wxFileType) pObject, void* buffer, void* params);
-int wxFileType_GetPrintCommand(TSelf(wxFileType) pObject, void* buffer, void* params);
+// GetOpenCommand/GetPrintCommand write the command into a new wxString the caller owns;
+// an empty string means the file type has no such command. wxFileType::MessageParameters
+// is a nested value class with no C shape, so — like wxFileType_GetExpandedCommand — it
+// crosses in component form: the filename and the MIME type are separate parameters.
+TClassOwned(wxString)
+    wxFileType_GetOpenCommand(TSelf(wxFileType) pObject, TClass(wxString) filename,
+                              TClass(wxString) mime_type);
+TClassOwned(wxString)
+    wxFileType_GetPrintCommand(TSelf(wxFileType) pObject, TClass(wxString) filename,
+                               TClass(wxString) mime_type);
 
 TClassDefExtend(wxFilterInputStream, wxInputStream)
 
@@ -3300,13 +3325,18 @@ void wxGrid_DisableCellEditControl(TSelf(wxGrid) pObject);
 void wxGrid_DisableDragColSize(TSelf(wxGrid) pObject);
 void wxGrid_DisableDragGridSize(TSelf(wxGrid) pObject);
 void wxGrid_DisableDragRowSize(TSelf(wxGrid) pObject);
-void wxGrid_DrawAllGridLines(TSelf(wxGrid) pObject, TClass(wxDC) dc, TClass(wxRegion) reg);
+// DrawAllGridLines() takes no arguments (wx/generic/grid.h:1696); the dc/region form is
+// DrawAllGridWindowLines(), a different member.
+void wxGrid_DrawAllGridLines(TSelf(wxGrid) pObject);
 void wxGrid_DrawCell(TSelf(wxGrid) pObject, TClass(wxDC) dc, int row, int col);
 void wxGrid_DrawCellBorder(TSelf(wxGrid) pObject, TClass(wxDC) dc, int row, int col);
 void wxGrid_DrawCellHighlight(TSelf(wxGrid) pObject, TClass(wxDC) dc, TClass(wxGridCellAttr) attr);
 void wxGrid_DrawColLabel(TSelf(wxGrid) pObject, TClass(wxDC) dc, int col);
 void wxGrid_DrawColLabels(TSelf(wxGrid) pObject, TClass(wxDC) dc);
-void wxGrid_DrawGridSpace(TSelf(wxGrid) pObject, TClass(wxDC) dc);
+// wxGrid::DrawGridSpace() takes the grid window it paints (wx/generic/grid.h:1694).
+// wxGridWindow is only forward-declared by the public header, so it crosses as the
+// wxWindow pointer wxGrid_GetGridWindow() returns.
+void wxGrid_DrawGridSpace(TSelf(wxGrid) pObject, TClass(wxDC) dc, TClass(wxWindow) gridWindow);
 void wxGrid_DrawRowLabel(TSelf(wxGrid) pObject, TClass(wxDC) dc, int row);
 void wxGrid_DrawRowLabels(TSelf(wxGrid) pObject, TClass(wxDC) dc);
 void wxGrid_DrawTextRectangle(TSelf(wxGrid) pObject, TClass(wxDC) dc, TClass(wxString) txt,
@@ -3806,7 +3836,7 @@ void* wxHtmlHelpController_GetFrameParameters(TSelf(wxHtmlHelpController) pObjec
                                               TIntOut pos_y, TIntOut newFrameEachTime);
 TBool wxHtmlHelpController_Initialize(TSelf(wxHtmlHelpController) pObject, TClass(wxString) file);
 TBool wxHtmlHelpController_KeywordSearch(TSelf(wxHtmlHelpController) pObject,
-                                         TClass(wxString) keyword);
+                                         TClass(wxString) keyword, int mode);
 TBool wxHtmlHelpController_LoadFile(TSelf(wxHtmlHelpController) pObject, TClass(wxString) file);
 TBool wxHtmlHelpController_Quit(TSelf(wxHtmlHelpController) pObject);
 void wxHtmlHelpController_ReadCustomization(TSelf(wxHtmlHelpController) pObject,
@@ -4560,7 +4590,6 @@ void wxMenu_Prepend(TSelf(wxMenu) pObject, int id, TClass(wxString) text, TClass
 void wxMenu_PrependItem(TSelf(wxMenu) pObject, TClass(wxMenuItem) item);
 void wxMenu_PrependSub(TSelf(wxMenu) pObject, int id, TClass(wxString) text, TClass(wxMenu) submenu,
                        TClass(wxString) help);
-void wxMenu_RemoveById(TSelf(wxMenu) pObject, int id, TClass(wxMenuItem) item);
 void wxMenu_RemoveByItem(TSelf(wxMenu) pObject, void* item);
 void wxMenu_SetClientData(TSelf(wxMenu) pObject, TClass(wxClientData) clientData);
 void wxMenu_SetEventHandler(TSelf(wxMenu) pObject, TClass(wxEvtHandler) handler);
@@ -4749,7 +4778,8 @@ TClassDefExtend(wxMiniFrame, wxFrame) TClass(wxMiniFrame)
     wxMiniFrame_Create(TClass(wxWindow) parent, int id, TClass(wxString) text,
                        TRect(left, top, width, height), int style);
 
-TClassDefExtend(wxMirrorDC, wxDC) TClass(wxMirrorDC) wxMirrorDC_Create(TClass(wxDC) dc);
+TClassDefExtend(wxMirrorDC, wxDC) TClass(wxMirrorDC)
+    wxMirrorDC_Create(TClass(wxDC) dc, TBool mirror);
 void wxMirrorDC_Delete(TSelf(wxMemoryDC) pObject);
 
 TClassDefExtend(wxModule, wxObject)
@@ -6408,7 +6438,8 @@ TClassDefExtend(wxSimpleHelpProvider, wxHelpProvider) TClass(wxSimpleHelpProvide
 TClassDefExtend(wxSingleChoiceDialog, wxDialog)
 
     TClassDef(wxSingleInstanceChecker) TBool
-    wxSingleInstanceChecker_Create(void* pObject, TClass(wxString) name, TClass(wxString) path);
+    wxSingleInstanceChecker_Create(TSelf(wxSingleInstanceChecker) pObject, TClass(wxString) name,
+                                   TClass(wxString) path);
 TClass(wxSingleInstanceChecker) wxSingleInstanceChecker_CreateDefault();
 void wxSingleInstanceChecker_Delete(TSelf(wxSingleInstanceChecker) pObject);
 TBool wxSingleInstanceChecker_IsAnotherRunning(TSelf(wxSingleInstanceChecker) pObject);
@@ -6507,7 +6538,9 @@ TBool wxSizer_Replace(TSelf(wxSizer) pObject, int oldindex, TClass(wxSizerItem) 
 TBool wxSizer_ShowWindow(TSelf(wxSizer) pObject, TClass(wxWindow) window, TBool show,
                          TBool recursive);
 TBool wxSizer_ShowSizer(TSelf(wxSizer) pObject, TClass(wxSizer) sizer, TBool show, TBool recursive);
-TBool wxSizer_Show(TSelf(wxSizer) pObject, TClass(wxSizer) sizer, int index, TBool show);
+// wxSizer::Show() has three overloads; the window and sizer forms are ShowWindow/
+// ShowSizer, so this is the Show(size_t index, bool show) form (wx/sizer.h:724).
+TBool wxSizer_Show(TSelf(wxSizer) pObject, int index, TBool show);
 
 /** wxSizerFlags **/
 TClassDef(wxSizerFlags) TClass(wxSizerFlags) wxSizerFlags_Create(int proportion);
@@ -6703,6 +6736,11 @@ TBool wxSplitterWindow_IsSplit(TSelf(wxSplitterWindow) pObject);
 TBool wxSplitterWindow_ReplaceWindow(TSelf(wxSplitterWindow) pObject, TClass(wxWindow) winOld,
                                      TClass(wxWindow) winNew);
 void wxSplitterWindow_SetBorderSize(TSelf(wxSplitterWindow) pObject, int width);
+// wx 3.3 declares SetSashSize() as a deprecated inline no-op (wx/generic/splitter.h:232),
+// the same shape as SetBorderSize() above, but GUI builders still emit the call for the
+// sash-size property. Binding it keeps generated source compatible in every backend; the
+// call has no effect, exactly as it has none in C++.
+void wxSplitterWindow_SetSashSize(TSelf(wxSplitterWindow) pObject, int width);
 void wxSplitterWindow_SetMinimumPaneSize(TSelf(wxSplitterWindow) pObject, int min);
 void wxSplitterWindow_SetSashPosition(TSelf(wxSplitterWindow) pObject, int position, TBool redraw);
 void wxSplitterWindow_SetSplitMode(TSelf(wxSplitterWindow) pObject, int mode);
@@ -7531,6 +7569,16 @@ void wxTreeListItem_Delete(TSelf(wxTreeListItem) pObject);
 TBool wxTreeListItem_IsOk(TSelf(wxTreeListItem) pObject);
 TClass(wxTreeListItem) wxTreeListItem_Clone(TSelf(wxTreeListItem) pObject);
 
+// wxTreeListItems is `wxVector<wxTreeListItem>` (wx/treelist.h:75).  It crosses as an
+// opaque handle the caller creates, fills and deletes, the same shape as
+// wxDataViewItemArray.  Item() copies into a caller-allocated wxTreeListItem handle; the
+// vector never owns the node the item names.
+TClassDef(wxTreeListItems) TClass(wxTreeListItems) wxTreeListItems_Create();
+void wxTreeListItems_Delete(TSelf(wxTreeListItems) pObject);
+int wxTreeListItems_GetCount(TSelf(wxTreeListItems) pObject);
+void wxTreeListItems_Item(TSelf(wxTreeListItems) pObject, int index,
+                          TClassRef(wxTreeListItem) item);
+
 TClassDefExtend(wxTreeListCtrl, wxWindow) TClass(wxTreeListCtrl)
     wxTreeListCtrl_Create(TClass(wxWindow) parent, int id, TRect(x, y, width, height), int style);
 
@@ -7576,6 +7624,13 @@ void wxTreeListCtrl_SetItemText(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeList
                                 unsigned col, TClass(wxString) text);
 void wxTreeListCtrl_SetItemImage(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item,
                                  int closed, int opened);
+// Image list: wxTreeListCtrl inherits wxWithImages, so item image indices refer to a
+// wxImageList attached here.  SetImageList keeps ownership with the caller (delete the
+// list yourself); AssignImageList hands ownership to the control, which deletes it with
+// the control.  A null list clears the images.  Both are the wxWithImages members the
+// control re-exports.
+void wxTreeListCtrl_SetImageList(TSelf(wxTreeListCtrl) pObject, TClass(wxImageList) imageList);
+void wxTreeListCtrl_AssignImageList(TSelf(wxTreeListCtrl) pObject, TClass(wxImageList) imageList);
 
 // Expanding and collapsing
 void wxTreeListCtrl_Expand(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
@@ -7584,6 +7639,10 @@ TBool wxTreeListCtrl_IsExpanded(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeList
 
 // Selection handling
 void wxTreeListCtrl_GetSelection(TSelf(wxTreeListCtrl) pObject, TClassRef(wxTreeListItem) result);
+// Fills `selections` (its previous contents are destroyed) and returns the count.  Valid in
+// both single- and multi-selection modes.
+unsigned wxTreeListCtrl_GetSelections(TSelf(wxTreeListCtrl) pObject,
+                                      TClass(wxTreeListItems) selections);
 void wxTreeListCtrl_Select(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
 void wxTreeListCtrl_Unselect(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
 TBool wxTreeListCtrl_IsSelected(TSelf(wxTreeListCtrl) pObject, TClass(wxTreeListItem) item);
@@ -7822,8 +7881,11 @@ void wxWindow_CenterOnParent(TSelf(wxWindow) pObject, int dir);
 void wxWindow_ClearBackground(TSelf(wxWindow) pObject);
 TClassOwned(wxPoint) wxWindow_ClientToScreen(TSelf(wxWindow) pObject, TPoint(x, y));
 TBool wxWindow_Close(TSelf(wxWindow) pObject, TBool force);
-TClassOwned(wxPoint) wxWindow_ConvertDialogToPixels(TSelf(wxWindow) pObject);
-TClassOwned(wxPoint) wxWindow_ConvertPixelsToDialog(TSelf(wxWindow) pObject);
+// wxWindow::ConvertDialogToPixels()/ConvertPixelsToDialog() convert a wxPoint
+// (wx/window.h:1101-1102), never nothing; the *Ex spellings in kwx_classes_sync.h are
+// the same conversion under their own names.
+TClassOwned(wxPoint) wxWindow_ConvertDialogToPixels(TSelf(wxWindow) pObject, int x, int y);
+TClassOwned(wxPoint) wxWindow_ConvertPixelsToDialog(TSelf(wxWindow) pObject, int x, int y);
 TClass(wxWindow)
     wxWindow_Create(TClass(wxWindow) parent, int id, TRect(x, y, width, height), int style);
 // Creates the window with backgroundStyle already in effect. wxWindowBase::SetBackgroundStyle()

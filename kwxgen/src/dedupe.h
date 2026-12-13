@@ -26,10 +26,19 @@
 std::size_t RemoveDuplicateFunctions(ParsedFFI& ffi_data);
 
 // Drops constants whose generated names collide.  The bindings name a constant by
-// ConstantDecl::constant_name, and the same logical constant is exported twice: the public
-// accessor in kwx_constants.h (expX) and the legacy table-generated copy in kwx_defs.cpp
-// (expwxX, e.g. the RIBBON_* family).  Keeping both makes every language emit the definition
-// twice; at module load time Julia reports a method-overwrite error during precompilation.
-// The expX spelling wins because it is the one the public header documents.  Returns the
-// number of constants removed.
+// ConstantDecl::constant_name, and the same logical constant can be declared more than once in
+// two different ways:
+//
+//   * the same C symbol declared repeatedly -- a prototype in a header plus the definition in a
+//     translation unit, or both arms of an `#if`/`#else` in src/kwx_defs.cpp, since the constant
+//     parsers are lexical and do not preprocess.  These repeats share one export_name, so they
+//     coalesce silently; warning would fire on ordinary C and drown the real signal.
+//   * the same logical constant exported under two spellings: the public accessor in
+//     kwx_constants.h (expX) and the legacy table-generated copy in kwx_defs.cpp (expwxX, e.g.
+//     the RIBBON_* family).  Keeping both makes every language emit the definition twice; at
+//     module load time Julia reports a method-overwrite error during precompilation.  The expX
+//     spelling wins because it is the one the public header documents, and the clash is
+//     reported because two exports claiming one name is a real header inconsistency.
+//
+// Returns the number of constants removed.
 std::size_t RemoveDuplicateConstants(ParsedFFI& ffi_data);

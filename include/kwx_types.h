@@ -16,10 +16,13 @@
 #undef TClassDef
 #undef TClassDefExtend
 #undef TChar
+#undef TUInt
 #undef TUInt8
 #undef TUInt16
 #undef TInt64
 #undef TIntPtr
+#undef TUInt32
+#undef TUInt64
 #undef TBool
 #undef TBoolInt
 #undef TIntOut
@@ -34,6 +37,7 @@
 #undef TULongInOut
 #undef TClass
 #undef TClassOwned
+#undef TClassOut
 #undef TSelf
 #undef TClassRef
 #undef TClosureFun
@@ -98,6 +102,9 @@
 /* 64 bit integer */
 #define TInt64 int64_t
 
+/* 64 bit unsigned integer */
+#define TUInt64 uint64_t
+
 /* unsigned integer */
 #define TUInt uint32_t
 
@@ -156,10 +163,19 @@
    method that hands back a freshly allocated object (Clone(), GetNextEntry(), the
    NewStream()/NewEntry() factories). Without it the generated wrapper treats the
    result as borrowed and its Delete()/Dispose() becomes a no-op, leaking the object.
+
+   "Out" is identical to TClass(tp) in the C ABI, but marks a parameter the CALLEE
+   writes through: the caller allocates and owns the object, and reads it back after
+   the call. It is the object form of TStringOut / TIntOut. Without it the binding
+   builds a temporary from the host string, passes it, and frees it, so the value the
+   callee wrote is discarded (the wxSecretStore_Load username and IsOkWithError text
+   defects). A TClassOut parameter is therefore never converted from a host value and
+   never freed by the generated wrapper.
 */
 #define TSelf(tp)       TClass(tp)
 #define TClassRef(tp)   TClass(tp)
 #define TClassOwned(tp) TClass(tp)
+#define TClassOut(tp)   TClass(tp)
 
 /* strings */
 #define TString    TChar*

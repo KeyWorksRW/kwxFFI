@@ -78,6 +78,15 @@ private:
     static void GenerateHelpers(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
                                 SurfaceRecorder* recorder);
 
+    // Emits kwx_hook_signatures_gen.ts (one declaration object per exported SetOn* hook) and
+    // kwx_hook_shapes_gen.ts (one record per distinct (parameters, result) pair, carrying the
+    // real C spellings and a stable id).  Reads the corpus from ParsedFFI::hook_signatures.
+    // A non-void C result is emitted `unsupported` only when the FFI implementation reads it
+    // and there is no Set<Hook>Result publisher; a result the implementation discards is an
+    // ordinary void hook, because installing a void thunk cannot change its behaviour.
+    static void GenerateHookSignatures(const ParsedFFI& ffi, const std::filesystem::path& out_dir,
+                                       SurfaceRecorder* recorder);
+
     // The generation sequence without the progress summary, so VerifyUiDescriptor can rebuild
     // the tree from the model the descriptor was built from.
     static void GenerateInto(const ParsedFFI& ffi, const std::filesystem::path& out_dir);

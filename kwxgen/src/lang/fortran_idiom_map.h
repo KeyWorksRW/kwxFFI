@@ -266,7 +266,11 @@ enum class FortranParamKind
     if (param.macro_name == "TClass" || param.macro_name == "TClassDef" ||
         param.macro_name == "TClassRef" || param.macro_name == "TClassOwned")
     {
-        if (param.macro_arg == "wxString")
+        // A TClassOut(wxString) is the callee's writable frame, not an input string: it is a
+        // real wxString handle the caller passes in and reads back, so it must be classified as
+        // a class pointer (and then adopted as a filled handle) rather than converted from a
+        // Fortran CHARACTER dummy.
+        if (param.macro_arg == "wxString" && !param.is_class_out)
         {
             return FortranParamKind::string_input;
         }
@@ -401,7 +405,8 @@ enum class FortranParamKind
         raw == "int64_t" || raw == "TBool" || raw == "TBoolInt" || raw == "TChar" ||
         raw == "char" || raw == "unsigned char" || raw == "TUInt8" || raw == "TUInt16" ||
         raw == "TUInt32" || raw == "TUInt" || raw == "unsigned short" || raw == "intptr_t" ||
-        raw == "TIntPtr" || raw == "TArrayLen" || raw == "TByteStringLen")
+        raw == "TIntPtr" || raw == "TArrayLen" || raw == "TByteStringLen" || raw == "TUInt64" ||
+        raw == "uint64_t")
     {
         return FortranParamKind::scalar;
     }

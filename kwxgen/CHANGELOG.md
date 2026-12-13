@@ -13,6 +13,53 @@ kwxgen version --assert kwxgen.version
 rejects `2.0.0` with `kwxgen major mismatch: pinned 2.0.0, running 1.0.0`. `kwxgen --version`
 (or `kwxgen version`) prints the running version.
 
+## Unreleased — a C `long` is ABI-width, not always 64 bits
+
+The typescript backend spelled every `long`/`unsigned long` as `i64`/`u64`. That conflated
+64-bit *pointers* (true on every supported platform) with 64-bit *`long`*, which is only true
+on LP64: on Win64 `long` is 32 bits, so a thunk declared `std::int64_t` read all of RAX while
+the callee defined only EAX. `wxGetNumberFromUser()` therefore handed a cancelled dialog back
+as `4294967295n` instead of `-1n`, and every `=== -1n` guard never matched — the raw value
+reached `wxStatusBar::SetFieldsCount` and tripped wx's "too many fields" assert.
+
+The two ABI-width types now emit the new native spellings `c_long`/`c_ulong`, which
+kwxTypeScript declares as C `long`/`unsigned long` and widens to a bigint at exactly
+`sizeof(long)`. `time_t` stays `i64` and `wxUIntPtr`/`uintptr_t`/`size_t` stay `usize`.
+
+This changes the result spelling of 91 functions and the parameter spelling of 420
+parameters in the TypeScript corpus (the JavaScript type stays `bigint`, so no call site
+changes). Consumers must regenerate their `wx/` tree and rebuild; `kwxgen/src/kwxgen_version.h`
+stays `1.0.0` because the generated symbol set is unchanged.
+
+Reported by kwxTypeScript (statbar sample).
+
+## Unreleased — a header default is what a NULL class pointer means
+
+`surface-gen` now treats a class-valued parameter whose header declaration carries a
+default construction of its own type (`const wxBitmapBundle& icon = wxBitmapBundle{}`,
+`const wxString& text = wxString()`) as omittable: the parameter still crosses as
+`TClass(...)`, but the body tests it and substitutes that same default instead of
+dereferencing unconditionally. Before this, a binding had to manufacture an empty object
+to call a member the C++ caller may call with nothing, and passing NULL crashed.
+
+Only `T{}`/`T()` defaults are covered. Any other default (`= wxID_ANY`,
+`= wxDefaultPosition`, a string literal) is left strict, because substituting `T()`
+would silently select a *different* value than the header's default. A `nullable`
+annotation still exists for a NULL that means something else entirely.
+
+Affected exports (`src/gen/kwx_gen_classes.cpp`) — fourteen bodies across twelve members:
+`wxBackstage_AddButton`, `wxBackstageButton_Create`/`_CreateOnExisting`,
+`wxBackstageCallout_Create`/`_CreateOnExisting`, `wxBackstageItemList_AddItem`,
+`wxNotificationMessageBase_AddAction`, `wxPenInfo_CreateDefault`,
+`wxPowerResourceBlocker_Create`, `wxSVGAccessibleGroup_Create`,
+`wxThumbBarButton_Create`/`_CreateOnExisting`, `wxWebCredentials_CreateDefault` and
+`wxWebSession_New`. Signatures and export names are unchanged, so no consumer needs a
+regeneration beyond the new bodies. `tests/expected/symbols.sha256` moved from 19,100 to
+19,135 for the exports the other changes in this tree added, not for these bodies (which
+add and remove nothing).
+
+Reported by kwxLua: `wxBackstage:AddButton(id, label)` crashed natively on a nil icon.
+
 ## Unreleased — the `cpp` host backend publishes the application bridge
 
 Additive to the generator contract, so `kwxgen/src/kwxgen_version.h` stays `1.0.0`: the new
@@ -80,6 +127,17 @@ them fails to build:
 - **kwxFFI** — the `CApp` sample tree is deleted; `docs/app_bootstrap.md` now carries the
   bootstrap contract (sequence, console path, subsystem rules, string ownership, the 100 ms idle
   floor and the `kwxApp_` prefix overlap).
+
+## Unreleased — a free item can name its own file, so a Go class static is not `raw`
+
+Additive within `schema: 1`; no emitted binding bytes change. `--wx_surface` now records an optional
+per-item `file` on a `free` item, written only when the declaration is not in the group's own file. Go
+binds every class static as a package-level function inside `<class>_gen.go` (`SecretValue_Wipe`,
+`SecretStore_GetDefault`), so `go_surface.json` free items grow from 334 to 1,323 and each carries the
+file its line belongs to; every other backend's manifest is byte-identical. `key_wx_surface` renders the
+item's own file in `@<file>:<line>`, which is what lets those functions resolve as first-class wrappers
+instead of `raw` C symbols. `tests/checks/surface_manifest.py` gains a `static-free-functions` rule
+asserting the three reported names resolve that way.
 
 ## Unreleased — the surface manifest describes the hand-written layer
 

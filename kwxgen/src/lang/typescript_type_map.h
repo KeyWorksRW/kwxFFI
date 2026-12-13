@@ -4,6 +4,7 @@
 // Copyright: Copyright (c) 2026 KeyWorks Software (Ralph Walden)
 // License:   Apache License -- see ..\..\LICENSE
 /////////////////////////////////////////////////////////////////////////////
+// CR: [12-04-2026]
 
 #pragma once
 
@@ -11,26 +12,31 @@
 // Maps parsed kwx FFI model types to native type strings for dlopen symbol definitions.
 //
 // Native type strings: "void", "i8", "u8", "i16", "u16", "i32", "u32",
-//   "i64", "u64", "usize", "isize", "f32", "f64", "pointer", "buffer", "function"
+//   "i64", "u64", "usize", "isize", "f32", "f64", "c_long", "c_ulong",
+//   "pointer", "buffer", "function"
 //
 // JavaScript runtime types:
 //   number     — i8, u8, i16, u16, i32, u32, f32, f64
-//   bigint     — i64, u64, usize, isize
+//   bigint     — i64, u64, usize, isize, c_long, c_ulong
 //   Pointer — pointer, function
 //   BufferSource | null — buffer
 //   void       — void (result only)
 //
-// Note: every supported platform is 64-bit (Win64, macOS, 64-bit Linux), so the 64-bit C
-// integer types map to genuine 64-bit FFI types: "long" and "time_t" → "i64",
-// "unsigned long" → "u64", and "wxUIntPtr"/"uintptr_t"/"size_t" → "usize".
+// "c_long"/"c_ulong" describe C's `long`/`unsigned long`, whose width is ABI-specific:
+// 32 bits on Win64 (LLP64) and 64 bits on macOS/Linux (LP64).  Every supported platform
+// has 64-bit pointers, but that says nothing about `long`, so spelling a `long` return as
+// "i64" made the thunk read 64 bits of a 32-bit result — wxGetNumberFromUser() handed a
+// cancelled dialog back as 4294967295 instead of -1.  kwxTypeScript declares the emitted
+// prototype with `long` and widens the value before marshalling it as a bigint, so the
+// width is correct on every ABI.
+//
+// "time_t" is 64 bits on every supported platform and stays "i64";
+// "wxUIntPtr"/"uintptr_t"/"size_t" are pointer-sized and stay "usize".
 // No platform-conditional selection is emitted anywhere — 32-bit targets are unsupported.
-// Declaring "i64" for a C long does not mis-state the ABI: this table feeds kwxTypeScript's
-// thunk generator, which declares a local of that type and passes it to the real
-// statically-linked C function, so the implicit conversion to the prototype's long happens
-// at the call site.
 
 #include "../model.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <sstream>
 #include <string>
@@ -86,7 +92,8 @@ inline std::vector<std::string> TsSplitMacroArg(const std::string& arg)
 
 // Convert a kwx return type to a native type string (quoted, ready to embed in TS source).
 // Returns "\"void\"" for void/empty, "\"i32\"" for int, "\"pointer\"" for pointer types, etc.
-inline std::string TsFFIReturnType(const std::string& return_type, const std::string& return_macro)
+inline std::string TsFFIReturnType(const std::string& return_type, const std::string& return_macro,
+                                   const std::string& context = {})
 {
     if (return_type == "void" || return_type.empty())
     {
@@ -104,7 +111,8 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"pointer\"";
     }
-    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TByteStringLen")
+    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TStringLen" ||
+        return_type == "TByteStringLen")
     {
         return "\"i32\"";
     }
@@ -112,7 +120,11 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"i64\"";
     }
-    if (return_type == "long" || return_type == "time_t")
+    if (return_type == "long")
+    {
+        return "\"c_long\"";
+    }
+    if (return_type == "time_t")
     {
         return "\"i64\"";
     }
@@ -122,7 +134,7 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     }
     if (return_type == "unsigned long")
     {
-        return "\"u64\"";
+        return "\"c_ulong\"";
     }
     if (return_type == "wxUIntPtr")
     {
@@ -148,6 +160,36 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"u8\"";
     }
+    // The TypeScript runtime (NativeType in kwxTypeScript/src/kwx_platform.ts and the allow-list
+    // in kwxts/tools/gen_bindings.cpp) supports only pointer, function, i32, u32, u8, usize, i64,
+    // u64, c_long, c_ulong, f32, f64.  There is no u16/i16/i8/isize, so 16-bit and 8-bit signed
+    // values widen to i32/u8 and the C++ thunk narrows at the call site; the 64-bit and
+    // ABI-width types use i64/u64/c_long/c_ulong, which the runtime marshals as bigint.
+    if (return_type == "TUInt16" || return_type == "unsigned short")
+    {
+        return "\"u32\"";
+    }
+    if (return_type == "TUInt32" || return_type == "TUInt")
+    {
+        return "\"u32\"";
+    }
+    if (return_type == "unsigned char")
+    {
+        return "\"u8\"";
+    }
+    if (return_type == "char" || return_type == "signed char" || return_type == "int8_t" ||
+        return_type == "int16_t" || return_type == "int32_t")
+    {
+        return "\"i32\"";
+    }
+    if (return_type == "uint64_t" || return_type == "TUInt64")
+    {
+        return "\"u64\"";
+    }
+    if (return_type == "intptr_t" || return_type == "TIntPtr" || return_type == "ptrdiff_t")
+    {
+        return "\"i64\"";
+    }
     if (return_type == "TUInt8")
     {
         return "\"u8\"";
@@ -161,13 +203,14 @@ inline std::string TsFFIReturnType(const std::string& return_type, const std::st
     {
         return "\"pointer\"";
     }
-    // Fallback
+    ReportUnmappedScalarType("typescript", return_type, context);
     return "\"i32\"";
 }
 
 // Expand a single kwx Param into one or more native FFI TsFFIParam entries.
 // Geometry macros expand to multiple scalar params; most types expand to exactly one.
-inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
+inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in,
+                                                  const std::string& context = {})
 {
     std::vector<TsFFIParam> result;
 
@@ -196,7 +239,7 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
     {
         for (const auto& name_str: TsSplitMacroArg(param_in.macro_arg))
         {
-            result.push_back({ "\"i64\"", TsEscapeName(name_str) });
+            result.push_back({ "\"c_long\"", TsEscapeName(name_str) });
         }
         return result;
     }
@@ -258,6 +301,19 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
         {
             result.push_back({ "\"i32\"", TsEscapeName(names[0]) });
             result.push_back({ "\"pointer\"", TsEscapeName(names[1]) });
+        }
+        return result;
+    }
+
+    // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+    // caller-owned table of object pointers, so the shape matches TArrayInt.
+    if (param_in.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = TsSplitMacroArg(param_in.macro_arg);
+        if (names.size() >= 3ULL)
+        {
+            result.push_back({ "\"i32\"", TsEscapeName(names[0]) });
+            result.push_back({ "\"pointer\"", TsEscapeName(names[2]) });
         }
         return result;
     }
@@ -383,11 +439,16 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
         TsEscapeName(param_in.param_name.empty() ? "arg_" : param_in.param_name);
     const std::string& rtype = param_in.raw_type;
 
-    if (rtype.empty() || rtype == "int")
+    if (rtype.empty() || rtype == "int" || rtype == "TArrayLen" || rtype == "TStringLen" ||
+        rtype == "TByteStringLen")
     {
         result.push_back({ "\"i32\"", pname });
     }
-    else if (rtype == "long" || rtype == "time_t")
+    else if (rtype == "long")
+    {
+        result.push_back({ "\"c_long\"", pname });
+    }
+    else if (rtype == "time_t")
     {
         result.push_back({ "\"i64\"", pname });
     }
@@ -397,7 +458,7 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
     }
     else if (rtype == "unsigned long")
     {
-        result.push_back({ "\"u64\"", pname });
+        result.push_back({ "\"c_ulong\"", pname });
     }
     else if (rtype == "wxUIntPtr")
     {
@@ -423,16 +484,95 @@ inline std::vector<TsFFIParam> ExpandParamToTsFFI(const Param& param_in)
     {
         result.push_back({ "\"i64\"", pname });
     }
+    else if (rtype == "TUInt16" || rtype == "unsigned short")
+    {
+        result.push_back({ "\"u32\"", pname });
+    }
+    else if (rtype == "TUInt32" || rtype == "TUInt")
+    {
+        result.push_back({ "\"u32\"", pname });
+    }
+    else if (rtype == "unsigned char")
+    {
+        result.push_back({ "\"u8\"", pname });
+    }
+    else if (rtype == "char" || rtype == "signed char" || rtype == "int8_t" || rtype == "int16_t" ||
+             rtype == "int32_t")
+    {
+        result.push_back({ "\"i32\"", pname });
+    }
+    else if (rtype == "uint64_t" || rtype == "TUInt64")
+    {
+        result.push_back({ "\"u64\"", pname });
+    }
+    else if (rtype == "intptr_t" || rtype == "TIntPtr" || rtype == "ptrdiff_t")
+    {
+        result.push_back({ "\"i64\"", pname });
+    }
     else if (rtype.find('*') != std::string::npos)
     {
         result.push_back({ "\"pointer\"", pname });
     }
     else
     {
-        result.push_back({ "\"i32\"", pname });  // fallback
+        ReportUnmappedScalarType("typescript", rtype,
+                                 context + " parameter '" + param_in.param_name + "'");
+        result.push_back({ "\"i32\"", pname });
     }
 
     return result;
+}
+
+// True when a kwx scalar return type reaches the wrapper layer as a JavaScript bigint.  The
+// answer comes from the canonical scalar table rather than from TsFFIReturnType, so a
+// signature probe of an unmapped type cannot report a diagnostic the FFI emitter has not
+// reported as well.  Every kind listed below maps to a bigint-marshalled native type
+// (i64/u64/usize/c_long/c_ulong) in TsFFIReturnType, so the wrapper annotation, the wrapper
+// body and the kwx_ffi_gen.ts declaration for one symbol always agree — a mismatch is a
+// TS2322 in the generated tree.
+[[nodiscard]] inline bool TsReturnTypeIsBigInt(const std::string& return_type)
+{
+    ScalarTypeKind kind {};
+    if (!LookupScalarTypeKind(return_type, kind))
+    {
+        return false;
+    }
+    switch (kind)
+    {
+        case ScalarTypeKind::long_plain:
+        case ScalarTypeKind::ulong_plain:
+        case ScalarTypeKind::int64:
+        case ScalarTypeKind::uint64:
+        case ScalarTypeKind::size:
+        case ScalarTypeKind::intptr:
+        case ScalarTypeKind::uintptr:
+        case ScalarTypeKind::ptrdiff:
+        case ScalarTypeKind::time_value:
+            return true;
+        case ScalarTypeKind::bool_int:
+        case ScalarTypeKind::int_plain:
+        case ScalarTypeKind::uint_plain:
+        case ScalarTypeKind::char_plain:
+        case ScalarTypeKind::int8:
+        case ScalarTypeKind::uint8:
+        case ScalarTypeKind::int16:
+        case ScalarTypeKind::uint16:
+        case ScalarTypeKind::int32:
+        case ScalarTypeKind::uint32:
+        case ScalarTypeKind::float_plain:
+        case ScalarTypeKind::double_plain:
+            return false;
+    }
+    return false;
+}
+
+// True when the native FFI type a symbol is declared with is one the runtime marshals as a
+// JavaScript bigint.
+[[nodiscard]] inline bool TsNativeTypeIsBigInt(const std::string& native_type)
+{
+    return native_type == "\"i64\"" || native_type == "\"u64\"" || native_type == "\"usize\"" ||
+           native_type == "\"isize\"" || native_type == "\"c_long\"" ||
+           native_type == "\"c_ulong\"";
 }
 
 // Map a native type string to the corresponding TypeScript runtime type annotation.
@@ -448,8 +588,7 @@ inline std::string TsRuntimeType(const std::string& native_type)
     {
         return "number";
     }
-    if (native_type == "\"i64\"" || native_type == "\"u64\"" || native_type == "\"usize\"" ||
-        native_type == "\"isize\"")
+    if (TsNativeTypeIsBigInt(native_type))
     {
         return "bigint";
     }

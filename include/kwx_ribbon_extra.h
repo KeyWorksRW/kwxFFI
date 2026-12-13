@@ -257,3 +257,49 @@ void wxRibbonArtProvider_UpdateColoursFromSystem(TSelf(wxRibbonArtProvider) pObj
 TClassDef(wxRibbonXmlHandler) void wxRibbonXmlHandler_AddStyle(TSelf(wxRibbonXmlHandler) pObject,
                                                                TClass(wxString) name, int value);
 void wxRibbonXmlHandler_AddWindowStyles(TSelf(wxRibbonXmlHandler) pObject);
+
+// ---------------------------------------------------------------------------
+// Gallery item labels. wxRibbonGalleryItem has no public header -- it is defined
+// privately in src/ribbon/gallery.cpp -- so the item crosses as an opaque handle
+// (the TClassDef(wxRibbonGalleryItem) above). Its label is therefore reachable only
+// through the gallery, exactly as SetItemLabel/GetItemLabel declare it. Both were
+// classified `non-portable` by member-inventory (a pointer-to-class parameter); the
+// item is in fact a modelled handle, so they are bindable.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxRibbonGallery, wxRibbonControl) TClass(wxRibbonGalleryItem)
+    wxRibbonGallery_AppendWithLabel(TSelf(wxRibbonGallery) self, TClass(wxBitmap) bitmap, int id,
+                                    TClass(wxString) label);
+// The by-value wxString return allocates, so the caller owns it (TClassOwned).
+TClassOwned(wxString)
+    wxRibbonGallery_GetItemLabel(TSelf(wxRibbonGallery) self, TClass(wxRibbonGalleryItem) item);
+void wxRibbonGallery_SetItemLabel(TSelf(wxRibbonGallery) self, TClass(wxRibbonGalleryItem) item,
+                                  TClass(wxString) label);
+
+// ---------------------------------------------------------------------------
+// Ribbon event constructors. Each event class declares a real constructor
+// (type, win_id, and the object it names), so a port can build and post the same
+// event the controls themselves raise -- for example a wxEVT_RIBBONGALLERY_SELECTED
+// from a simulated selection. Create is a constructor (no receiver) and is owned by
+// the caller; Delete releases it, matching wxCommandEvent_Create/_Delete.
+// ---------------------------------------------------------------------------
+TClassDefExtend(wxRibbonBarEvent, wxNotifyEvent) TClass(wxRibbonBarEvent)
+    wxRibbonBarEvent_Create(int command_type, int win_id, TClass(wxRibbonPage) page);
+void wxRibbonBarEvent_Delete(TSelf(wxRibbonBarEvent) pObject);
+
+TClassDefExtend(wxRibbonButtonBarEvent, wxCommandEvent) TClass(wxRibbonButtonBarEvent)
+    wxRibbonButtonBarEvent_Create(int command_type, int win_id, TClass(wxRibbonButtonBar) bar,
+                                  TClass(wxRibbonButtonBarButtonBase) button);
+void wxRibbonButtonBarEvent_Delete(TSelf(wxRibbonButtonBarEvent) pObject);
+
+TClassDefExtend(wxRibbonGalleryEvent, wxCommandEvent) TClass(wxRibbonGalleryEvent)
+    wxRibbonGalleryEvent_Create(int command_type, int win_id, TClass(wxRibbonGallery) gallery,
+                                TClass(wxRibbonGalleryItem) item);
+void wxRibbonGalleryEvent_Delete(TSelf(wxRibbonGalleryEvent) pObject);
+
+TClassDefExtend(wxRibbonPanelEvent, wxCommandEvent) TClass(wxRibbonPanelEvent)
+    wxRibbonPanelEvent_Create(int command_type, int win_id, TClass(wxRibbonPanel) panel);
+void wxRibbonPanelEvent_Delete(TSelf(wxRibbonPanelEvent) pObject);
+
+TClassDefExtend(wxRibbonToolBarEvent, wxCommandEvent) TClass(wxRibbonToolBarEvent)
+    wxRibbonToolBarEvent_Create(int command_type, int win_id, TClass(wxRibbonToolBar) bar);
+void wxRibbonToolBarEvent_Delete(TSelf(wxRibbonToolBarEvent) pObject);

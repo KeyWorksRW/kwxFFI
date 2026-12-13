@@ -16,6 +16,7 @@
 #include <wx/filename.h>
 #include <wx/fswatcher.h>
 #include <wx/grid.h>
+#include <wx/helpbase.h>
 #include <wx/hyperlink.h>
 #include <wx/imagbmp.h>
 #include <wx/imaggif.h>
@@ -2753,6 +2754,33 @@ extern "C"
     {
         return (int) wxHF_TOOLBAR;
     }
+
+    // wxHelpSearchMode (wx/helpbase.h:26-30) is declared behind `#if wxUSE_HELP`, so
+    // surface-gen classifies both enumerators as conditional and leaves them unexported. They
+    // are the `mode` argument of wxHelpController_KeywordSearch: wxHELP_SEARCH_INDEX is 0 and
+    // wxHELP_SEARCH_ALL is 1 on every platform, but they are exported as expressions of the
+    // enumerator so a wxWidgets change cannot silently disagree with the binding. A build with
+    // wxUSE_HELP=0 still exports the ordinals, because the header declares the enum only under
+    // that guard and the FFI surface must not change shape between builds.
+#if wxUSE_HELP
+    EXPORT int expwxHELP_SEARCH_INDEX()
+    {
+        return (int) wxHELP_SEARCH_INDEX;
+    }
+    EXPORT int expwxHELP_SEARCH_ALL()
+    {
+        return (int) wxHELP_SEARCH_ALL;
+    }
+#else
+    EXPORT int expwxHELP_SEARCH_INDEX()
+    {
+        return 0;
+    }
+    EXPORT int expwxHELP_SEARCH_ALL()
+    {
+        return 1;
+    }
+#endif  // wxUSE_HELP
     EXPORT int expwxHF_CONTENTS()
     {
         return (int) wxHF_CONTENTS;
@@ -8688,6 +8716,70 @@ extern "C"
     EXPORT int expwxPD_SMOOTH()
     {
         return static_cast<int>(wxPD_SMOOTH);
+    }
+    // ---- wxPGEditor singletons -------------------------------------------
+    // wxWidgets stores each built-in editor in a wxPGEditor* global that stays null
+    // until the editor table is initialised, so an accessor that only returned the
+    // global would hand every port a null for the first call.  RegisterAdditionalEditors()
+    // performs that initialisation (it falls through to RegisterDefaultEditors() when the
+    // table is empty, which also registers SpinCtrl and DatePickerCtrl) and is a no-op once
+    // the editors exist, so calling it here makes each constant usable before any grid is
+    // created.  Pointers are borrowed: wxWidgets owns every editor and frees it at exit.
+    //
+    // Each declaration guard mirrors the one around the matching global in
+    // wx/propgrid/propgriddefs.h and wx/propgrid/advprops.h; the #else branch keeps the
+    // exported surface identical in a build where the editor does not exist.
+    EXPORT const wxPGEditor* expwxPGEditor_TextCtrl()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_TextCtrl;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_Choice()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_Choice;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_ComboBox()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_ComboBox;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_TextCtrlAndButton()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_TextCtrlAndButton;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_ChoiceAndButton()
+    {
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_ChoiceAndButton;
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_CheckBox()
+    {
+#if wxPG_INCLUDE_CHECKBOX
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_CheckBox;
+#else
+        return nullptr;
+#endif
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_SpinCtrl()
+    {
+#if wxUSE_SPINBTN
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_SpinCtrl;
+#else
+        return nullptr;
+#endif
+    }
+    EXPORT const wxPGEditor* expwxPGEditor_DatePickerCtrl()
+    {
+#if wxUSE_DATEPICKCTRL
+        wxPropertyGridInterface::RegisterAdditionalEditors();
+        return wxPGEditor_DatePickerCtrl;
+#else
+        return nullptr;
+#endif
     }
     EXPORT wxString* expwxPG_ARRAY_DELIMITER()
     {

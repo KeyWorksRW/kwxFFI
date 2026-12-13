@@ -5,6 +5,7 @@
 
 #include "../model.h"
 #include "lang_common.h"
+#include "scalar_types.h"
 
 #include <sstream>
 #include <string>
@@ -33,7 +34,8 @@ inline std::string LuaEscapeName(const std::string& name)
 }
 
 // Convert a return type to its plain C equivalent for ffi.cdef.
-inline std::string LuaJITReturnType(const std::string& return_type, const std::string& return_macro)
+inline std::string LuaJITReturnType(const std::string& return_type, const std::string& return_macro,
+                                    const std::string& context = {})
 {
     if (return_type == "void" || return_type.empty())
         return "void";
@@ -43,7 +45,8 @@ inline std::string LuaJITReturnType(const std::string& return_type, const std::s
         return "int";
     if (return_type == "TString" || return_type == "TStringOut" || return_type == "TStringVoid")
         return "void*";
-    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TByteStringLen")
+    if (return_type == "int" || return_type == "TArrayLen" || return_type == "TStringLen" ||
+        return_type == "TByteStringLen")
         return "int";
     if (return_type == "TInt64" || return_type == "int64_t")
         return "int64_t";
@@ -69,6 +72,21 @@ inline std::string LuaJITReturnType(const std::string& return_type, const std::s
         return "char";
     if (return_type == "TUInt8")
         return "unsigned char";
+    if (return_type == "TUInt16" || return_type == "unsigned short")
+        return "uint16_t";
+    if (return_type == "TUInt32" || return_type == "TUInt")
+        return "uint32_t";
+    if (return_type == "unsigned char")
+        return "unsigned char";
+    if (return_type == "char" || return_type == "signed char" || return_type == "int8_t" ||
+        return_type == "int16_t" || return_type == "int32_t")
+        return return_type;
+    if (return_type == "uint64_t" || return_type == "TUInt64")
+        return "uint64_t";
+    if (return_type == "intptr_t" || return_type == "TIntPtr")
+        return "intptr_t";
+    if (return_type == "ptrdiff_t")
+        return "ptrdiff_t";
     if (return_type == "void*")
         return "void*";
 
@@ -76,7 +94,7 @@ inline std::string LuaJITReturnType(const std::string& return_type, const std::s
     if (return_type.find('*') != std::string::npos)
         return "void*";
 
-    // Fallback
+    ReportUnmappedScalarType("luajit", return_type, context);
     return "int";
 }
 
@@ -127,7 +145,7 @@ inline std::vector<std::string> LuaJITSplitMacroArg(const std::string& arg)
 }
 
 // Expand a Param to one or more C-typed parameters for ffi.cdef.
-inline std::vector<LuaCParam> ExpandParamToC(const Param& p)
+inline std::vector<LuaCParam> ExpandParamToC(const Param& p, const std::string& context = {})
 {
     std::vector<LuaCParam> result;
 
@@ -205,6 +223,19 @@ inline std::vector<LuaCParam> ExpandParamToC(const Param& p)
     {
         std::string name = p.param_name.empty() ? "arr" : p.param_name;
         result.push_back({ "void*", name });
+        return result;
+    }
+
+    // TArrayObject(n, tp, p) is `int n, TClass(tp)* p` -- a count plus the address of a
+    // caller-owned table of object pointers.
+    if (p.macro_name == "TArrayObject")
+    {
+        const std::vector<std::string> names = LuaJITSplitMacroArg(p.macro_arg);
+        if (names.size() >= 3)
+        {
+            result.push_back({ "int", names[0] });
+            result.push_back({ "void*", names[2] });
+        }
         return result;
     }
 
@@ -290,7 +321,8 @@ inline std::vector<LuaCParam> ExpandParamToC(const Param& p)
     std::string name = p.param_name.empty() ? "arg" : p.param_name;
     std::string raw = p.raw_type;
 
-    if (raw.empty() || raw == "int")
+    if (raw.empty() || raw == "int" || raw == "TArrayLen" || raw == "TStringLen" ||
+        raw == "TByteStringLen")
         result.push_back({ "int", name });
     else if (raw == "TInt64" || raw == "int64_t")
         result.push_back({ "int64_t", name });
@@ -312,10 +344,28 @@ inline std::vector<LuaCParam> ExpandParamToC(const Param& p)
         result.push_back({ "float", name });
     else if (raw == "size_t")
         result.push_back({ "size_t", name });
+    else if (raw == "TUInt16" || raw == "unsigned short")
+        result.push_back({ "uint16_t", name });
+    else if (raw == "TUInt32" || raw == "TUInt")
+        result.push_back({ "uint32_t", name });
+    else if (raw == "unsigned char")
+        result.push_back({ "unsigned char", name });
+    else if (raw == "char" || raw == "signed char" || raw == "int8_t" || raw == "int16_t" ||
+             raw == "int32_t")
+        result.push_back({ raw, name });
+    else if (raw == "uint64_t" || raw == "TUInt64")
+        result.push_back({ "uint64_t", name });
+    else if (raw == "intptr_t" || raw == "TIntPtr")
+        result.push_back({ "intptr_t", name });
+    else if (raw == "ptrdiff_t")
+        result.push_back({ "ptrdiff_t", name });
     else if (raw.find('*') != std::string::npos)
         result.push_back({ "void*", name });
     else
-        result.push_back({ "int", name });  // fallback
+    {
+        ReportUnmappedScalarType("luajit", raw, context + " parameter '" + p.param_name + "'");
+        result.push_back({ "int", name });
+    }
 
     return result;
 }

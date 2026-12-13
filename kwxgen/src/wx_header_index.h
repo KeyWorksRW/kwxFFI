@@ -54,6 +54,11 @@ struct WxHeaderClass
     std::vector<WxHeaderMember> members;   // public declarations only
     std::vector<std::string> enumerators;  // public nested enum values
     bool conditional = false;              // the class itself sits in a #if branch
+    // Function declarations from the non-public sections. They are not part of the wrapped
+    // surface (`members`) but they decide whether the class is instantiable: abstractness is
+    // about declaring *and overriding* a pure virtual, and wxStaticTextBase keeps both
+    // WXGetVisibleLabel and its override in protected sections.
+    std::vector<WxHeaderMember> non_public;
 };
 
 // One enumerator the headers name. `declaring_class` is empty for a file-scope enum value;

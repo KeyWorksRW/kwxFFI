@@ -10,7 +10,21 @@ src/version.rc
 
 # created by kwxgeen to test creating language files
 %TEMP%/
-tests/
+# The generator drops scratch output under tests/, but the real test tree lives there too.
+# Ignore the directory wholesale, then re-include the content git must track (a directory
+# needs its own negation line before anything inside it can be re-included).
+tests/*
+!tests/CMakeLists.txt
+!tests/CMakePresets.json
+!tests/*.md
+!tests/*.py
+!tests/checks/
+!tests/expected/
+!tests/fixtures/
+!tests/issue_tests/
+!tests/sample_gate/
+!tests/surface/
+!tests/unit/
 samples/
 
 # cmake

@@ -1,0 +1,9 @@
+{
+  "language": "julia",
+  "toolchain": ["julia"],
+  "version_args": ["--version"],
+  "command": ["julia", "{entry}"],
+  "module_layout": "classes_gen.jl holds every C entry point as a typed Julia function (function wxFrame_SetTitle(pObject::Ptr{Cvoid}, text::Ptr{Cvoid})); one file per class (wx<class>_gen.jl) holds the wrapper functions; the consumer supplies the module prologue and the runtime helpers.",
+  "skip_return_code": 77,
+  "notes": "The reference defines libkwxFFI, includes classes_gen.jl and asserts `isdefined` plus the exact arity of every demanded export through `methods()`; a missing symbol fails at include time with the symbol name in the message."
+}

@@ -73,6 +73,26 @@ extern "C"
         self->SetBorderSize(width);
     }
 
+    // SetSashSize() is deprecated in wx 3.3 and defined as an inline no-op, so this wrapper
+    // exists only to keep GUI-builder output that calls it resolvable; the deprecation warning
+    // from the inline definition would otherwise be attributed to this file.
+#if defined(_MSC_VER)
+    #pragma warning(push)
+    #pragma warning(disable : 4996)
+#elif defined(__GNUC__)
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    EXPORT void wxSplitterWindow_SetSashSize(wxSplitterWindow* self, int width)
+    {
+        self->SetSashSize(width);
+    }
+#if defined(_MSC_VER)
+    #pragma warning(pop)
+#elif defined(__GNUC__)
+    #pragma GCC diagnostic pop
+#endif
+
     EXPORT int wxSplitterWindow_GetSashSize(wxSplitterWindow* self)
     {
         return self->GetSashSize();

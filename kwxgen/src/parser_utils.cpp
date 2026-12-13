@@ -148,6 +148,18 @@ Param ParseOneParam(const std::string& token)
                 param.macro_arg = token.substr(paren_open + 1, paren_close - paren_open - 1);
                 param.raw_type = prefix + "(" + param.macro_arg + ")";
 
+                // TClassOut(tp) is the caller-owned, callee-written spelling of TClass(tp), the
+                // object form of TStringOut.  Normalize it to TClass so every existing handle
+                // path keeps working, and record the direction in is_class_out; a backend must
+                // consult that flag instead of testing the macro spelling.  Normalizing here
+                // (rather than in each emitter) is what makes the seven backends agree.
+                if (param.macro_name == "TClassOut")
+                {
+                    param.is_class_out = true;
+                    param.macro_name = "TClass";
+                    param.raw_type = "TClass(" + param.macro_arg + ")";
+                }
+
                 // Check for param name after closing paren
                 std::string rest = Trim(token.substr(paren_close + 1));
                 if (!rest.empty())

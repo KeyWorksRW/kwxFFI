@@ -134,6 +134,19 @@ extern "C"
     {
         return wxRIBBON_BAR_SHOW_HELP_BUTTON;
     }
+    // wxRibbonDisplayMode -- the argument ShowPanels() takes.
+    WXFFI_EXPORT(int, expRIBBON_BAR_PINNED)()
+    {
+        return wxRIBBON_BAR_PINNED;
+    }
+    WXFFI_EXPORT(int, expRIBBON_BAR_MINIMIZED)()
+    {
+        return wxRIBBON_BAR_MINIMIZED;
+    }
+    WXFFI_EXPORT(int, expRIBBON_BAR_EXPANDED)()
+    {
+        return wxRIBBON_BAR_EXPANDED;
+    }
 
     // Events
     EXPORT int expEVT_RIBBONBAR_PAGE_CHANGED()
@@ -179,6 +192,19 @@ extern "C"
     EXPORT int expEVT_RIBBONBAR_HELP_CLICK()
     {
         return wxEVT_RIBBONBAR_HELP_CLICK;
+    }
+
+    // wxRibbonBarEvent -- constructible so a port can build and post the page-change
+    // notifications the bar raises.
+    EXPORT wxRibbonBarEvent* wxRibbonBarEvent_Create(int command_type, int win_id,
+                                                     wxRibbonPage* page)
+    {
+        return new wxRibbonBarEvent(static_cast<wxEventType>(command_type), win_id, page);
+    }
+
+    EXPORT void wxRibbonBarEvent_Delete(wxRibbonBarEvent* pObject)
+    {
+        delete pObject;
     }
 
     // wxRibbonBarEvent

@@ -13,7 +13,7 @@ Consumer repositories (siblings of this checkout; each uses this repository dire
 | `../kwxGO` | `go` | `wx/` |
 | `../kwxJulia` | `julia` | `wx/` |
 | `../kwxLuaJIT` | `lua` | `wx/` |
-| `../kwxRust-dev` | `rust` | `wx/` |
+| `../kwxRust` | `rust` | `wx/` |
 | `../kwxTypeScript` | `typescript` | `wx/` |
 
 Generated files in a consumer repository are build artifacts. Never edit them by hand; regenerate them in that repository.
@@ -43,6 +43,7 @@ Generated files in a consumer repository are build artifacts. Never edit them by
 | `src/wx_*.cpp` | One file per class or class group; implementations return raw wxWidgets objects |
 | `src/kwx_*.cpp` | Non-class helpers (`kwx_hooks`, combo, drag/drop, sockets, printout, ...) |
 | `src/kwx_defs.cpp` | Constant export definitions parsed by kwxgen |
+| `src/kwx_hook_signatures.tsv` | Generated hook-signature corpus (`SetOn*` hook → typedef, C result, C parameters, and whether the FFI implementation uses that result); a generator input, produced by `tools/gen_hook_signatures.py`, never edited by hand |
 | `src/kwx_constants_table_gen.cpp` | Generated integer-constant table (do not edit) |
 | `kwxgen/src/` | Parsers, model, profile, verify, file writer, emitters |
 | `kwxgen/src/lang/` | One emitter per language plus shared policy in `lang_common.h` and type maps |
@@ -103,18 +104,18 @@ ctest --test-dir build/standalone-tests -C Release -L cheap --output-on-failure
 Never configure the standalone tests into `build/tests`; the root build owns that directory and a second tree there corrupts its Ninja dyndep files.
 
 ## Verify the Generated Bindings
-After a Release build, verify output in the real consumer repositories. Do not create scratch projects under `.private` and do not delete anything afterwards. Run these from each repository root; `kwxgen.config.json` supplies headers, defs and language, so `--dir` is the only argument needed:
+After a Release build, verify output in the real consumer repositories. Do not create scratch projects under `.private` and do not delete anything afterwards. The single command is `.tts/regen-consumers.ps1` (it regenerates, then verifies, all six trees); to verify one repository by hand, run these from each repository root; `kwxgen.config.json` supplies headers, defs and language, so `--dir` is the only argument needed:
 
 ```sh
 cd ../kwxFortran    && kwxgen verify --dir wx/
 cd ../kwxGO         && kwxgen verify --dir wx/
 cd ../kwxJulia      && kwxgen verify --dir wx/
 cd ../kwxLuaJIT     && kwxgen verify --dir wx/
-cd ../kwxRust-dev   && kwxgen verify --dir wx/
+cd ../kwxRust       && kwxgen verify --dir wx/
 cd ../kwxTypeScript && kwxgen verify --dir wx/ --deno-check --deno-config deno.jsonc
 ```
 
-The six calls are independent; run them in parallel when the tooling allows it.
+The six calls are independent; the driver `.tts/regen-consumers.ps1` runs `generate --profile full` then `verify --dir <config out_path> --profile full` for each in sequence and stops at the first failure. Each repository's `kwxgen.config.json` is authoritative for `lang`, `out_path` and `lib_name` (only `kwxJulia` sets `lib_name: kwxJuliaFFI`), and `kwxLuaJIT` alone sets `exports: true`; the driver reads these back and refuses to run when a config's `lang` disagrees with its table.
 
 Inside any consumer repository:
 - `kwxgen` with no arguments regenerates into the configured `out_path`.
@@ -129,14 +130,14 @@ Inside any consumer repository:
 3. If the class only exists on one platform, add a `using` alias to `include/kwx_msw_aliases.h` or `include/kwx_platform_aliases.h` and keep the declaration unguarded.
 4. Build Debug, then run `python tests/run_checks.py`.
 5. If the exported symbol set changed on purpose, update the digest (see below).
-6. Build Release, regenerate and verify all six consumer repositories.
+6. Build Release, then run `.tts/regen-consumers.ps1` — it regenerates and verifies all six consumer repositories in one pass. The script walks `kwxFortran kwxGO kwxJulia kwxLuaJIT kwxRust kwxTypeScript`, runs `kwxgen generate --profile full` then `kwxgen verify --dir <that repo's config out_path> --profile full` from each root (TypeScript adds `--deno-check --deno-config deno.jsonc`), and stops at the first failure naming the repository, command and exit code. It uses the `C:\rwCode\bin\kwxgen.exe` that `build-release.ps1` installs, so run the Release build first.
 
 ### Changing kwxgen
 1. Read the emitter contract in `kwxgen/src/emitter.h` and the shared policy in `kwxgen/src/lang/lang_common.h`.
 2. Change the parser/model or the specific `kwxgen/src/lang/lang_*.cpp`; keep every backend deriving class selection from `ShouldWrapClass()` / `CollectWrappedClasses()`.
 3. Build the generator and run `python tests/run_checks.py`; `binding_coverage` compares every backend against the TypeScript reference.
 4. Run `kwxgen check` for TypeScript emitter changes.
-5. Regenerate the six consumer repositories and inspect the diff. A backend-only change should alter only that language's output.
+5. Regenerate the six consumer repositories with `.tts/regen-consumers.ps1` and inspect the diff. A backend-only change should alter only that language's output.
 6. Update `kwxgen/README.md` if a command, option, profile, or output contract changed.
 
 ### Updating the export digest
