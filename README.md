@@ -14,7 +14,7 @@ kwxFFI creates language bindings for [wxWidgets](https://www.wxwidgets.org/): a 
 
 `kwxgen` reads the kwxFFI headers and generates each consumer's binding. The C wrappers are maintained by hand (largely with AI coding agents); the per-language bindings are generated. Never patch generated output — fix the parser, the emitter or the header, then regenerate.
 
-**Requirements**: wxWidgets **3.3.2 or later**, built with UTF-8 Unicode support (`wxUSE_UNICODE_UTF8=1`). Both are enforced by `#error` in `include/kwx_wrapper.h`.
+**Requirements**: wxWidgets **3.4 or later**, built with UTF-8 Unicode support (`wxUSE_UNICODE_UTF8=1`). Both are enforced by `#error` in `include/kwx_wrapper.h`.
 
 ## Bindings
 
@@ -47,7 +47,7 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ```
 
-wxWidgets must be discoverable by CMake. The root build produces both kwxFFI and `kwxgen` (written to `bin/<config>/kwxgen`). Options, all `OFF` by default:
+The root build produces both kwxFFI and `kwxgen` (written to `bin/<config>/kwxgen`). Options, all `OFF` by default:
 
 | Option | Effect |
 |---|---|
@@ -70,4 +70,4 @@ ctest --test-dir build/standalone-tests -C Release --output-on-failure
 
 # Credits
 
-The original FFI code came from the wxHaskell (https://codeberg.org/wxHaskell/wxHaskell) team, which in turn was inspired by wxc project. A huge thanks go out to these teams for creating the original wxWidgets 3 interface!
+The original FFI code came from the wxHaskell (https://codeberg.org/wxHaskell/wxHaskell) team, which in turn was inspired by the **wxc** project. A huge thanks go out to these teams for creating the original wxWidgets FFI interface!

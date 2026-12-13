@@ -269,7 +269,7 @@ message(STATUS "Fetching wxWidgets")
 
 FetchContent_Declare(
     wxWidgets
-    URL https://github.com/KeyWorksRW/kwxFetch/releases/download/wx-dev-latest/kwxFetch-source.tar.xz
+    URL https://github.com/KeyWorksRW/kwxFetch/releases/download/wx-3.4-latest/kwxFetch-source.tar.xz
     DOWNLOAD_NO_PROGRESS TRUE
     UPDATE_DISCONNECTED FALSE  # Explicitly enable updates
 )
