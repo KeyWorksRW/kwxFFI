@@ -1,0 +1,33 @@
+name: Setup MSYS2 clang64 toolchain
+description: Install MSYS2 when absent, install the clang64 packages with pacman, and append the clang64 bin directory (plus any extra path) to PATH.
+inputs:
+  packages:
+    description: Space-separated MSYS2 packages passed to pacman --needed.
+    required: false
+    default: mingw-w64-clang-x86_64-toolchain
+  extra-path:
+    description: Additional PATH entries (one per line) appended after C:\msys64\clang64\bin.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Setup MSYS2 toolchain (clang64)
+      shell: pwsh
+      run: |
+        $msys_bash = 'C:\msys64\usr\bin\bash.exe'
+        if (-not (Test-Path $msys_bash)) {
+          choco install msys2 --params="/InstallDir:C:\msys64" -y --no-progress
+        }
+        if (-not (Test-Path $msys_bash)) {
+          throw "MSYS2 is not installed at C:\msys64."
+        }
+        & $msys_bash -lc "pacman -Sy --noconfirm --needed ${{ inputs.packages }}"
+        if ($LASTEXITCODE -ne 0) { throw "pacman failed (exit $LASTEXITCODE)." }
+        "C:\msys64\clang64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        $extras = "${{ inputs.extra-path }}"
+        if ($extras) {
+          foreach ($extra in ($extras -split '[\r\n]+')) {
+            if ($extra.Trim()) { $extra.Trim() | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          }
+        }

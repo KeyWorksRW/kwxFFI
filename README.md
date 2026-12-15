@@ -55,6 +55,7 @@ The root build produces both kwxFFI and `kwxgen` (written to `bin/<config>/kwxge
 | `KWXFFI_BUILD_BOTH` | Build static and shared from one wxWidgets build |
 | `KWXFFI_BUILD_TESTS` | Register the kwxFFI tests |
 | `KWXFFI_BUILD_TOOLS` | Build the developer tools |
+| `KWXFFI_USE_PREBUILT` | Path to an extracted prebuilt bundle (see [docs/prebuilt.md](docs/prebuilt.md)); skips the wxWidgets fetch and wrapper compilation |
 
 `kwxgen` is a standalone C++23 program with no wxWidgets dependency and can be built on its own with `cmake -S kwxgen -B build/kwxgen -G Ninja`.
 
