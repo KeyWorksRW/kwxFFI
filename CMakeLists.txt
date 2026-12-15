@@ -7,6 +7,8 @@ option(KWXFFI_BUILD_BOTH "Build both static and shared kwxFFI from one wxWidgets
 option(KWXFFI_BUILD_TESTS "Build and register kwxFFI tests" OFF)
 option(KWXFFI_BUILD_TOOLS "Build kwxFFI developer tools" OFF)
 
+set(KWXFFI_USE_PREBUILT "" CACHE PATH "Extracted prebuilt kwxFFI + wxWidgets tree; skips the wxWidgets fetch and wrapper compilation")
+
 string(TIMESTAMP YEAR "%y") # e.g., "25"
 string(TIMESTAMP DOY "%j") # e.g., "192"
 string(TIMESTAMP PROJECT_YEAR "%Y")
@@ -195,6 +197,7 @@ else()
     set(wxWidgets_REQUIRED_COMPONENTS base core lunasvg aui html ribbon richtext propgrid stc xml xrc gl media net qa)
 endif()
 
+if(NOT KWXFFI_USE_PREBUILT)
 include(FetchContent)
 
 # Suppress verbose FetchContent git output
@@ -319,6 +322,9 @@ elseif(APPLE)
 elseif(UNIX)
     set(WX_LIB_DIR ${wxWidgets_BUILD_DIR}/lib)
 endif()
+else()
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/kwx-prebuilt.cmake)
+endif()
 
 # ###################### Libraries and Executables #######################
 
@@ -421,6 +427,7 @@ function(kwxfi_configure_target target library_type)
     endif()
 endfunction()
 
+if(NOT KWXFFI_USE_PREBUILT)
 foreach(component ${wxWidgets_REQUIRED_COMPONENTS})
     list(APPEND wxWidgets_LIBRARIES wx${component})
 endforeach()
@@ -458,9 +465,10 @@ foreach(library_type IN LISTS kwxfi_library_types)
 
     kwxfi_configure_target(${target_name} ${library_type})
 endforeach()
+endif()
 
 # ###################### Developer tools #######################
-if(KWXFFI_BUILD_TOOLS AND TARGET kwxFFI)
+if(KWXFFI_BUILD_TOOLS AND TARGET kwxFFI AND NOT KWXFFI_USE_PREBUILT)
     add_executable(kwx_constants_dump tools/kwx_constants_dump.cpp)
     target_link_libraries(kwx_constants_dump PRIVATE kwxFFI)
     set_target_properties(kwx_constants_dump PROPERTIES
@@ -469,10 +477,19 @@ if(KWXFFI_BUILD_TOOLS AND TARGET kwxFFI)
 endif()
 
 # ###################### kwxgen code generator subdirectory #######################
-add_subdirectory(kwxgen)
+# In prebuilt mode kwxgen is the imported executable from the bundle.
+if(NOT KWXFFI_USE_PREBUILT)
+    add_subdirectory(kwxgen)
+endif()
+
+# ###################### Prebuilt manifest #######################
+if(NOT KWXFFI_USE_PREBUILT)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/kwx-prebuilt-manifest.cmake)
+    add_custom_target(kwx_prebuilt_manifest)
+endif()
 
 # ###################### Tests #######################
-if(KWXFFI_BUILD_TESTS)
+if(KWXFFI_BUILD_TESTS AND NOT KWXFFI_USE_PREBUILT)
     enable_testing()
     add_subdirectory(tests)
 endif()
