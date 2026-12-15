@@ -41,22 +41,27 @@ kwx-prebuilt-version.cmake       kwxFFI version and compiler identity
 
 ## Release tags and assets
 
-Each lane publishes the same asset name to two releases:
+Each lane publishes one rolling prerelease carrying the asset, plus one plain git tag marking
+the version. Only the rolling prerelease is a GitHub release; every release this repository
+publishes is a prerelease, so none of them is shown as an official "Latest" download (the same
+policy as `../kwxFetch`):
 
-| Release tag | Kind | Asset |
+| Tag | Kind | Asset |
 |---|---|---|
 | `kwxffi-win-clang-latest` | rolling prerelease, replaced on every push to `main` | `kwxffi-win-clang-Release.tar.xz` |
 | `kwxffi-win-msvc-latest` | rolling prerelease, replaced on every push to `main` | `kwxffi-win-msvc-Release.tar.xz` |
-| `kwxffi-win-clang-<version>` | immutable, created once | `kwxffi-win-clang-Release.tar.xz` |
-| `kwxffi-win-msvc-<version>` | immutable, created once | `kwxffi-win-msvc-Release.tar.xz` |
+| `kwxffi-win-clang-<version>` | plain git tag, created once, no release | none |
+| `kwxffi-win-msvc-<version>` | plain git tag, created once, no release | none |
 
 - `<version>` is `PROJECT_VERSION` from `src/version.h`, formatted `0.2.0.<BUILD_NUM>`.
   `BUILD_NUM` is derived from the configure date (`YY * 1000 + day-of-year`).
-- The rolling release is updated with `gh release edit` and `gh release upload --clobber`; if
-  it does not exist it is created with `gh release create --prerelease`. An existing immutable
-  release is left untouched. Both tags point at the same verified archive.
+- The rolling prerelease is updated with `gh release edit` and `gh release upload --clobber`;
+  if it does not exist it is created with `gh release create --prerelease`.
+- The immutable `kwxffi-<suffix>-<version>` marker is a plain `git tag` pushed with
+  `git push origin refs/tags/<tag>` and carries no release and no asset; an existing tag is left
+  untouched. It pins the commit a `-latest` archive was built from, not a downloadable asset.
 - The asset URL is
-  `https://github.com/KeyWorksRW/kwxFFI/releases/download/<tag>/kwxffi-<suffix>-Release.tar.xz`.
+  `https://github.com/KeyWorksRW/kwxFFI/releases/download/kwxffi-<suffix>-latest/kwxffi-<suffix>-Release.tar.xz`.
 - The publisher runs on `windows-2025-vs2026` on pushes to `main` touching `CMakeLists.txt`,
   `include/**`, `src/**`, `kwxgen/**`, `cmake/**` or the workflow itself, and on
   `workflow_dispatch`. It packages with `tar.exe -a -c -f` (falling back to `7z a -txz` when
@@ -64,7 +69,7 @@ Each lane publishes the same asset name to two releases:
 
 ## Release-body fields
 
-Both releases carry these lines in their body; a consumer pinning a bundle can assert them:
+The rolling release carries these lines in its body; a consumer pinning a bundle can assert them:
 
 | Field | Value |
 |---|---|
@@ -88,9 +93,10 @@ Both releases carry these lines in their body; a consumer pinning a bundle can a
   libraries is not supported. kwxFFI is compiled as C++23 (`CMAKE_CXX_STANDARD 23`), and
   `include/kwx_wrapper.h` requires wxWidgets 3.3.2 or later built with `wxUSE_UNICODE_UTF8=1`
   (both enforced by `#error`).
-- Pin `kwxffi-<suffix>-<version>` for reproducible builds and verify the archive's `sha256`;
-  use `kwxffi-<suffix>-latest` only for a fast path, since a new push changes its ABI. Check
-  the `compiler` (and, on the clang lane, `clang`) field against the consumer toolchain.
+- Pin `kwxffi-<suffix>-latest` at a known commit (the `commit` and `sha256` fields in its body)
+  and verify the archive's `sha256`; the `kwxffi-<suffix>-<version>` git tag records the commit
+  that version was built from. Check the `compiler` (and, on the clang lane, `clang`) field
+  against the consumer toolchain.
 - Every bundle path is validated at configure time: a missing `kwx-prebuilt-targets.cmake`,
   a manifest without `KWX_PREBUILT_wxbase`, or any listed artifact path that does not exist
   is a `FATAL_ERROR`, not a warning.

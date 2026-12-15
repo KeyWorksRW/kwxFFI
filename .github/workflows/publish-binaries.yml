@@ -178,7 +178,7 @@ jobs:
         $lines | Set-Content -Path release-notes.txt -Encoding utf8
         $lines | ForEach-Object { Write-Host $_ }
 
-    - name: Publish rolling and immutable releases
+    - name: Publish rolling prerelease and immutable tag
       shell: pwsh
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -202,6 +202,8 @@ jobs:
           }
         }
 
+        # Rolling prerelease (matches kwxFetch: every published release is a
+        # prerelease, so nothing appears as an official "Latest" download).
         $rollingTitle = "kwxFFI prebuilt $suffix $version (latest)"
         if (Test-ReleaseExists $rolling) {
           gh release edit $rolling --title $rollingTitle --notes-file release-notes.txt --prerelease
@@ -213,10 +215,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $rolling" }
         }
 
-        $immutableTitle = "kwxFFI prebuilt $suffix $version"
-        if (Test-ReleaseExists $immutable) {
-          Write-Host "::notice::Immutable release $immutable already exists; leaving it untouched."
+        # Immutable marker is a plain git tag, not a release: no asset, no
+        # download entry. Skip if the tag already exists on the remote.
+        $existingTag = git ls-remote --tags origin "refs/tags/$immutable"
+        if ($LASTEXITCODE -ne 0) { throw "git ls-remote failed while checking $immutable" }
+        if ($existingTag) {
+          Write-Host "::notice::Tag $immutable already exists; leaving it untouched."
         } else {
-          gh release create $immutable --title $immutableTitle --notes-file release-notes.txt $archive
-          if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $immutable" }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag $immutable ${{ github.sha }}
+          if ($LASTEXITCODE -ne 0) { throw "git tag failed for $immutable" }
+          git push origin "refs/tags/$immutable"
+          if ($LASTEXITCODE -ne 0) { throw "git push failed for $immutable" }
         }
