@@ -14,8 +14,6 @@ with its own output directory; folding it onto `lua` would overwrite the LuaJIT 
 ```
 <out>/
   kwx_stubs.tsv                     signature manifest, one row per exported C symbol
-  kwx-stubs/Cargo.toml              crate the host links
-  kwx-stubs/src/lib.rs              one kwx_stub_<export> forwarder per export
   kwxffi_gen.lua                    entry point; returns the typed-stub table
   kwxffi_classes_gen.lua            class-method prototype index (symbol -> C prototype)
   kwxffi_freefuncs_gen.lua          free-function prototype index
@@ -42,18 +40,8 @@ function implementing one kwxFFI export. `kwxffi_gen.lua` returns that same tabl
 is complete: it walks `__symbol_count()` / `__symbol_name(i)` and raises, naming the first missing
 symbol, if the host table disagrees with `kwx_stubs.tsv`.
 
-The crate `kwx-stubs/src/lib.rs` is generated from the same rows. Each stub is
-
-```rust
-#[link_name = "<export>"]
-pub fn real_<export>(...) -> ...;          // the real kwxFFI symbol
-
-#[no_mangle]
-pub extern "C" fn kwx_stub_<export>(...) -> ... { unsafe { real_<export>(...) } }
-```
-
-The `kwx_stub_` prefix keeps the stubs from colliding with kwxFFI when both are linked into one
-binary; the host publishes them under their unprefixed names.
+kwxgen does not emit the host side of that table — only the manifest (`kwx_stubs.tsv`) that
+describes it. The host implements one Lua-callable entry per exported name.
 
 ## The call convention (D3.3)
 
@@ -73,7 +61,7 @@ Therefore:
   through unchanged.
 
 `kwx_stubs.tsv` records both spellings per symbol: the stub types a Lua module sees, and the real
-C types the forwarding declaration spells. They differ only for a handle.
+C types the host's forwarding declaration spells. They differ only for a handle.
 
 ## Host primitives the runtime modules use
 
