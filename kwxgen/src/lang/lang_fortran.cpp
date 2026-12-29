@@ -2068,7 +2068,9 @@ void FortranEmitter::GenerateEventsModule(const ParsedFFI& ffi_data, const Fortr
     const std::map<std::string, std::string> type_names = BuildFortranTypeIdentifiers(class_names);
     const std::set<std::string> event_interfaces = {
         "wxEvtHandler_Bind",
+        "wxEvtHandler_BindOwned",
         "wxEvtHandler_Connect",
+        "wxEvtHandler_ConnectOwned",
         "wxEvtHandler_Disconnect",
         "wxEvtHandler_Unbind",
         "wxEvent_GetEventObject",
@@ -2153,7 +2155,9 @@ contains
         c_type = int(event_type, c_int)
 
         ! TClosureFun is void* in C, so the function pointer crosses as a c_ptr.
-        dummy = wxEvtHandler_Connect(handler%ptr, c_first, c_last, c_type, &
+        ! The owned path frees the closure when its last binding is dropped, so a
+        ! per-connection closure no longer outlives the connection.
+        dummy = wxEvtHandler_ConnectOwned(handler%ptr, c_first, c_last, c_type, &
             wxClosure_Create(transfer(fptr, c_null_ptr), data_ptr))
     end subroutine
 
@@ -2178,7 +2182,8 @@ contains
         if (present(last_id)) c_last = int(last_id, c_int)
         c_type = int(event_type, c_int)
 
-        dummy = wxEvtHandler_Bind(handler%ptr, c_first, c_last, c_type, &
+        ! Owned path: the closure is freed on its last unbind (see wx_connect above).
+        dummy = wxEvtHandler_BindOwned(handler%ptr, c_first, c_last, c_type, &
             wxClosure_Create(transfer(fptr, c_null_ptr), data_ptr))
     end subroutine
 
@@ -5951,8 +5956,8 @@ UiDescriptor FortranEmitter::BuildUiDescriptor(const ParsedFFI& parsed_ffi) cons
     MarkFortranUiUnavailable(descriptor.sizers.flags.align_v, "no_method");
 
     // ---- events ----
-    // wx_evt_handler_bind is the emitted module procedure that wraps wxEvtHandler_Bind; its
-    // first/last argument pair carries the id form, so both roles name it.
+    // wx_evt_handler_bind is the emitted module procedure that wraps wxEvtHandler_BindOwned;
+    // its first/last argument pair carries the id form, so both roles name it.
     descriptor.events.bind = FortranUiRoleCallable(parsed_ffi, index, "wxEvtHandler", "bind");
     descriptor.events.bind_id = FortranUiRoleCallable(parsed_ffi, index, "wxEvtHandler", "bind_id");
     MarkFortranUiUnavailable(descriptor.events.bind, "no_method");

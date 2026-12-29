@@ -41,12 +41,10 @@ namespace fs = std::filesystem;
 // the aggregate modules, and an app/runtime pair -- against typed stubs:
 //
 //   * `require("kwx_stubs")` is the host's typed-stub table: one Lua-callable entry per C
-//     export.  The crate this backend writes (kwx-stubs/src/lib.rs) implements them by
-//     forwarding to the real kwxFFI exports through `#[link_name]` declarations, so the Lua
-//     side never spells a C signature and never builds a call site at run time.
+//     export.  The host supplies it, so the Lua side never spells a C signature and never
+//     builds a call site at run time.
 //   * `kwx_stubs.tsv` is the signature manifest: one row per export, in
-//     `CollectExportSymbols()` order, so the crate and any future consumer are generated from
-//     one description.
+//     `CollectExportSymbols()` order, describing the stub surface the host publishes.
 //   * the raw modules (kwxffi_events_gen.lua, kwxffi_keys_gen.lua, ...) become signature
 //     indexes and lazy accessor tables instead of `ffi.cdef` blocks.  They carry the same
 //     information in a form a plain Lua parser can hold.
@@ -834,85 +832,6 @@ struct CapiBridgeSignature
     return rows;
 }
 
-// The Rust type for a C spelling produced by the LuaJIT type map.  Anything outside the closed
-// set the map produces is reported: a guessed type would be an ABI defect the compiler cannot
-// see.
-[[nodiscard]] static std::string RustTypeFor(const std::string& c_type, const std::string& symbol)
-{
-    static const std::unordered_map<std::string, std::string> RUST_TYPES = {
-        { "void", "()" },
-        { "void*", "*mut c_void" },
-        { "const char*", "*const c_char" },
-        { "char*", "*mut c_char" },
-        { "const char* const*", "*const *const c_char" },
-        { "char**", "*mut *mut c_char" },
-        { "int", "c_int" },
-        { "unsigned int", "c_uint" },
-        { "long", "c_long" },
-        { "unsigned long", "c_ulong" },
-        { "double", "c_double" },
-        { "float", "c_float" },
-        { "size_t", "usize" },
-        { "intptr_t", "isize" },
-        { "uintptr_t", "usize" },
-        { "ptrdiff_t", "isize" },
-        { "int64_t", "i64" },
-        { "uint64_t", "u64" },
-        { "int32_t", "i32" },
-        { "uint32_t", "u32" },
-        { "int16_t", "i16" },
-        { "uint16_t", "u16" },
-        { "int8_t", "i8" },
-        { "unsigned char", "u8" },
-        { "char", "c_char" },
-        { "signed char", "i8" },
-        { "int*", "*mut c_int" },
-        { "long*", "*mut c_long" },
-        { "unsigned long*", "*mut c_ulong" },
-        { "unsigned int*", "*mut c_uint" },
-        { "double*", "*mut c_double" },
-        { "size_t*", "*mut usize" },
-        { "int64_t*", "*mut i64" },
-        { "unsigned char*", "*mut u8" },
-        { "const int*", "*const c_int" },
-    };
-
-    const std::unordered_map<std::string, std::string>::const_iterator found =
-        RUST_TYPES.find(c_type);
-    if (found != RUST_TYPES.end())
-    {
-        return found->second;
-    }
-    ReportDiagnostic(DiagnosticSeverity::error, "lua_capi backend: no Rust type for C type '" +
-                                                    c_type + "' (in " + symbol +
-                                                    "); emitted as *mut c_void");
-    return "*mut c_void";
-}
-
-// The conversion an argument needs to cross from the stub type to the real type.  Only a
-// handle differs, and a handle is a pointer-sized integer in the stub.
-[[nodiscard]] static std::string RustArgConversion(const CapiParamPair& param,
-                                                   const std::string& argument,
-                                                   const std::string& symbol)
-{
-    if (param.stub_type == param.real_type)
-    {
-        return argument;
-    }
-    return argument + " as " + RustTypeFor(param.real_type, symbol);
-}
-
-[[nodiscard]] static std::string RustReturnConversion(const CapiSignature& signature,
-                                                      const std::string& expression,
-                                                      const std::string& symbol)
-{
-    if (signature.stub_return == signature.real_return || signature.real_return.empty())
-    {
-        return expression;
-    }
-    return expression + " as " + RustTypeFor(signature.stub_return, symbol);
-}
-
 static void EmitStubManifest(const fs::path& out_dir, const std::vector<CapiStubRow>& rows)
 {
     const fs::path path = out_dir / "kwx_stubs.tsv";
@@ -933,8 +852,8 @@ static void EmitStubManifest(const fs::path& out_dir, const std::vector<CapiStub
         << "# The stub types are what a Lua module sees.  A handle -- TClass/TSelf/TClassRef --\n";
     writer
         << "# crosses as intptr_t so a handle is a Lua number and `tonumber(v) == 0` keeps its\n";
-    writer << "# meaning (D3.3).  The real C types are what the forwarding declaration in\n";
-    writer << "# kwx-stubs/src/lib.rs spells.  They differ only for a handle.\n";
+    writer << "# meaning (D3.3).  The real C types are what the host's forwarding declaration\n";
+    writer << "# spells.  They differ only for a handle.\n";
 
     for (const CapiStubRow& row: rows)
     {
@@ -947,181 +866,12 @@ static void EmitStubManifest(const fs::path& out_dir, const std::vector<CapiStub
     std::print(stderr, "  kwx_stubs.tsv:               {:L} exported signatures\n", rows.size());
 }
 
-static void EmitStubCrate(const fs::path& out_dir, const std::vector<CapiStubRow>& rows)
-{
-    const fs::path crate_dir = out_dir / "kwx-stubs";
-    const fs::path src_dir = crate_dir / "src";
-    if (!EnsureDirectory(src_dir))
-    {
-        return;
-    }
-
-    {
-        const fs::path path = crate_dir / "Cargo.toml";
-        ConditionalFileWriter writer(path);
-        if (!writer.is_open())
-        {
-            ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
-            return;
-        }
-        writer << "# Code generated by kwxgen. DO NOT EDIT.\n\n";
-        writer << "[package]\n";
-        writer << "name = \"kwx-stubs\"\n";
-        writer << "version = \"0.1.0\"\n";
-        writer << "edition = \"2021\"\n";
-        writer << "description = \"Typed stubs the portable Lua bindings call\"\n";
-        writer << "publish = false\n\n";
-        writer << "[lib]\n";
-        writer << "name = \"kwx_stubs\"\n";
-        writer << "crate-type = [\"cdylib\", \"staticlib\"]\n";
-        writer << "path = \"src/lib.rs\"\n";
-    }
-
-    const fs::path path = src_dir / "lib.rs";
-    ConditionalFileWriter writer(path);
-    if (!writer.is_open())
-    {
-        ReportDiagnostic(DiagnosticSeverity::error, "cannot create " + path.string());
-        return;
-    }
-
-    writer << "// Code generated by kwxgen. DO NOT EDIT.\n";
-    writer << "//\n";
-    writer
-        << "// Typed stubs for the portable Lua bindings: one `kwx_stub_<export>` function per\n";
-    writer << "// kwxFFI export, forwarding to the real symbol through a `#[link_name]` "
-              "declaration.\n";
-    writer << "//\n";
-    writer << "// Why the `kwx_stub_` prefix: a stub that defined the export's own name would "
-              "collide\n";
-    writer << "// with kwxFFI when both are linked into one binary, and the whole point of this "
-              "crate\n";
-    writer
-        << "// is to sit in front of kwxFFI.  The host publishes these entries in its Lua table\n";
-    writer << "// under their unprefixed names, which is what the emitted tree calls.\n";
-    writer << "//\n";
-    writer << "// Why `intptr_t`/`isize` for a handle: see kwxgen/docs/lua_capi.md and D3.3 in\n";
-    writer << "// .private/luaport/feasibility.md.  A handle must reach Lua as a plain number.\n";
-    writer << "//\n";
-    writer << "// `kwx_stub_symbol_count` / `kwx_stub_symbol_name` let the entry-point module "
-              "prove at\n";
-    writer << "// `require` time that the host table carries the whole exported surface.\n\n";
-    writer << "#![allow(non_snake_case)]\n";
-    writer << "#![allow(clippy::missing_safety_doc)]\n\n";
-    writer << "use std::os::raw::{c_char, c_double, c_float, c_int, c_long, c_uint, c_ulong,\n";
-    writer << "                     c_void};\n\n";
-
-    writer << "/// Declarations of the real kwxFFI exports this crate forwards to.\n";
-    writer << "mod raw {\n";
-    writer << "    use std::os::raw::*;\n\n";
-    writer << "    extern \"C\" {\n";
-    for (const CapiStubRow& row: rows)
-    {
-        writer << "        #[link_name = \"" << row.symbol << "\"]\n";
-        writer << "        pub fn real_" << row.symbol << '(';
-        for (std::size_t index = 0; index < row.signature.params.size(); ++index)
-        {
-            if (index != 0)
-            {
-                writer << ", ";
-            }
-            writer << "arg" << index << ": "
-                   << RustTypeFor(row.signature.params[index].real_type, row.symbol);
-        }
-        writer << ')';
-        if (!row.signature.real_return.empty() && row.signature.real_return != "void")
-        {
-            writer << " -> " << RustTypeFor(row.signature.real_return, row.symbol);
-        }
-        writer << ";\n";
-    }
-    writer << "    }\n";
-    writer << "}\n\n";
-
-    writer << "/// The number of exported symbols this crate stubs.\n";
-    writer << "#[no_mangle]\n";
-    writer << "pub extern \"C\" fn kwx_stub_symbol_count() -> usize {\n";
-    writer << "    " << std::to_string(rows.size()) << "\n";
-    writer << "}\n\n";
-
-    writer << "/// The NUL-terminated exported name at `index` (0-based), or null out of range.\n";
-    writer << "///\n";
-    writer << "/// The pointer views a static byte string and must not be freed.\n";
-    writer << "#[no_mangle]\n";
-    writer << "pub extern \"C\" fn kwx_stub_symbol_name(index: usize) -> *const c_char {\n";
-    writer << "    KWX_STUB_SYMBOLS\n";
-    writer << "        .get(index)\n";
-    writer << "        .map_or(std::ptr::null(), |name| name.as_ptr().cast::<c_char>())\n";
-    writer << "}\n\n";
-
-    for (const CapiStubRow& row: rows)
-    {
-        writer << "/// Stub for `" << row.symbol << "` (" << row.kind << ").\n";
-        writer << "#[no_mangle]\n";
-        writer << "pub extern \"C\" fn kwx_stub_" << row.symbol << '(';
-        for (std::size_t index = 0; index < row.signature.params.size(); ++index)
-        {
-            if (index != 0)
-            {
-                writer << ", ";
-            }
-            writer << "arg" << index << ": "
-                   << RustTypeFor(row.signature.params[index].stub_type, row.symbol);
-        }
-        writer << ')';
-        const bool returns_value =
-            !row.signature.stub_return.empty() && row.signature.stub_return != "void";
-        if (returns_value)
-        {
-            writer << " -> " << RustTypeFor(row.signature.stub_return, row.symbol);
-        }
-        writer << " {\n";
-
-        std::string call = "raw::real_" + row.symbol + '(';
-        for (std::size_t index = 0; index < row.signature.params.size(); ++index)
-        {
-            if (index != 0)
-            {
-                call += ", ";
-            }
-            call += RustArgConversion(row.signature.params[index], "arg" + std::to_string(index),
-                                      row.symbol);
-        }
-        call += ')';
-
-        if (returns_value)
-        {
-            writer << "    unsafe { " << RustReturnConversion(row.signature, call, row.symbol)
-                   << " }\n";
-        }
-        else
-        {
-            writer << "    unsafe { " << call << " };\n";
-        }
-        writer << "}\n\n";
-    }
-
-    // The name table the entry-point module enumerates.  Emitted last so the code above reads
-    // first; every name is a NUL-terminated byte string of its own length, so the array type is
-    // a slice.
-    writer << "/// Every exported name, in kwx_stubs.tsv order, NUL-terminated.\n";
-    writer << "static KWX_STUB_SYMBOLS: [&[u8]; " << std::to_string(rows.size()) << "] = [\n";
-    for (const CapiStubRow& row: rows)
-    {
-        writer << "    b\"" << row.symbol << "\\0\",\n";
-    }
-    writer << "];\n";
-
-    std::print(stderr, "  kwx-stubs/src/lib.rs:        {:L} stubs\n", rows.size());
-}
-
-// One combined pass over the stub surface, so the manifest, the crate and the signature indexes
-// are all built from exactly the same rows and a missing signature is reported once.
+// One combined pass over the stub surface, so the manifest and the signature indexes are both
+// built from exactly the same rows and a missing signature is reported once.
 void LuaCapiEmitter::GenerateStubSurface(const ParsedFFI& ffi_data, const fs::path& out_dir)
 {
     const std::vector<CapiStubRow> rows = BuildStubSurface(ffi_data);
     EmitStubManifest(out_dir, rows);
-    EmitStubCrate(out_dir, rows);
 }
 
 // -------------------------------------------------------------------------
@@ -1637,8 +1387,8 @@ void LuaCapiEmitter::GenerateInto(const ParsedFFI& ffi_data, const fs::path& out
         return;
     }
 
-    // The typed-stub surface is built once: the manifest, the crate and the signature indexes
-    // all describe the same rows, and a missing signature is reported exactly once.
+    // The typed-stub surface is built once: the manifest and the signature indexes all
+    // describe the same rows, and a missing signature is reported exactly once.
     GenerateStubSurface(ffi_data, out_dir);
 
     GenerateStubLayer(ffi_data, out_dir);
@@ -2376,8 +2126,12 @@ void LuaCapiEmitter::GenerateEventsFile(const fs::path& app_dir)
     mechanism, over typed stubs instead of ffi.cdef.
 
     Architecture:
-        Lua handler → trampoline → wxClosure → wxCallback → wxEvtHandler_Connect
+        Lua handler → trampoline → wxClosure → wxCallback → wxEvtHandler_ConnectOwned
         wxWidgets event → wxCallback::Invoke → wxClosure::Invoke → trampoline → pcall(handler)
+
+    Each connection owns its wxClosure (wxClosure_CreateOwned).  Dropping the last
+    binding delivers the null-event notification and then frees the closure, so a
+    destroyed window leaves no parked handle behind.
 
     Host primitives this module requires from require("kwx_stubs"):
         __callback(fn, arity) -> integer   address of an arity-matched trampoline, anchored
@@ -2563,7 +2317,8 @@ function _M.connect(obj_ptr, event_type, handler, id)
         dispatch(entry, evt)
     end, CLOSURE_ARITY)
 
-    local closure = C.wxClosure_Create(address, nil)
+    -- Owned closure: freed after the null-event notification at its last binding.
+    local closure = C.wxClosure_CreateOwned(address, nil)
 
     track({
         cb_id = cb_id,
@@ -2576,7 +2331,7 @@ function _M.connect(obj_ptr, event_type, handler, id)
         map_key = connection_key(obj_ptr, event_type, id),
     })
 
-    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+    C.wxEvtHandler_ConnectOwned(obj_ptr, id, id, event_type, closure)
 
     return cb_id
 end
@@ -2631,7 +2386,9 @@ function _M.connect_shared(obj_ptr, event_type, handler, id)
     -- The data word outlives the call: the closure stores its address, and the record anchors
     -- the cell so it is not released while C still reads it.
     local box = C.__box_int(cb_id)
-    local closure = C.wxClosure_Create(shared.address, box)
+    -- Owned closure: each connection frees its own closure at zero; the shared
+    -- trampoline is reclaimed by reclaim() once the last connection releases it.
+    local closure = C.wxClosure_CreateOwned(shared.address, box)
 
     track({
         cb_id = cb_id,
@@ -2646,7 +2403,7 @@ function _M.connect_shared(obj_ptr, event_type, handler, id)
         box = box,
     })
 
-    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+    C.wxEvtHandler_ConnectOwned(obj_ptr, id, id, event_type, closure)
 
     return cb_id
 end
@@ -2674,9 +2431,9 @@ function _M.disconnect(cb_id)
         return false
     end
 
-    -- Disconnect destroys the wxCallback, whose ~wxClosure emits the null-event destruction
-    -- signal: the entry may already be released when this call returns.  unlink() and
-    -- reclaim() are idempotent, so both orders are safe.
+    -- Disconnect destroys the wxCallback, whose DecRef emits the null-event destruction
+    -- signal (and frees the owned wxClosure): the entry may already be released when this
+    -- call returns.  unlink() and reclaim() are idempotent, so both orders are safe.
     C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type, 0)
 
     unlink(entry)

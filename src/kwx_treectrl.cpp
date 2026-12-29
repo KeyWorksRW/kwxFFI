@@ -16,21 +16,40 @@ private:
     wxClosure* m_closure;
 
 public:
-    kwxTreeItemData(wxClosure* closure) { m_closure = closure; }
+    kwxTreeItemData(wxClosure* closure)
+    {
+        m_closure = closure;
+        if (m_closure)
+        {
+            // Per-connection helper: the item data owns one reference and the
+            // closure is owned, so destroying the tree item frees it instead of
+            // parking it.  ~kwxTreeItemData must use DecRef, never a raw delete,
+            // or a still-bound closure would be a use-after-free.
+            m_closure->SetOwned();
+            m_closure->IncRef();
+        }
+    }
 
     ~kwxTreeItemData()
     {
         if (m_closure)
-            delete m_closure;
+            m_closure->DecRef();
     }
 
     wxClosure* GetClientClosure() { return m_closure; }
 
     void SetClientClosure(wxClosure* closure)
     {
+        if (m_closure == closure)
+            return;
         if (m_closure)
-            delete m_closure;
+            m_closure->DecRef();
         m_closure = closure;
+        if (m_closure)
+        {
+            m_closure->SetOwned();
+            m_closure->IncRef();
+        }
     }
 };
 
@@ -225,11 +244,14 @@ extern "C"
     EXPORT void wxTreeCtrl_SetItemClientClosure(wxTreeCtrl* self, wxTreeItemId* item,
                                                 wxClosure* closure)
     {
+        // Build the replacement before deleting the old item data: when the same
+        // closure is passed twice, the new IncRef must precede the old DecRef.
+        kwxTreeItemData* newData = new kwxTreeItemData(closure);
         wxTreeItemData* oldData = self->GetItemData(*item);
         // bit unsafe: might delete twice but it is definitely ok on MSW 2.4.1
         if (oldData)
             delete oldData;
-        self->SetItemData(*item, new kwxTreeItemData(closure));
+        self->SetItemData(*item, newData);
     }
 
     EXPORT void wxTreeCtrl_SetItemHasChildren(wxTreeCtrl* self, wxTreeItemId* item, bool has)

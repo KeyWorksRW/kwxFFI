@@ -1899,6 +1899,9 @@ void wxCloseEvent_Veto(TSelf(wxCloseEvent) pObject, TBool veto);
 
 TClassDefExtend(wxClosure, wxObject) TClass(wxClosure)
     wxClosure_Create(TClosureFun fun, void* data);
+// Creates a closure that frees itself when its last binding goes away: the
+// null-event notification is delivered first, then the handle is deleted.
+TClass(wxClosure) wxClosure_CreateOwned(TClosureFun fun, void* data);
 void* wxClosure_GetData(TSelf(wxClosure) pObject);
 
 // wxColourDatabase has no parent class and no factory: the only instance is the global
@@ -2811,6 +2814,13 @@ void wxEvtHandler_CallAfter(TSelf(wxEvtHandler) pObject, TClass(wxClosure) closu
 TClass(wxClientData) wxEvtHandler_GetClientData(TSelf(wxEvtHandler) pObject);
 int wxEvtHandler_Bind(TSelf(wxEvtHandler) pObject, int first, int last, int type,
                       TClass(wxClosure) closure);
+// Same as wxEvtHandler_Bind()/wxEvtHandler_Connect(), but the closure takes the
+// owned path: it delivers the null-event notification and then frees itself when
+// its last binding is dropped, so a per-connection closure no longer leaks.
+int wxEvtHandler_BindOwned(TSelf(wxEvtHandler) pObject, int first, int last, int type,
+                           TClass(wxClosure) closure);
+int wxEvtHandler_ConnectOwned(TSelf(wxEvtHandler) pObject, int first, int last, int type,
+                              TClass(wxClosure) closure);
 int wxEvtHandler_Connect(TSelf(wxEvtHandler) pObject, int first, int last, int type, void* data);
 TClass(wxEvtHandler) wxEvtHandler_Create();
 void wxEvtHandler_Delete(TSelf(wxEvtHandler) pObject);

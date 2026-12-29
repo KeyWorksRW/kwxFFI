@@ -18,6 +18,12 @@ TClass(wxPalette) Null_Palette();
 TClass(wxPen) Null_Pen();
 
 int kwxSysErrorCode();
+// Diagnostics for the closure bookkeeping: the number of idle closures parked
+// in KwxClosureRegistry and the number of live kwxBoundRecord entries.  Both
+// names carry no underscore after `kwxDebug`, so kwxgen's class parser reads
+// them as free functions rather than methods of a class it would invent.
+int kwxDebug_GetParkedClosureCount();
+int kwxDebug_GetBoundRecordCount();
 void* kwxSysErrorMsg(int nErrCode);
 void LogErrorMsg(TClass(wxString) message);
 void LogFatalErrorMsg(TClass(wxString) message);

@@ -241,20 +241,32 @@ int copyStrToBuf(void* dst, wxString& src);
     corresponding closure. Due to reference counting, a single closure can
     handle a range of events.
 
-    The handle wxClosure_Create() returns belongs to the language that created
-    it: binding it does not transfer ownership, so destroying a window removes
-    only that window's binding and the handle may be bound again afterwards
-    (see KwxClosureRegistry in src/kwx_wrapper.cpp).  m_refcount counts the live
-    bindings; dropping the last one sends the null-event notification and leaves
-    the handle idle rather than freed.  A port that wants a short-lived handle
-    back calls its Delete() (wxObject_Delete).
+    m_refcount counts the live wxCallback bindings.
+
+    UNOWNED -- wxClosure_Create() returns a port-owned handle.  Dropping the last
+    binding delivers the null-event notification (m_fun(m_fun, m_data, nullptr))
+    and then PARKS the handle in KwxClosureRegistry (src/kwx_wrapper.cpp) so the
+    port may bind it again later.  The null event is the only signal a port gets
+    that the owning wxEvtHandler has been destroyed.
+
+    OWNED -- a closure created with wxClosure_CreateOwned(), or any closure passed
+    to wxEvtHandler_BindOwned()/wxEvtHandler_ConnectOwned(), delivers the
+    null-event notification FIRST and then deletes itself inside DecRef() when
+    its refcount reaches 0 (it is never parked, never handed to the registry).
+    The order is part of the contract: ports reclaim their own data inside the
+    null-event branch, so the notification must arrive before the free.
+
+    Deleting a closure that still has live bindings is a use-after-free; call
+    wxObject_Delete only on an unbound, unowned closure.  That call is legal now
+    because wxClosure derives from wxObject.
 */
-class wxClosure : public wxClientData
+class wxClosure : public wxObject
 {
 protected:
     int m_refcount;    // live wxCallback bindings
     bool m_notified;   // null-event notification sent for this binding group
     bool m_parked;     // currently in the idle list (see KwxClosureRegistry)
+    bool m_owned;      // deletes itself at refcount 0 instead of parking
     ClosureFun m_fun;  // the foreign function to call
     void* m_data;      // the associated data, passed along with the function call
 
@@ -262,8 +274,13 @@ protected:
     void NotifyDestroyed();
 
 public:
-    wxClosure(ClosureFun fun, void* data);
+    wxClosure(ClosureFun fun, void* data, bool owned = false);
     ~wxClosure();
+
+    // Marks the handle owned.  wxEvtHandler_BindOwned()/ConnectOwned() set it
+    // before the first binding so a closure made by wxClosure_Create() can also
+    // take the owned, self-deleting path.
+    void SetOwned() { m_owned = true; }
 
     virtual void IncRef();
     virtual void DecRef();

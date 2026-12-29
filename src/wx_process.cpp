@@ -41,6 +41,10 @@ wxProcessEx::~wxProcessEx()
 
 void wxProcessEx::Connect(wxClosure* closure)
 {
+    if (m_closure == closure)
+    {
+        return;
+    }
     if (m_closure)
     {
         m_closure->DecRef();
@@ -48,6 +52,9 @@ void wxProcessEx::Connect(wxClosure* closure)
     m_closure = closure;
     if (m_closure)
     {
+        // Per-connection helper: the process object is the last holder, so the
+        // closure frees itself after its null-event notification instead of parking.
+        m_closure->SetOwned();
         m_closure->IncRef();
     }
 }

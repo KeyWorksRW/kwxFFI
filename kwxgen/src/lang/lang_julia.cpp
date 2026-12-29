@@ -1873,11 +1873,12 @@ void JuliaEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
     // that range after the generation banner, so the two can be diffed.
     static constexpr std::string_view kEventBridge =
         R"JL(# ── Event bridge ─────────────────────────────────────────────────
-# kwxgen emits `wxClosure(fun, data)` and
-# `Base.bind(obj, first, last, type, closure)`.  The C++ side wraps the closure
-# in a wxCallback that owns it; Julia only has to keep the @cfunction pointer
-# reachable, which is what the generated `closures` field on each window is
-# for.
+# kwxgen emits `wxClosure_CreateOwned(fun, data)` and
+# `bind_owned(obj, first, last, type, closure)`.  The C++ side wraps the closure
+# in a wxCallback that owns it; the owned closure frees itself after its
+# null-event notification when the last binding is dropped.  Julia only has to
+# keep the @cfunction pointer reachable, which is what the generated `closures`
+# field on each window is for.
 
 """
     wx_connect!(window, event_type, handler; id=-1, last_id=id)
@@ -1901,8 +1902,11 @@ function wx_connect!(window::wxWindow, event_type::Integer, handler::Function;
     end
 
     cfun = @cfunction($trampoline, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}))
-    closure = wxClosure(Base.unsafe_convert(Ptr{Cvoid}, cfun), C_NULL)
-    Base.bind(window, id, last_id, event_type, closure)
+    # Owned closure: it delivers the null-event notification and then frees
+    # itself when the last binding is dropped, so it does not outlive the
+    # connection.
+    closure = wxClosure_CreateOwned(Base.unsafe_convert(Ptr{Cvoid}, cfun), C_NULL)
+    bind_owned(window, id, last_id, event_type, closure)
 
     # wxWidgets keeps only the native closure alive; the Julia C function is
     # invisible to it, so root it on the window for the rest of the run.

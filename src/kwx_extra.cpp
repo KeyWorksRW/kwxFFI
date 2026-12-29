@@ -329,11 +329,18 @@ wxTimerEx::~wxTimerEx()
 
 void wxTimerEx::Connect(wxClosure* closure)
 {
+    if (m_closure == closure)
+        return;
     if (m_closure)
         m_closure->DecRef();
     m_closure = closure;
     if (m_closure)
+    {
+        // Per-connection helper: the timer is the last holder, so the closure
+        // frees itself after its null-event notification instead of parking.
+        m_closure->SetOwned();
         m_closure->IncRef();
+    }
 }
 
 wxClosure* wxTimerEx::GetClosure()
