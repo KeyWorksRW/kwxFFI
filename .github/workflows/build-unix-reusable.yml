@@ -168,8 +168,8 @@ jobs:
     - name: Build kwxFFI shared library
       run: cmake --build ${{github.workspace}}/build --config ${{inputs.build-type}} --parallel $(nproc) --target kwxFFI_shared
 
-    - name: Build parser tests
-      run: cmake --build ${{github.workspace}}/build --config ${{inputs.build-type}} --parallel $(nproc) --target kwx_parser_tests
+    - name: Build test executables
+      run: cmake --build ${{github.workspace}}/build --config ${{inputs.build-type}} --parallel $(nproc) --target kwx_parser_tests kwx_sample_scan_tests
 
     - name: Run cheap tests
       run: ctest --test-dir ${{github.workspace}}/build -C ${{inputs.build-type}} -L cheap --output-on-failure
