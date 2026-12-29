@@ -2126,8 +2126,12 @@ void LuaCapiEmitter::GenerateEventsFile(const fs::path& app_dir)
     mechanism, over typed stubs instead of ffi.cdef.
 
     Architecture:
-        Lua handler → trampoline → wxClosure → wxCallback → wxEvtHandler_Connect
+        Lua handler → trampoline → wxClosure → wxCallback → wxEvtHandler_ConnectOwned
         wxWidgets event → wxCallback::Invoke → wxClosure::Invoke → trampoline → pcall(handler)
+
+    Each connection owns its wxClosure (wxClosure_CreateOwned).  Dropping the last
+    binding delivers the null-event notification and then frees the closure, so a
+    destroyed window leaves no parked handle behind.
 
     Host primitives this module requires from require("kwx_stubs"):
         __callback(fn, arity) -> integer   address of an arity-matched trampoline, anchored
@@ -2313,7 +2317,8 @@ function _M.connect(obj_ptr, event_type, handler, id)
         dispatch(entry, evt)
     end, CLOSURE_ARITY)
 
-    local closure = C.wxClosure_Create(address, nil)
+    -- Owned closure: freed after the null-event notification at its last binding.
+    local closure = C.wxClosure_CreateOwned(address, nil)
 
     track({
         cb_id = cb_id,
@@ -2326,7 +2331,7 @@ function _M.connect(obj_ptr, event_type, handler, id)
         map_key = connection_key(obj_ptr, event_type, id),
     })
 
-    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+    C.wxEvtHandler_ConnectOwned(obj_ptr, id, id, event_type, closure)
 
     return cb_id
 end
@@ -2381,7 +2386,9 @@ function _M.connect_shared(obj_ptr, event_type, handler, id)
     -- The data word outlives the call: the closure stores its address, and the record anchors
     -- the cell so it is not released while C still reads it.
     local box = C.__box_int(cb_id)
-    local closure = C.wxClosure_Create(shared.address, box)
+    -- Owned closure: each connection frees its own closure at zero; the shared
+    -- trampoline is reclaimed by reclaim() once the last connection releases it.
+    local closure = C.wxClosure_CreateOwned(shared.address, box)
 
     track({
         cb_id = cb_id,
@@ -2396,7 +2403,7 @@ function _M.connect_shared(obj_ptr, event_type, handler, id)
         box = box,
     })
 
-    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+    C.wxEvtHandler_ConnectOwned(obj_ptr, id, id, event_type, closure)
 
     return cb_id
 end
@@ -2424,9 +2431,9 @@ function _M.disconnect(cb_id)
         return false
     end
 
-    -- Disconnect destroys the wxCallback, whose ~wxClosure emits the null-event destruction
-    -- signal: the entry may already be released when this call returns.  unlink() and
-    -- reclaim() are idempotent, so both orders are safe.
+    -- Disconnect destroys the wxCallback, whose DecRef emits the null-event destruction
+    -- signal (and frees the owned wxClosure): the entry may already be released when this
+    -- call returns.  unlink() and reclaim() are idempotent, so both orders are safe.
     C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type, 0)
 
     unlink(entry)

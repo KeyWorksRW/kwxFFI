@@ -526,8 +526,12 @@ void LuaJITEmitter::GenerateApp([[maybe_unused]] const ParsedFFI& parsed_ffi,
     wxClosure/wxCallback mechanism.
 
     Architecture:
-        Lua handler → FFI callback → wxClosure → wxCallback → wxEvtHandler_Connect
+        Lua handler → FFI callback → wxClosure → wxCallback → wxEvtHandler_ConnectOwned
         wxWidgets event → wxCallback::Invoke → wxClosure::Invoke → FFI callback → pcall(Lua handler)
+
+    Each connection owns its wxClosure (wxClosure_CreateOwned).  Dropping the last
+    binding delivers the null-event notification and then frees the closure, so a
+    destroyed window leaves no parked handle behind.
 
     Usage (called internally by wxEvtHandler:Connect / :Bind):
         local events = require("wx.events")
@@ -742,8 +746,9 @@ function _M.connect(obj_ptr, event_type, handler, id)
         dispatch(entry, evt)
     end)
 
-    -- Create kwxFFI closure wrapping our FFI callback
-    local closure = C.wxClosure_Create(cb, nil)
+    -- Owned kwxFFI closure wrapping our FFI callback: freed after the null-event
+    -- notification when the last binding is dropped.
+    local closure = C.wxClosure_CreateOwned(cb, nil)
 
     track({
         cb_id = cb_id,
@@ -756,9 +761,9 @@ function _M.connect(obj_ptr, event_type, handler, id)
         map_key = connection_key(obj_ptr, event_type, id),
     })
 
-    -- Connect via kwxFFI: wxEvtHandler_Connect(obj, first, last, type, closure)
+    -- Connect via kwxFFI: wxEvtHandler_ConnectOwned(obj, first, last, type, closure)
     -- first = id, last = id  (single ID range; -1 means wxID_ANY)
-    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+    C.wxEvtHandler_ConnectOwned(obj_ptr, id, id, event_type, closure)
 
     return cb_id
 end
@@ -820,7 +825,9 @@ function _M.connect_shared(obj_ptr, event_type, handler, id)
     -- The data word outlives the call: the closure stores its address, and the
     -- record anchors the cdata so the garbage collector cannot reclaim it.
     local handle = ffi.new("intptr_t[1]", cb_id)
-    local closure = C.wxClosure_Create(shared.cb, handle)
+    -- Owned closure: each connection frees its own closure at zero; the shared
+    -- FFI callback is reclaimed by reclaim() once the last connection releases it.
+    local closure = C.wxClosure_CreateOwned(shared.cb, handle)
 
     track({
         cb_id = cb_id,
@@ -835,7 +842,7 @@ function _M.connect_shared(obj_ptr, event_type, handler, id)
         handle = handle,
     })
 
-    C.wxEvtHandler_Connect(obj_ptr, id, id, event_type, closure)
+    C.wxEvtHandler_ConnectOwned(obj_ptr, id, id, event_type, closure)
 
     return cb_id
 end
@@ -869,8 +876,9 @@ function _M.disconnect(cb_id)
         return false
     end
 
-    -- Disconnect destroys the wxCallback, whose ~wxClosure emits the null-event
-    -- destruction signal: the entry may already be released when this call returns.
+    -- Disconnect destroys the wxCallback, whose DecRef emits the null-event
+    -- destruction signal (and frees the owned wxClosure): the entry may already be
+    -- released when this call returns.
     -- unlink() and reclaim() are idempotent, so both orders are safe.
     C.wxEvtHandler_Disconnect(entry.obj_ptr, entry.id, entry.id, entry.event_type, 0)
 

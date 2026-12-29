@@ -54,6 +54,8 @@ public:
     // Drops a handle from the idle list: it is live again, or it is dying.
     void Forget(wxClosure* closure) { std::erase(m_closures, closure); }
 
+    std::size_t GetCount() const { return m_closures.size(); }
+
 private:
     KwxClosureRegistry() = default;
 
@@ -111,11 +113,12 @@ void wxClosure::NotifyDestroyed()
     }
 }
 
-wxClosure::wxClosure(ClosureFun fun, void* data)
+wxClosure::wxClosure(ClosureFun fun, void* data, bool owned)
 {
     m_refcount = 0;
     m_notified = false;
     m_parked = false;
+    m_owned = owned;
     m_fun = fun;
     m_data = data;
 }
@@ -173,6 +176,14 @@ void wxClosure::DecRef()
     // connection (the wxCallback and its event user data die with the handler).
     m_refcount = 0;
     NotifyDestroyed();
+    // An owned closure dies here, and only after the notification: the port
+    // reclaims its own data inside the null-event branch, so the free must not
+    // come first.  It never reaches the idle list.
+    if (m_owned)
+    {
+        delete this;
+        return;
+    }
     if (!m_parked)
     {
         m_parked = true;
@@ -193,6 +204,11 @@ void* wxClosure::GetData()
     return m_data;
 }
 
+// Drops every record naming this callback from the Bind() record table.  Called
+// from ~wxCallback() so no record outlives the callback wxWidgets deleted; the
+// definition sits beside the table it scans.
+static void kwxForgetBoundRecordsForCallback(const wxCallback* callback);
+
 wxCallback::wxCallback(wxClosure* closure)
 {
     m_closure = closure;
@@ -201,6 +217,11 @@ wxCallback::wxCallback(wxClosure* closure)
 
 wxCallback::~wxCallback()
 {
+    // Purge the Bind() records first: a record names this callback, so it must
+    // never outlive the callback that wxWidgets just deleted.  Reached wherever
+    // wxWidgets deletes the event user data (DoUnbind, OnSinkDestroyed and
+    // ~wxEvtHandler).
+    kwxForgetBoundRecordsForCallback(this);
     m_closure->DecRef();
 }
 
@@ -286,6 +307,15 @@ struct kwxBoundRecord
 
 static std::vector<kwxBoundRecord> s_bound_records;
 
+static void kwxForgetBoundRecordsForCallback(const wxCallback* callback)
+{
+    std::erase_if(s_bound_records,
+                  [callback](const kwxBoundRecord& record)
+                  {
+                      return record.callback == callback;
+                  });
+}
+
 // Drops every record for this handler and range, whatever closure it names.
 static void kwxForgetBoundRecords(wxEvtHandler* owner, int first, int last, int type)
 {
@@ -305,20 +335,30 @@ extern "C"
         return new wxClosure(fun, data);
     }
 
+    // An owned closure frees itself once its last binding is dropped, after the
+    // null-event notification -- see wxClosure::DecRef().
+    EXPORT wxClosure* wxClosure_CreateOwned(ClosureFun fun, void* data)
+    {
+        return new wxClosure(fun, data, true);
+    }
+
     EXPORT void* wxClosure_GetData(wxClosure* closure)
     {
         return closure->GetData();
     }
 
     // client data
+    // wxClosure derives from wxObject, not wxClientData, so the handler's untyped
+    // client-data slot (the same union SetClientObject/SetClientData write) holds it
+    // rather than the client-object slot.
     EXPORT wxClosure* wxEvtHandler_GetClientClosure(void* pObject)
     {
-        return static_cast<wxClosure*>(((wxEvtHandler*) pObject)->GetClientObject());
+        return static_cast<wxClosure*>(((wxEvtHandler*) pObject)->GetClientData());
     }
 
     EXPORT void wxEvtHandler_SetClientClosure(void* pObject, wxClosure* closure)
     {
-        ((wxEvtHandler*) pObject)->SetClientObject(closure);
+        ((wxEvtHandler*) pObject)->SetClientData(closure);
     }
 
     EXPORT wxClosure* wxObject_GetClientClosure(wxObject* pObject)
@@ -421,6 +461,15 @@ extern "C"
         return 0;
     }
 
+    // Connect() with the owned path: the closure is freed when its last binding
+    // is dropped.
+    EXPORT int wxEvtHandler_ConnectOwned(wxEvtHandler* obj, int first, int last, int type,
+                                         wxClosure* closure)
+    {
+        closure->SetOwned();
+        return wxEvtHandler_Connect(obj, first, last, type, closure);
+    }
+
     // Modern event binding — same calling shape as Connect(), but routed through
     // wxEvtHandler::Bind(), which uses the non-deprecated functor path.
     EXPORT int wxEvtHandler_Bind(wxEvtHandler* self, int first, int last, int type,
@@ -430,6 +479,15 @@ extern "C"
         self->Bind(wxEventTypeTag<wxEvent>(type), &kwxBoundEventHandler, first, last, callback);
         s_bound_records.push_back({ self, closure, callback, first, last, type });
         return 0;
+    }
+
+    // Bind() with the owned path: the closure is marked owned before it is bound
+    // and still records one kwxBoundRecord.
+    EXPORT int wxEvtHandler_BindOwned(wxEvtHandler* self, int first, int last, int type,
+                                      wxClosure* closure)
+    {
+        closure->SetOwned();
+        return wxEvtHandler_Bind(self, first, last, type, closure);
     }
 
     // Removes the single handler wxEvtHandler_Bind() installed for this closure and
@@ -449,12 +507,19 @@ extern "C"
                 continue;
             }
 
+            // Let ~wxCallback() erase the record: Unbind() deletes the event user
+            // data on success, and the destructor purges every record that names
+            // it.  Erasing here first would read a record that may already be gone.
             wxCallback* callback = record.callback;
-            s_bound_records.erase(s_bound_records.begin() + static_cast<std::ptrdiff_t>(index));
-            return self->Unbind(wxEventTypeTag<wxEvent>(type), &kwxBoundEventHandler, first, last,
-                                callback) ?
-                       1 :
-                       0;
+            const bool unbound = self->Unbind(wxEventTypeTag<wxEvent>(type), &kwxBoundEventHandler,
+                                              first, last, callback);
+            if (!unbound)
+            {
+                // Unbind() refused, so it did not delete the callback; drop the
+                // stale record explicitly so nothing lingers for a dead handler.
+                kwxForgetBoundRecordsForCallback(callback);
+            }
+            return unbound ? 1 : 0;
         }
         return 0;
     }
@@ -586,6 +651,19 @@ extern "C"
     EXPORT int wxEvent_NewEventType()
     {
         return (int) wxNewEventType();
+    }
+
+    // ---- diagnostics ----
+    // Exposed so a test or a port can prove that closures and Bind() records are
+    // released when their handler or last binding goes away.
+    EXPORT int kwxDebug_GetParkedClosureCount()
+    {
+        return static_cast<int>(KwxClosureRegistry::Instance().GetCount());
+    }
+
+    EXPORT int kwxDebug_GetBoundRecordCount()
+    {
+        return static_cast<int>(s_bound_records.size());
     }
 
     // ---- Phase 3: methods on already-wrapped classes (.private/port/fix_worklist.json) ----
